@@ -20,6 +20,8 @@ two files:
 - **`autooptics-firmware.bin`**: the firmware, already built, for anyone
   who does not want to install the toolchain.
 
+Once installed, the screen keeps itself up to date (see Updates below).
+
 ## Status
 
 Early bring-up. Read this before relying on anything here.
@@ -49,6 +51,7 @@ app/index.html                       the screen: readouts, plots, controls, CSV 
 AutoOPTICS Stage.app                 macOS launcher for the screen
 AutoOPTICS Stage.bat                 Windows launcher for the screen
 screen.sh                            terminal launcher for the screen (macOS)
+tools/package.sh                     build the release downloads
 data/                                captured runs
 PLAN.md                              staged bring-up plan with an acceptance test per stage
 ```
@@ -154,6 +157,27 @@ and the reference and says in plain words what looks wrong.
 - **Oil index.** Enter the index and temperature coefficient from the bottle
   and the screen shows the index at the present oil temperature with its
   uncertainty, and the oil temperature needed to reach a target index.
+- **Heater current and power** on the Heater tile are estimates from the duty,
+  the supply's current limit and the heater resistance (both set under
+  Preferences). Nothing measures them: the MOSFET driver is only a switch.
+- **Preferences** (tab at the top). Light or dark theme, what the plot shows at
+  start, the sensor tolerances behind the error figure, the heater estimate,
+  and updates.
+
+### Updates
+
+The screen checks GitHub for a newer release when it starts. By default it
+downloads the new version in the background and uses it from the next start; it
+never changes during a session. Under Preferences this can be set to ask first
+or switched off, and a downloaded version can be dropped in favour of the copy
+on the computer. If a downloaded version fails to start, the screen goes back
+to the installed copy by itself on the following start. Only the screen is
+updated this way, never the firmware.
+
+To publish a version, set `BUILT_IN` at the top of `app/index.html`, run
+`tools/package.sh`, and tag the release `v` plus that number. The updater
+fetches `app/index.html` at the release tag and refuses it unless the version
+inside matches.
 
 ## What the firmware does to stay safe
 

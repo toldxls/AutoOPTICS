@@ -2,3 +2,4 @@
 firmware/build/
 .claude/
 CLAUDE.md
+dist/
