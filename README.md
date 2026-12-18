@@ -144,9 +144,11 @@ and the reference and says in plain words what looks wrong.
 
 ## Using the screen
 
-- **Off / Hold setpoint / Manual.** Hold runs a PI loop on the block
-  temperature; the oil settles somewhat below it. Manual sets a fixed duty for
-  open-loop tests. **Heater off** always works.
+- **Turn heater on / off.** One button. On starts whichever mode is selected
+  under it: **Hold setpoint** (the default) runs a PI loop on the block
+  temperature, and the oil settles somewhat below it; **Manual** runs a fixed
+  duty for open-loop tests. The mode can be switched while the heater is on.
+- **Hover tips.** Every control and readout has a one-line explanation.
 - **Tuning and limits.** Kp, Ki, the duty clamp, the over-temperature cutoff,
   the link timeout and which input is the block sensor. The board keeps these
   in RAM; the screen remembers them and sends them again on connect.

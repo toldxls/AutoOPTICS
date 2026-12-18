@@ -7,7 +7,7 @@
 // anything is drawn and, if a newer build of this page has been downloaded
 // (see "Updates" under Preferences), swaps that build in before the app starts.
 (function () {
-  var BUILT_IN = '0.3.2';
+  var BUILT_IN = '0.3.3';
   function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
   function newer(a, b) {
     a = String(a).replace(/^v/, '').split('.'); b = String(b).replace(/^v/, '').split('.');
@@ -21,7 +21,10 @@
   var app = window.AUTOOPTICS = { version: BUILT_IN, installed: before ? before.installed : BUILT_IN,
                                   swapping: false, newer: newer };
   if (before) return;
-  if (/[?&]builtin\b/.test(location.search)) return;
+  // A copy served from a web address is refreshed simply by loading it, and
+  // browser storage there may be shared with other sites on the same host, so
+  // it must never run a build taken from storage.
+  if (location.protocol === 'https:' || /[?&]builtin\b/.test(location.search)) return;
 
   var update = read('autooptics.update.v1');
   if (!update || !update.html || !newer(update.version, BUILT_IN)) return;
@@ -45,6 +48,9 @@
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoOPTICS stage</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0b0b0b">
 <style>
   :root {
     color-scheme: light;
@@ -197,6 +203,7 @@
       <label class="small muted">Speed <select id="simSpeed"><option value="1">1×</option><option value="10" selected>10×</option><option value="60">60×</option></select></label>
       <button id="simBreak" class="small">Open block sensor</button>
     </span>
+    <button id="installBtn" hidden>Install as an app</button>
     <button id="simBtn">Try without the board</button>
     <button id="connectBtn" class="primary">Connect</button>
   </header>
@@ -215,18 +222,18 @@
   <div id="hint" class="card muted"></div>
 
   <section class="tiles">
-    <div class="card tile hero">
+    <div class="card tile hero" id="oilTile">
       <div class="label"><span class="key" style="border-color:var(--oil)"></span>Oil temperature</div>
-      <div class="value" title="The digits in brackets are the standard error in the last place: how much the readings of the last minute scattered about their trend. Sensor calibration is not included."><span id="oilVal">–</span><span class="unit">°C</span></div>
+      <div class="value"><span id="oilVal">–</span><span class="unit">°C</span></div>
       <div class="sub num" id="oilSub">&nbsp;</div>
     </div>
-    <div class="card tile">
+    <div class="card tile" id="blkTile">
       <div class="label"><span class="key" style="border-color:var(--block)"></span>Block temperature</div>
-      <div class="value" title="The digits in brackets are the standard error in the last place: how much the readings of the last minute scattered about their trend. Sensor calibration is not included."><span id="blkVal">–</span><span class="unit">°C</span></div>
+      <div class="value"><span id="blkVal">–</span><span class="unit">°C</span></div>
       <div class="sub num" id="blkSub">&nbsp;</div>
       <div class="sub num" id="blkErr">&nbsp;</div>
     </div>
-    <div class="card tile">
+    <div class="card tile" id="heatTile">
       <div class="label"><span class="key" style="border-color:var(--duty)"></span>Heater</div>
       <div class="value"><span id="dutyVal">–</span><span class="unit">% duty</span></div>
       <div class="sub" id="modeSub">&nbsp;</div>
@@ -287,10 +294,9 @@
     <aside class="side">
       <section class="card">
         <h2>Heater control</h2>
-        <button id="offBtn" class="stop" style="width:100%;padding:10px" disabled>Heater off</button>
-        <div class="seg wide" id="modeSeg" style="margin-top:10px">
-          <button data-mode="off" aria-pressed="false" disabled>Off</button>
-          <button data-mode="pi" aria-pressed="false" disabled>Hold setpoint</button>
+        <button id="powerBtn" class="primary" style="width:100%;padding:10px;font-weight:600" disabled>Turn heater on</button>
+        <div class="seg wide" id="modeSeg" style="margin-top:10px" role="group" aria-label="What the heater does when it is on">
+          <button data-mode="pi" aria-pressed="true" disabled>Hold setpoint</button>
           <button data-mode="man" aria-pressed="false" disabled>Manual</button>
         </div>
         <hr>
@@ -312,7 +318,7 @@
         <div class="field">
           <input id="dutyRange" type="range" min="0" max="100" step="1" value="0" disabled>
         </div>
-        <div class="muted small" style="margin-top:6px">Applies in Manual mode, for open-loop step tests.</div>
+        <div class="muted small" style="margin-top:6px">Used when Manual is selected, for open-loop step tests.</div>
       </section>
 
       <section class="card">
@@ -428,13 +434,14 @@ const BAD_KEY = 'autooptics.update.bad';
 const APPLIED_KEY = 'autooptics.update.applied';     // sessionStorage: version a restart was meant to bring in
 const PREF_DEFAULTS = { theme: 'system', range: 300, update: 'auto', supplyA: 0.5, heaterR: 1.27, keepHours: 24 };
 const readJson = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
-// Where new versions come from. 'autooptics.update.source' can point these
-// somewhere else for testing.
+// Where new versions come from. On a development machine (the local launcher's
+// address only) 'autooptics.update.source' can point these elsewhere for testing.
+const HOSTED = location.protocol === 'https:';
 const SOURCE = Object.assign({
   api: 'https://api.github.com/repos/toldxls/AutoOPTICS/releases/latest',
   raw: 'https://raw.githubusercontent.com/toldxls/AutoOPTICS/{tag}/app/index.html',
   notes: 'https://github.com/toldxls/AutoOPTICS/releases',
-}, readJson('autooptics.update.source') || {});
+}, location.hostname === '127.0.0.1' ? (readJson('autooptics.update.source') || {}) : {});
 let prefs = Object.assign({}, PREF_DEFAULTS, readJson(PREFS_KEY) || {});
 if (prefs.update !== 'auto') prefs.update = 'notify';   // "never check" no longer exists
 const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'];
@@ -767,8 +774,10 @@ function makeSim() {
 // ---- controls ---------------------------------------------------------------
 function updateEnabled() {
   const on = !!link;
-  for (const el of document.querySelectorAll('#modeSeg button, #offBtn, #spInput, #spDown, #spUp, #spSet, #dutyRange, #tuning input, #swap, #diagBtn, #recBtn')) el.disabled = !on;
+  for (const el of document.querySelectorAll('#modeSeg button, #powerBtn, #spInput, #spDown, #spUp, #spSet, #dutyRange, #tuning input, #swap, #diagBtn, #recBtn')) el.disabled = !on;
   $('connectBtn').textContent = on ? (link.sim ? 'Stop simulation' : 'Disconnect') : 'Connect';
+  $('connectBtn').title = !on ? 'Connect to the board over USB.'
+    : link.sim ? 'Stop the pretend stage.' : 'Stop talking to the board. The heater is turned off first.';
   $('connectBtn').classList.toggle('primary', !on);
   $('simBtn').hidden = on;
   $('simTools').hidden = !(on && link.sim);
@@ -797,14 +806,31 @@ $('simBreak').onclick = e => {
   e.target.textContent = open ? 'Reconnect block sensor' : 'Open block sensor';
   if (link && link.sim) link.setOpen(open);
 };
-$('offBtn').onclick = () => send('off');
+// One button turns the heater on and off. What "on" means is whichever of
+// Hold setpoint / Manual is selected below it; Hold setpoint is the default.
+let chosenMode = 'pi';
+let lastPowerClick = -Infinity;
+function startHeater(mode) {
+  if (mode === 'pi') sendSetpoint();
+  send(`mode ${mode}`);
+  if (mode === 'man') send(`duty ${(+$('dutyRange').value / 100).toFixed(3)}`);
+}
+$('powerBtn').onclick = () => {
+  // The label follows the board, which answers once a second, so ignore a
+  // second click that lands before it has caught up.
+  const now = performance.now();
+  if (now - lastPowerClick < 700) return;
+  lastPowerClick = now;
+  if (latest && latest.mode !== 'off') send('off');
+  else startHeater(chosenMode);
+};
 $('clearBtn').onclick = () => send('clear');
 $('modeSeg').onclick = e => {
   const mode = e.target.dataset.mode;
   if (!mode) return;
-  if (mode === 'pi') sendSetpoint();
-  send(`mode ${mode}`);
-  if (mode === 'man') send(`duty ${(+$('dutyRange').value / 100).toFixed(3)}`);
+  chosenMode = mode;
+  if (latest && latest.mode !== 'off' && latest.mode !== mode) startHeater(mode);   // switch while running
+  renderReadouts();
 };
 $('spInput').oninput = () => { spDirty = true; };
 $('spInput').onkeydown = e => { if (e.key === 'Enter') sendSetpoint(); };
@@ -1034,7 +1060,14 @@ function renderReadouts() {
   $('heatSub').textContent = s && iOn > 0
     ? `≈${(s.duty * iOn).toFixed(2)} A average` + (rHeat > 0 ? ` · ${(s.duty * iOn * iOn * rHeat).toFixed(2)} W` : '') + ', estimated'
     : '\u00a0';
-  for (const b of $('modeSeg').children) b.setAttribute('aria-pressed', String(!!s && b.dataset.mode === s.mode));
+  const heaterOn = !!s && s.mode !== 'off';
+  if (heaterOn) chosenMode = s.mode;
+  for (const b of $('modeSeg').children) b.setAttribute('aria-pressed', String(b.dataset.mode === chosenMode));
+  $('powerBtn').textContent = heaterOn ? 'Turn heater off' : 'Turn heater on';
+  $('powerBtn').className = heaterOn ? 'stop' : 'primary';
+  $('powerBtn').title = heaterOn ? 'Turn the heater off.'
+    : chosenMode === 'pi' ? 'Turn the heater on and bring the block to the setpoint.'
+    : 'Turn the heater on at the Manual power.';
 
   const fault = s ? s.fault : 0, trip = s ? s.trip : 0, live = s ? s.live : 0;
   $('banner').classList.toggle('show', !!fault);
@@ -1347,6 +1380,7 @@ function renderUpdate() {
   }
 }
 async function fetchUpdate(found) {
+  if (HOSTED) return;            // the web address already serves it; a reload is the install
   const res = await fetch(SOURCE.raw.replace('{tag}', found.tag), { cache: 'no-store' });
   if (!res.ok) throw new Error(`download failed (${res.status})`);
   const html = await res.text();
@@ -1368,6 +1402,7 @@ async function installAndRestart(found) {
     const got = downloaded();
     if (!(got && got.version === found.version)) await fetchUpdate(found);
     localStorage.removeItem(BAD_KEY);
+    if (HOSTED) localStorage.removeItem(UPDATE_KEY);
     restartInto(found.version);
   } catch (e) {
     updateStatus = `Could not install version ${found.version}: ${e.message}.`;
@@ -1407,7 +1442,9 @@ async function checkForUpdate(manual, atStart) {
       } else if (prefs.update === 'auto') {
         if (localStorage.getItem(BAD_KEY) === version || sessionStorage.getItem(APPLIED_KEY) === version) {
           // It was tried and this older build is still what is running.
-          updateStatus = `Version ${version} did not start properly when tried, so it was not installed again. Check now retries it.`;
+          updateStatus = HOSTED
+            ? `Version ${version} has been released, but this address is still serving ${APP.version}.`
+            : `Version ${version} did not start properly when tried, so it was not installed again. Check now retries it.`;
         } else {
           const got = downloaded();
           if (!(got && got.version === version)) await fetchUpdate(available);
@@ -1423,6 +1460,7 @@ async function checkForUpdate(manual, atStart) {
 }
 $('checkBtn').onclick = () => checkForUpdate(true, false);
 $('updateBtn').onclick = () => { const found = offered(); if (found) installAndRestart(found); };
+if (HOSTED) localStorage.removeItem(UPDATE_KEY);     // never keep code in storage on a web address
 // A stored download that is no newer than the copy on this computer is clutter.
 { const u = readJson(UPDATE_KEY); if (u && !APP.newer(u.version, APP.installed)) localStorage.removeItem(UPDATE_KEY); }
 
@@ -1440,6 +1478,96 @@ if (sessionStorage.getItem(APPLIED_KEY) === APP.version) {
 }
 setTimeout(() => checkForUpdate(false, true), 3000);
 setInterval(() => checkForUpdate(false, false), 6 * 3600e3);
+// ---- hover tips ---------------------------------------------------------------
+// One short, plain sentence for everything on the screen. "row" puts the tip on
+// the whole labelled row, so hovering the label works as well as the control.
+const TIPS = [
+  ['#status', 'Shows whether the screen is talking to the board.'],
+  ['#viewSeg [data-view=stage]', 'Live readings and heater controls.'],
+  ['#viewSeg [data-view=prefs]', 'Settings for this screen.'],
+  ['#simBtn', 'Try the screen with a pretend stage. No hardware needed.'],
+  ['#simSpeed', 'How fast the pretend stage runs.'],
+  ['#simBreak', 'Pretend the block sensor wire has broken, to see what a fault looks like.'],
+  ['#installBtn', 'Install this screen as an app with its own icon.'],
+  ['#updateBtn', 'Get the new version and restart the screen.'],
+  ['#updateNotes', 'See what is new.'],
+  ['#clearBtn', 'Let the heater be turned on again after a fault.'],
+  ['#oilTile', 'Temperature at the oil sensor. The number in brackets is the uncertainty in the last digit.'],
+  ['#blkTile', 'Temperature of the heated block. This is the one the heater controls. Brackets: uncertainty in the last digit.'],
+  ['#heatTile', 'How hard the heater is working. 100 % is full power.'],
+  ['#oilSub, #blkSub', 'Sensor resistance, and how much the reading moved over the last 5 minutes.'],
+  ['#blkErr', 'How far the block is from the setpoint.'],
+  ['#heatSub', 'Rough heater current and power, worked out from the duty. Not measured.'],
+  ['#rangeSeg', 'How much time the plots show.'],
+  ['.legend', 'Blue: oil. Orange: block. Dashed: the temperature the block is aiming for.'],
+  ['#tempChart', 'Temperature over time. Hover to read values; the arrow keys work too.'],
+  ['#dutyChart', 'Heater power over time.'],
+  ['#tableDetails summary', 'The last 30 readings as a table.'],
+  ['#recBtn', 'Mark a starting point. Press again to stop and save a CSV file.'],
+  ['#saveAllBtn', 'Save every reading in memory to a CSV file.'],
+  ['#clearDataBtn', 'Empty the plots. Does not affect the heater.'],
+  ['#bufInfo', 'Readings held in memory. They are lost if the window closes, so save what you need.'],
+  ['#modeSeg [data-mode=pi]', 'Heat until the block reaches the setpoint, then hold it there.'],
+  ['#modeSeg [data-mode=man]', 'Run the heater at a fixed power. Nothing controls the temperature.'],
+  ['#spInput', 'The block temperature to hold. − and + change it by 0.1 °C.', 'row'],
+  ['#spSet', 'Send the typed setpoint to the board.'],
+  ['#dutyRange', 'Heater power used in Manual.'],
+  ['#dutyLabel', 'Heater power used in Manual.', 'row'],
+  ['#nRef', 'Refractive index printed on the oil bottle.', 'row'],
+  ['#tRef', 'Temperature the label index is given at. Usually 25 °C.', 'row'],
+  ['#dndt', 'How much the index changes per °C. Printed on the bottle; normally negative.', 'row'],
+  ['#nNow', 'Index of the oil at its temperature right now. Brackets: uncertainty in the last digit.'],
+  ['#nTarget', 'The index you want. Shows the oil temperature needed to reach it.', 'row'],
+  ['#tuning summary', 'Settings kept on the board. Change with care.'],
+  ['#kp', 'How hard the heater reacts when the block is off target. Higher is faster but can overshoot.', 'row'],
+  ['#ki', 'How quickly a small lasting error is removed. Too high causes overshoot.', 'row'],
+  ['#maxduty', 'The most power the heater is allowed to use.', 'row'],
+  ['#tmax', 'The heater shuts off if either sensor goes above this.', 'row'],
+  ['#link', 'The heater shuts off if this screen stops talking to the board for this long.', 'row'],
+  ['#swap', 'Which input the block sensor is wired to.', 'row'],
+  ['#diagBtn', 'Measure the sensor wiring and say what looks wrong. The heater must be off.'],
+  ['#log', 'Notes from the board and from this screen. Newest first.'],
+  ['#prefTheme', 'Light or dark colours.', 'row'],
+  ['#prefRange', 'How much time the plots show when the screen opens.', 'row'],
+  ['#prefKeep', 'How long readings stay in memory. Older ones are dropped.', 'row'],
+  ['#prefUpdate', 'Install new versions by themselves, or ask first.', 'row'],
+  ['#checkBtn', 'Look for a new version now.'],
+  ['#versionText', 'The version of the screen you are running.'],
+  ['#prefSupplyA', 'Your power supply\u2019s current limit. Used only for the heater estimate.', 'row'],
+  ['#prefHeaterR', 'Resistance of the heater wire. Used only for the heater estimate.', 'row'],
+  ['#prefsResetBtn', 'Put the settings on this page back to their defaults.'],
+  ['#dlgInstall', 'Get the new version and restart the screen.'],
+  ['#dlgLater', 'Keep using this version for now.'],
+];
+for (const [selector, text, where] of TIPS) {
+  for (const el of document.querySelectorAll(selector)) {
+    ((where === 'row' && el.closest('.field')) || el).title = text;
+  }
+}
+
+// ---- installed-app form -----------------------------------------------------
+// When the page is served from its web address (rather than opened from a file
+// or from the local launcher), Chrome and Edge can install it as an app with
+// its own icon and window. The service worker makes that app open without a
+// connection too.
+if (location.protocol === 'https:') {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  let installPrompt = null;
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    installPrompt = e;
+    $('installBtn').hidden = false;
+  });
+  $('installBtn').onclick = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    installPrompt = null;
+    $('installBtn').hidden = true;
+  };
+  window.addEventListener('appinstalled', () => { $('installBtn').hidden = true; log('Installed as an app'); });
+}
+
 // For poking at from the browser console.
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
             get prefs() { return prefs; }, csvText, measErr, withErr, checkForUpdate };
@@ -1450,7 +1578,7 @@ if (demo !== null) {
   $('simSpeed').value = '60';
   $('simBtn').click();
   if (demo === 'hold') {
-    setTimeout(() => { $('spInput').value = '25'; $('modeSeg').querySelector('[data-mode=pi]').click(); }, 300);
+    setTimeout(() => { $('spInput').value = '25'; $('powerBtn').click(); }, 300);
   }
 }
 })();
