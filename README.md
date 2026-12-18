@@ -1,0 +1,189 @@
+# AutoOPTICS
+
+A temperature-controlled stage for high-refractive-index immersion oil, for
+optical mineralogy. A nichrome heater potted in an aluminum block warms a cover
+slip carrying the oil; holding the oil's temperature holds its refractive index.
+
+High-index liquids change index by about 7 × 10⁻⁴ per °C, so holding index to
+1 × 10⁻⁴ means holding the oil to ±0.14 °C. That is a stability requirement, not
+an absolute-accuracy one.
+
+![The stage screen running against its built-in simulator](docs/screen.png)
+
+## Status
+
+Early bring-up. Read this before relying on anything here.
+
+| | |
+|---|---|
+| Firmware on the board, USB, ADC, fault interlock | Working on hardware |
+| Both temperature sensors | Reading on hardware |
+| Screen on macOS (Chrome) | Working with the real board |
+| Heater, open loop | Powered once, briefly |
+| Closed-loop hold | Not yet characterised; the default gains are placeholders |
+| Windows launcher | Written, **not yet tested on a Windows PC** |
+| Index calibration (setpoint → refractive index) | Not started |
+
+**Safety.** This drives a heater under flammable liquid, and the arsenic /
+sulfur / selenium oils are toxic. The firmware has interlocks (below), but they
+have mostly been exercised in simulation. Do not leave it running unattended.
+The software comes with no warranty; see `LICENSE`.
+
+## What is in here
+
+```
+firmware/autooptics/autooptics.ino   Feather STM32F405 firmware (Arduino / STM32duino)
+firmware/flash.sh                    build and flash over USB DFU (macOS, Linux)
+firmware/test/                       the firmware's logic run on a PC against a simulated ADC and plant
+app/index.html                       the screen: readouts, plots, controls, CSV capture
+AutoOPTICS Stage.app                 macOS launcher for the screen
+AutoOPTICS Stage.bat                 Windows launcher for the screen
+screen.sh                            terminal launcher for the screen (macOS)
+data/                                captured runs
+CLAUDE.md                            design notes: hardware, pinouts, serial protocol, bring-up log
+PLAN.md                              staged bring-up plan with an acceptance test per stage
+```
+
+The firmware is deliberately thin: it reads the sensors, runs the control loop,
+switches the heater and enforces the safety cutoffs. Everything a person would
+want to adjust (setpoint, mode, gains, limits) is changed live from the screen,
+so the board is rarely reflashed.
+
+## Hardware
+
+- Adafruit Feather STM32F405 Express
+- Adafruit ADS122C04 24-bit ADC breakout (PID 6432), I²C address 0x40, on STEMMA QT
+- Adafruit MOSFET Driver STEMMA breakout (PID 5648), gate on Feather pin 6 through 330 Ω
+- 2 × TDK B57541G1103F000 glass-bead NTC, 10 kΩ at 25 °C. Glass, because these
+  oils attack aluminum and most polymers.
+- 2 × 100 kΩ 0.1 % (divider tops), 100 Ω and 10 µF (excitation filter), 330 Ω (gate)
+- About 6 in of 26 AWG nichrome (≈1.3 Ω) potted in the block
+- Bench supply, current-limited to 0.5 A
+
+![Connection map](heater_ntc_connection_map.png)
+
+```
+3.3V (VIN) --[100 Ω]-- Ref+ --[100 kΩ]-- A0 --[block NTC]-- GND
+                         |   --[100 kΩ]-- A1 --[oil NTC]---- GND
+                         +--[10 µF]------------------------- GND
+Ref- -> GND
+```
+
+The reference is tied to the excitation node, so the measurement is
+ratiometric and the exact value of the 3.3 V rail cancels. The lopsided
+100 kΩ : 10 kΩ divider keeps sensor self-heating near 0.01 °C; do not
+"balance" it.
+
+Things that are easy to get wrong, all of which happened on the first build:
+
+- The ADC breakout has **two separate headers**. The analog one runs
+  Ref−, A3, A2, A1, A0, Ref+. VIN and GND are on the other one, so Ref− needs
+  a wire across to GND.
+- The Ref+ post carries only the 100 Ω feed, the 10 µF and the two 100 kΩ.
+  The NTC return leads go to GND, never to Ref+.
+- 100 Ω feeds Ref+ and 330 Ω is the gate resistor. Swapping in a 100 kΩ as the
+  feed leaves the reference at 0.3 V and every reading saturates.
+- On the MOSFET driver, the `−` screw terminal is the switched side of the
+  load, not a ground. Supply − goes to a GND pad.
+
+`heater_ntc_wiring.png` is the same circuit drawn as a schematic.
+
+## Getting started
+
+### 1. Flash the firmware (macOS or Linux)
+
+```bash
+brew install arduino-cli dfu-util
+arduino-cli core install STMicroelectronics:stm32 \
+  --additional-urls https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json
+firmware/flash.sh
+```
+
+A blank board has to be put in its bootloader by hand the first time: jumper
+**B0** to **3.3V**, press RESET, run `firmware/flash.sh`, then remove the
+jumper. After that the script asks the running firmware to enter the bootloader
+itself and no jumper is needed.
+
+There is no flashing script for Windows yet. The board keeps its firmware, so a
+PC only needs the screen. To flash from Windows, build with `arduino-cli`
+(FQBN `STMicroelectronics:stm32:GenF4:pnum=FEATHER_F405,usb=CDCgen`) and write
+the `.bin` to address `0x08000000` with STM32CubeProgrammer over USB DFU.
+
+### 2. Open the screen
+
+The screen is one web page that talks to the board over Web Serial, so it needs
+Google Chrome or Microsoft Edge. Safari and Firefox will not work.
+
+| | |
+|---|---|
+| **macOS** | Double-click `AutoOPTICS Stage.app`. If macOS refuses to open it because it was downloaded, right-click it and choose Open, or run `./screen.sh`. |
+| **Windows** | Double-click `AutoOPTICS Stage.bat`. |
+| **Anything else** | Open `app/index.html` in Chrome or Edge. |
+
+Click **Connect** and pick the Feather. To look around with no hardware, click
+**Try without the board**, or open `app/index.html?demo=hold`.
+
+### 3. Bring it up in order
+
+Follow `PLAN.md`: sensing with the heater supply off, then confirm which sensor
+is which, then an open-loop step test, then closed-loop tuning. Under
+**Tuning and limits**, **Check sensor wiring** measures the voltages on A0, A1
+and the reference and says in plain words what looks wrong.
+
+## Using the screen
+
+- **Off / Hold setpoint / Manual.** Hold runs a PI loop on the block
+  temperature; the oil settles somewhat below it. Manual sets a fixed duty for
+  open-loop tests. **Heater off** always works.
+- **Tuning and limits.** Kp, Ki, the duty clamp, the over-temperature cutoff,
+  the link timeout and which input is the block sensor. The board keeps these
+  in RAM; the screen remembers them and sends them again on connect.
+- **Capture.** Start recording, then Stop and save writes a CSV with time, both
+  temperatures and resistances, setpoint, duty, mode and fault.
+
+## What the firmware does to stay safe
+
+- **Sensor faults.** An open or shorted NTC, or a reading outside 5–90 °C, on
+  either sensor turns the heater off. An open NTC does not read as NaN: at
+  gain 4 the ADC saturates at a value that computes to about −3 °C, so the
+  firmware checks for saturation explicitly.
+- **Over-temperature cutoff** on either sensor, 40 °C by default, adjustable up
+  to a compiled-in 60 °C.
+- **Link timeout.** If the screen stops talking for 10 s while the heater is
+  enabled, the heater turns off.
+- **Latching.** Anything that trips the heater stays tripped until cleared from
+  the screen.
+- **Watchdog.** If the firmware hangs, the MCU resets and the driver's gate
+  pulldown holds the heater off.
+
+The heater is switched once per second with a variable on-fraction rather than
+by fast PWM; the thermal time constant is minutes.
+
+## Tests
+
+```bash
+firmware/test/run.sh
+```
+
+compiles the real sketch against stand-ins for the Arduino core, with a
+register-level model of the ADS122C04 and a lumped thermal plant, and checks
+the control and safety behaviour. Run it after any firmware change.
+
+## Serial protocol
+
+One JSON object per line from the board, one text command per line to it. The
+full table is in `CLAUDE.md` under "Serial protocol". For example:
+
+```
+{"t":12.000,"oil":24.1234,"blk":24.2345,"ro":10380.1,"rb":10331.2,"sp":25.000,"duty":0.1720,"mode":"pi","fault":0,"live":0,"trip":0}
+```
+
+```
+sp 25.5
+mode pi
+off
+```
+
+## License
+
+MIT. See `LICENSE`.

@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoOPTICS stage</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --text: #191919; --text2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.05);
+    --oil: #257de0; --block: #f47230; --duty: #00b894;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --text: #efefef; --text2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.07);
+      --oil: #338ced; --block: #e76624; --duty: #00a888;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 16px 20px 40px; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  header .spacer { flex: 1; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .muted { color: var(--text2); }
+  .small { font-size: 12px; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  button, input, select { font: inherit; color: inherit; }
+  button { background: var(--surface); border: 1px solid var(--axis); border-radius: 7px;
+           padding: 6px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--wash); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--text); color: var(--surface); border-color: var(--text); }
+  button.primary:hover:not(:disabled) { background: var(--text); opacity: 0.85; }
+  button.stop { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 600; }
+  button.stop:hover:not(:disabled) { background: var(--critical); opacity: 0.88; }
+  input[type=number] { width: 92px; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 7px;
+                       background: var(--surface); font-variant-numeric: tabular-nums; }
+  select { padding: 5px 8px; border: 1px solid var(--axis); border-radius: 7px; background: var(--surface); }
+  :focus-visible { outline: 2px solid var(--oil); outline-offset: 2px; }
+
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px;
+          border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--axis); flex: none; }
+  .pill.live .dot { background: var(--good); }
+  .pill.sim .dot { background: var(--warning); }
+  .pill.stale .dot { background: var(--critical); }
+
+  #banner { display: none; align-items: center; gap: 12px; margin-bottom: 14px; padding: 12px 16px;
+            border-radius: 10px; border: 1.5px solid var(--critical); background: var(--surface); }
+  #banner.show { display: flex; }
+  #banner .icon { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--critical);
+                  color: #fff; font-weight: 700; display: grid; place-items: center; }
+  #banner .body { flex: 1; }
+  #banner strong { display: block; }
+  #hint { display: none; margin-bottom: 14px; }
+  #hint.show { display: block; }
+
+  .tiles { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .tile .label { display: flex; align-items: center; gap: 7px; color: var(--text2); font-size: 12.5px; }
+  .key { display: inline-block; width: 14px; height: 0; border-top: 2px solid; border-radius: 2px; flex: none; }
+  .key.dashed { border-top: 1.5px dashed var(--text2); }
+  .tile .value { font-size: 28px; font-weight: 600; line-height: 1.15; margin: 4px 0 2px; }
+  .tile.hero .value { font-size: 52px; }
+  .tile .unit { font-size: 0.5em; font-weight: 500; color: var(--text2); margin-left: 4px; }
+  .tile .sub { color: var(--text2); font-size: 12.5px; }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+  @media (max-width: 900px) { .layout, .tiles { grid-template-columns: 1fr; } }
+  .side { display: grid; gap: 14px; }
+
+  .filters { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 7px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; border-left: 1px solid var(--axis); padding: 5px 11px; }
+  .seg button:first-child { border-left: 0; }
+  .seg button[aria-pressed=true] { background: var(--text); color: var(--surface); }
+  .seg.wide { display: flex; }
+  .seg.wide button { flex: 1; padding: 8px 6px; }
+
+  .charts { position: relative; }
+  .chart-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 2px; }
+  .chart-head h2 { margin: 0; }
+  .legend { display: flex; gap: 14px; color: var(--text2); font-size: 12.5px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  svg.chart { display: block; width: 100%; outline-offset: 0; touch-action: none; }
+  svg.chart text { fill: var(--text2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .empty { position: absolute; inset: 60px 0 auto 0; text-align: center; color: var(--text2); pointer-events: none; }
+  #tip { position: absolute; display: none; pointer-events: none; z-index: 5; min-width: 150px;
+         background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+         box-shadow: 0 4px 16px rgba(0,0,0,0.18); padding: 8px 10px; font-size: 12.5px; }
+  #tip .when { color: var(--text2); margin-bottom: 4px; }
+  #tip .row { display: flex; align-items: center; gap: 7px; }
+  #tip .row b { font-variant-numeric: tabular-nums; }
+  #tip .row span.name { color: var(--text2); }
+
+  .field { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .field label { flex: 1; min-width: 96px; }
+  .field .unit { color: var(--text2); width: 30px; }
+  input[type=range] { flex: 1; min-width: 120px; accent-color: var(--duty); }
+  details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  details[open] summary { margin-bottom: 4px; }
+  hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+
+  #log { max-height: 150px; overflow: auto; font-size: 12px; color: var(--text2); }
+  #log div { padding: 1px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+  th { color: var(--text2); font-weight: 500; }
+  th:first-child, td:first-child { text-align: left; }
+  .tablewrap { max-height: 260px; overflow: auto; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>AutoOPTICS stage</h1>
+    <span id="status" class="pill"><span class="dot"></span><span id="statusText">Not connected</span></span>
+    <span class="spacer"></span>
+    <span id="simTools" hidden>
+      <label class="small muted">Speed <select id="simSpeed"><option value="1">1×</option><option value="10" selected>10×</option><option value="60">60×</option></select></label>
+      <button id="simBreak" class="small">Open block sensor</button>
+    </span>
+    <button id="simBtn">Try without the board</button>
+    <button id="connectBtn" class="primary">Connect</button>
+  </header>
+
+  <div id="banner" role="alert">
+    <span class="icon" aria-hidden="true">!</span>
+    <div class="body"><strong id="bannerTitle"></strong><span id="bannerText" class="muted"></span></div>
+    <button id="clearBtn">Clear fault</button>
+  </div>
+  <div id="hint" class="card muted"></div>
+
+  <section class="tiles">
+    <div class="card tile hero">
+      <div class="label"><span class="key" style="border-color:var(--oil)"></span>Oil temperature</div>
+      <div class="value"><span id="oilVal">–</span><span class="unit">°C</span></div>
+      <div class="sub num" id="oilSub">&nbsp;</div>
+    </div>
+    <div class="card tile">
+      <div class="label"><span class="key" style="border-color:var(--block)"></span>Block temperature</div>
+      <div class="value"><span id="blkVal">–</span><span class="unit">°C</span></div>
+      <div class="sub num" id="blkSub">&nbsp;</div>
+      <div class="sub num" id="blkErr">&nbsp;</div>
+    </div>
+    <div class="card tile">
+      <div class="label"><span class="key" style="border-color:var(--duty)"></span>Heater</div>
+      <div class="value"><span id="dutyVal">–</span><span class="unit">% duty</span></div>
+      <div class="sub" id="modeSub">&nbsp;</div>
+    </div>
+  </section>
+
+  <div class="layout">
+    <section class="card">
+      <div class="filters" role="group" aria-label="Time range">
+        <span class="muted small">Show</span>
+        <div class="seg" id="rangeSeg">
+          <button data-range="300" aria-pressed="true">5 min</button>
+          <button data-range="1800" aria-pressed="false">30 min</button>
+          <button data-range="7200" aria-pressed="false">2 h</button>
+          <button data-range="0" aria-pressed="false">All</button>
+        </div>
+      </div>
+      <div class="charts" id="charts">
+        <div class="chart-head">
+          <h2>Temperature, °C</h2>
+          <div class="legend">
+            <span><span class="key" style="border-color:var(--oil)"></span>Oil</span>
+            <span><span class="key" style="border-color:var(--block)"></span>Block</span>
+            <span><span class="key dashed"></span>Block setpoint</span>
+          </div>
+        </div>
+        <svg id="tempChart" class="chart" height="320" tabindex="0" role="img"
+             aria-label="Oil and block temperature over time. Use the left and right arrow keys to read values."></svg>
+        <div class="chart-head" style="margin-top:10px"><h2>Heater duty, %</h2></div>
+        <svg id="dutyChart" class="chart" height="130" role="img" aria-label="Heater duty over time"></svg>
+        <div class="empty" id="empty">No data yet. Connect to the board to start.</div>
+        <div id="tip"></div>
+      </div>
+      <details id="tableDetails" style="margin-top:8px">
+        <summary>Recent samples</summary>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Elapsed</th><th>Oil °C</th><th>Block °C</th><th>Setpoint °C</th><th>Duty %</th><th>Mode</th></tr></thead>
+          <tbody id="tableBody"></tbody>
+        </table></div>
+      </details>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <h2>Heater control</h2>
+        <button id="offBtn" class="stop" style="width:100%;padding:10px" disabled>Heater off</button>
+        <div class="seg wide" id="modeSeg" style="margin-top:10px">
+          <button data-mode="off" aria-pressed="false" disabled>Off</button>
+          <button data-mode="pi" aria-pressed="false" disabled>Hold setpoint</button>
+          <button data-mode="man" aria-pressed="false" disabled>Manual</button>
+        </div>
+        <hr>
+        <div class="field" style="margin-top:0">
+          <label for="spInput">Block setpoint</label>
+          <button id="spDown" aria-label="Lower setpoint by 0.1" disabled>−</button>
+          <input id="spInput" type="number" step="0.1" min="0" max="59" disabled>
+          <button id="spUp" aria-label="Raise setpoint by 0.1" disabled>+</button>
+        </div>
+        <div class="field">
+          <span class="muted small" style="flex:1" id="spNote">The loop holds the block; the oil settles below it.</span>
+          <button id="spSet" disabled>Set</button>
+        </div>
+        <hr>
+        <div class="field" style="margin-top:0">
+          <label for="dutyRange">Manual duty</label>
+          <span class="num" id="dutyLabel">0 %</span>
+        </div>
+        <div class="field">
+          <input id="dutyRange" type="range" min="0" max="100" step="1" value="0" disabled>
+        </div>
+        <div class="muted small" style="margin-top:6px">Applies in Manual mode, for open-loop step tests.</div>
+      </section>
+
+      <section class="card">
+        <details id="tuning">
+          <summary>Tuning and limits</summary>
+          <div class="field"><label for="kp">Kp</label><input id="kp" type="number" step="0.05" min="0" max="100" data-cmd="kp" disabled><span class="unit small">/°C</span></div>
+          <div class="field"><label for="ki">Ki</label><input id="ki" type="number" step="0.001" min="0" max="10" data-cmd="ki" disabled><span class="unit small">/°C·s</span></div>
+          <div class="field"><label for="maxduty">Max duty</label><input id="maxduty" type="number" step="5" min="0" max="100" data-cmd="maxduty" data-scale="100" disabled><span class="unit small">%</span></div>
+          <div class="field"><label for="tmax">Over-temp cutoff</label><input id="tmax" type="number" step="1" min="20" max="60" data-cmd="tmax" disabled><span class="unit small">°C</span></div>
+          <div class="field"><label for="link">Link timeout</label><input id="link" type="number" step="1" min="0" max="3600" data-cmd="link" disabled><span class="unit small">s</span></div>
+          <div class="field"><label for="swap">Block sensor is on</label>
+            <select id="swap" disabled><option value="0">A0 (oil on A1)</option><option value="1">A1 (oil on A0)</option></select></div>
+          <div class="field"><button id="diagBtn" disabled>Check sensor wiring</button></div>
+          <div class="muted small" style="margin-top:6px">Measures the voltages on A0, A1 and the reference and reports them under Board messages. Heater must be off.</div>
+          <div class="muted small" style="margin-top:10px">Kp, Ki, max duty, cutoff and the sensor assignment are remembered here and sent again each time the board connects. The cutoff trips on either sensor. If this screen stops talking for longer than the link timeout, the board turns the heater off.</div>
+        </details>
+      </section>
+
+      <section class="card">
+        <h2>Capture</h2>
+        <div class="field" style="margin-top:0">
+          <button id="recBtn" disabled>Start recording</button>
+          <span id="recInfo" class="muted small num"></span>
+        </div>
+        <div class="field">
+          <button id="saveAllBtn" disabled>Save everything as CSV</button>
+          <button id="clearDataBtn" disabled>Clear plot</button>
+        </div>
+        <div class="muted small" id="bufInfo" style="margin-top:8px"></div>
+      </section>
+
+      <section class="card">
+        <h2>Board messages</h2>
+        <div id="log"><div>Nothing yet.</div></div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SVGNS = 'http://www.w3.org/2000/svg';
+
+const FAULTS = [
+  [1, 'oil sensor open, shorted or out of range'],
+  [2, 'block sensor open, shorted or out of range'],
+  [4, 'over-temperature cutoff'],
+  [8, 'ADC not answering'],
+  [16, 'this screen stopped talking to the board'],
+];
+const MODE_TEXT = { off: 'Off', pi: 'Holding setpoint', man: 'Manual' };
+const TUNING_KEY = 'autooptics.tuning.v1';
+const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'];
+
+// ---- state ------------------------------------------------------------------
+const samples = [];          // {x, wall, t, oil, blk, ro, rb, sp, duty, mode, fault}
+let link = null;             // {send(line), close(), sim}
+let cfg = null;              // latest config from the board
+let cfgSynced = false;       // saved tuning has been pushed for this connection
+let latest = null;
+let lastRxMs = 0, lastTxMs = 0, connectedAtMs = 0;
+let xBase = null, lastT = null;
+let rangeSec = 300;
+let hoverIdx = null;
+let recStart = null;         // index into samples while recording
+let spDirty = false;
+
+// ---- formatting -------------------------------------------------------------
+const fix = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '–' : v.toFixed(d);
+function fmtElapsed(s, withSec) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  const p = n => String(n).padStart(2, '0');
+  if (h > 0) return withSec ? `${h}:${p(m)}:${p(sec)}` : `${h}:${p(m)}`;
+  return `${m}:${p(sec)}`;
+}
+function faultList(bits) { return FAULTS.filter(f => bits & f[0]).map(f => f[1]).join('; '); }
+function stamp(d) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function log(text) {
+  const box = $('log');
+  if (box.dataset.started !== '1') { box.textContent = ''; box.dataset.started = '1'; }
+  const row = document.createElement('div');
+  row.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+  box.prepend(row);
+  while (box.children.length > 60) box.lastChild.remove();
+}
+
+// ---- talking to the board ---------------------------------------------------
+function send(line) {
+  if (!link) return;
+  lastTxMs = performance.now();
+  link.send(line);
+}
+
+function onLine(line) {
+  line = line.trim();
+  if (!line.startsWith('{')) return;
+  let m;
+  try { m = JSON.parse(line); } catch (e) { return; }
+  lastRxMs = performance.now();
+  if (m.cfg) onConfig(m);
+  else if (m.diag) onDiag(m);
+  else if (typeof m.msg === 'string') { log(m.msg); showConfig(); }
+  else if ('oil' in m) onTelemetry(m);
+}
+
+function onConfig(c) {
+  const first = cfg === null;
+  cfg = c;
+  if (first) log(`Firmware ${c.fw} connected`);
+  if (!cfgSynced) {
+    cfgSynced = true;
+    if (!link.sim) restoreTuning(c);
+  } else if (!link.sim) {
+    const keep = {};
+    for (const k of SAVED_KEYS) keep[k] = c[k];
+    localStorage.setItem(TUNING_KEY, JSON.stringify(keep));
+  }
+  showConfig();
+}
+
+// Put the board's values back in the fields. Also run after a refusal, so a
+// rejected entry does not sit there looking as if it had been accepted.
+function showConfig() {
+  if (!cfg) return;
+  for (const el of document.querySelectorAll('input[data-cmd]')) {
+    if (document.activeElement === el) continue;
+    el.value = +(cfg[el.dataset.cmd] * (+el.dataset.scale || 1)).toPrecision(6);
+  }
+  $('tmax').max = cfg.hardmax;
+  $('swap').value = String(cfg.swap);
+  $('spInput').max = cfg.tmax - 1;
+}
+
+// Turn the board's raw wiring measurements into something a person can act on.
+// Expected: reference and supply near 3.3 V, each input near 0.3 V at room
+// temperature (10 k NTC under a 100 k resistor).
+function onDiag(d) {
+  const lines = [];
+  if (!d.ok) lines.push('Wiring check: the ADC stopped answering part-way through.');
+  const v = x => x === null ? '?' : x.toFixed(3) + ' V';
+  const role = ch => (cfg && cfg.swap ? ['oil', 'block'] : ['block', 'oil'])[ch];
+  if (d.avdd_v !== null && d.avdd_v < 3.0) lines.push(`ADC supply is ${v(d.avdd_v)}; expected about 3.3 V. Check VIN and GND on the ADC board.`);
+  const refOk = d.vref_v !== null && d.vref_v > 2.5;
+  if (!refOk) {
+    const moved = d.vref_push_v !== null && d.vref_push_v !== undefined && d.vref_push_v - d.vref_v > 0.5;
+    lines.push(`Reference (Ref+ minus Ref−) is ${v(d.vref_v)}; expected about 3.3 V. ` + (moved
+      ? `The Ref+ pin is floating (a 50 µA test current moved it to ${v(d.vref_push_v)}): it is not connected to the excitation node.`
+      : d.vref_push_v === undefined ? 'Check that Ref+ gets 3.3 V through the 100 Ω, and that Ref− is jumpered to GND.'
+      : 'A 50 µA test current into Ref+ did not move it, so Ref+ looks connected and Ref− is the likelier fault: check that the Ref− pin really reaches GND (GND is on the other header), then that Ref+ sits at 3.3 V.'));
+  }
+  for (const [name, a] of [['A2', d.a2_v], ['A3', d.a3_v]]) {
+    if (a !== null && a !== undefined && a > 1.0) lines.push(`${name} is at ${a >= 2.04 ? '2.05 V or more' : v(a)}, but nothing should be wired to it. Something meant for another pin may have landed there.`);
+  }
+  [d.a0_v, d.a1_v].forEach((a, ch) => {
+    const name = `A${ch} (${role(ch)})`;
+    if (a === null) return;
+    if (a >= 2.0) lines.push(`${name} is at ${a >= 2.04 ? '2.05 V or more' : v(a)}: pulled up to the excitation. The NTC, or its lead to the ground bus, is open.`);
+    else if (a < 0.02) lines.push(`${name} is at ${v(a)}: no excitation is reaching it. Check the 100 kΩ from the Ref+ post to A${ch}, or look for a short to ground.`);
+    else if (refOk) {
+      const r = 100000 * a / (d.vref_v - a);
+      const t = 1 / (1 / 298.15 + Math.log(r / 10000) / 3435) - 273.15;
+      lines.push(`${name} is at ${v(a)}: ${(r / 1000).toFixed(2)} kΩ, about ${t.toFixed(1)} °C. ${t > 5 && t < 60 ? 'Looks right.' : 'That is not a believable temperature.'}`);
+    } else lines.push(`${name} is at ${v(a)}.`);
+  });
+  if (d.a0_v >= 2.0 && d.a1_v >= 2.0) lines.push('Both inputs are pulled up together, so look at what the two NTCs share: their return bus is not reaching ground.');
+  lines.push(`Wiring check: A0 ${v(d.a0_v)}, A1 ${v(d.a1_v)}, reference ${v(d.vref_v)}, supply ${v(d.avdd_v)}`);
+  for (const line of lines.reverse()) log(line);
+}
+
+// Gains live in the board's RAM, so a power cycle puts the defaults back.
+// Push whatever was last used from this screen.
+function restoreTuning(c) {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(TUNING_KEY) || 'null'); } catch (e) { saved = null; }
+  if (!saved) return;
+  const changed = [];
+  for (const k of SAVED_KEYS) {
+    if (typeof saved[k] === 'number' && Math.abs(saved[k] - c[k]) > 1e-9) {
+      send(`${k} ${saved[k]}`);
+      changed.push(`${k} ${saved[k]}`);
+    }
+  }
+  if (changed.length) log(`Restored saved settings: ${changed.join(', ')}`);
+}
+
+function onTelemetry(m) {
+  if (xBase === null) xBase = -m.t;
+  if (lastT !== null && m.t < lastT) { xBase += lastT - m.t + 1; log('Board restarted'); }
+  lastT = m.t;
+  const s = { x: m.t + xBase, wall: new Date(), t: m.t, oil: m.oil, blk: m.blk, ro: m.ro, rb: m.rb,
+              sp: m.sp, duty: m.duty, mode: m.mode, fault: m.fault, live: m.live, trip: m.trip };
+  if (latest && latest.mode !== s.mode) log(`Mode: ${MODE_TEXT[s.mode] || s.mode}`);
+  if (s.trip && (!latest || latest.trip !== s.trip)) log(`Heater shut off: ${faultList(s.trip)}`);
+  samples.push(s);
+  latest = s;
+  // Heartbeat rides on incoming data rather than a timer, because background
+  // tabs have their timers throttled and the board would see the link drop.
+  if (performance.now() - lastTxMs > 1500) send('ping');
+  if (!document.hidden) renderAll();
+}
+
+function setConnected(newLink) {
+  link = newLink;
+  cfg = null; cfgSynced = false; latest = null; spDirty = false;
+  connectedAtMs = performance.now(); lastRxMs = 0;
+  send('get');
+  updateEnabled();
+  renderAll();
+}
+
+function setDisconnected(why) {
+  if (!link) return;
+  link = null; latest = null;
+  if (why) log(why);
+  updateEnabled();
+  renderAll();
+}
+
+// Real board over Web Serial.
+async function openSerial(port) {
+  await port.open({ baudRate: 115200 });
+  // The STM32 core drops everything it prints until DTR is asserted.
+  await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+  const writer = port.writable.getWriter();
+  const enc = new TextEncoder();
+  let reader = null, closing = false;
+  const me = {
+    sim: false,
+    send(line) { writer.write(enc.encode(line + '\n')).catch(() => {}); },
+    async close() {
+      closing = true;
+      try { await reader.cancel(); } catch (e) {}
+      try { writer.releaseLock(); } catch (e) {}
+      try { await port.close(); } catch (e) {}
+    },
+  };
+  (async () => {
+    const dec = new TextDecoder();
+    let buf = '';
+    try {
+      reader = port.readable.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, nl)); buf = buf.slice(nl + 1); }
+        if (buf.length > 4096) buf = '';
+      }
+    } catch (e) { /* unplugged */ }
+    try { reader.releaseLock(); } catch (e) {}
+    if (!closing) {
+      try { writer.releaseLock(); } catch (e) {}
+      try { await port.close(); } catch (e) {}
+      if (link === me) setDisconnected('Board disconnected');
+    }
+  })();
+  return me;
+}
+
+async function connectClicked() {
+  if (link) {
+    // Leaving on purpose: turn the heater off rather than letting the link timeout do it.
+    send('off');
+    const l = link;
+    setDisconnected(l.sim ? 'Simulation stopped' : 'Disconnected');
+    await new Promise(r => setTimeout(r, 150));
+    await l.close();
+    return;
+  }
+  if (!('serial' in navigator)) {
+    showHint('This browser has no Web Serial support. Open this page in Google Chrome or Microsoft Edge.');
+    return;
+  }
+  try {
+    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0483 }] });
+    setConnected(await openSerial(port));
+  } catch (e) {
+    if (e.name !== 'NotFoundError') log(`Could not open the port: ${e.message}`);
+  }
+}
+
+// ---- simulated board, so the screen can be tried with nothing attached -------
+// Same line protocol as the firmware; plant numbers are CLAUDE.md's estimates.
+function makeSim() {
+  const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, link: 10,
+              integ: 0, duty: 0, man: 0, trip: 0, live: 0, tb: 22, to: 22, t: 0, open: false };
+  let timer = null;
+  const emit = obj => setTimeout(() => onLine(JSON.stringify(obj)), 0);
+  const cfgOut = () => emit({ cfg: 1, fw: 'simulated', sp: s.sp, kp: s.kp, ki: s.ki, maxduty: s.maxduty,
+                              tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap });
+  const off = () => { s.mode = 'off'; s.duty = 0; s.man = 0; s.integ = 0; };
+  const noise = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.0006;
+  function tick() {
+    s.t += 1;
+    s.tb += (0.315 * s.duty - 0.018 * (s.tb - 22)) / 8.5;
+    s.to += ((22 + 0.35 * (s.tb - 22)) - s.to) / 20;
+    const blk = s.open ? null : s.tb + noise(), oil = s.to + noise();
+    s.live = (s.open ? 2 : 0) | ((s.tb > s.tmax || s.to > s.tmax) ? 4 : 0);
+    if (s.live && s.mode !== 'off') { s.trip |= s.live; off(); }
+    if (s.mode === 'pi') {
+      const err = s.sp - blk, step = s.ki * err, u = s.kp * err + s.integ + step;
+      if (!((u > s.maxduty && err > 0) || (u < 0 && err < 0))) s.integ += step;
+      s.integ = Math.min(s.maxduty, Math.max(0, s.integ));
+      s.duty = Math.min(s.maxduty, Math.max(0, s.kp * err + s.integ));
+    } else if (s.mode === 'man') s.duty = Math.min(s.maxduty, s.man);
+    else s.duty = 0;
+    const ohm = T => T === null ? null : +(10000 * Math.exp(3435 * (1 / (T + 273.15) - 1 / 298.15))).toFixed(1);
+    onLine(JSON.stringify({ t: s.t, oil: +oil.toFixed(4), blk: blk === null ? null : +blk.toFixed(4),
+      ro: ohm(oil), rb: ohm(blk), sp: s.sp, duty: +s.duty.toFixed(4), mode: s.mode,
+      fault: s.live | s.trip, live: s.live, trip: s.trip }));
+  }
+  function setSpeed(x) { clearInterval(timer); timer = setInterval(tick, 1000 / x); }
+  setSpeed(+$('simSpeed').value);
+  return {
+    sim: true, setSpeed,
+    setOpen(v) { s.open = v; },
+    send(line) {
+      const [cmd, arg] = line.trim().split(/\s+/);
+      const v = parseFloat(arg);
+      const refuse = text => emit({ msg: text });
+      if (cmd === 'ping') return;
+      if (cmd === 'get') return cfgOut();
+      if (cmd === 'diag') return emit({ diag: 1, ok: 1, a0_v: s.open ? 2.048 : 0.33, a1_v: 0.335, vref_v: 3.297, avdd_v: 3.301 });
+      if (cmd === 'off') { off(); return emit({ msg: 'heater off' }); }
+      if (cmd === 'clear') { s.trip = 0; return emit({ msg: s.live ? 'trip cleared; a fault is still present' : 'fault cleared' }); }
+      if (cmd === 'mode') {
+        if (arg === 'off') return off();
+        if (s.live || s.trip) return refuse('refused: fault active, clear it first');
+        if (arg === 'pi') { if (s.mode !== 'pi') s.integ = s.duty; s.mode = 'pi'; }
+        else if (arg === 'man') { if (s.mode !== 'man') s.man = s.duty; s.mode = 'man'; }
+        return;
+      }
+      if (!isFinite(v)) return refuse('refused: unknown command or missing number');
+      if (cmd === 'sp') { if (v < 0 || v > s.tmax - 1) return refuse('refused: setpoint must be 0 .. cutoff - 1 C'); s.sp = v; }
+      else if (cmd === 'duty') { if (s.mode !== 'man') return refuse('duty ignored: not in manual mode'); if (v < 0 || v > 1) return refuse('refused: duty must be 0 .. 1'); s.man = v; }
+      else if (cmd === 'kp') s.kp = v;
+      else if (cmd === 'ki') s.ki = v;
+      else if (cmd === 'maxduty') { if (v < 0 || v > 1) return refuse('refused: maxduty must be 0 .. 1'); s.maxduty = v; }
+      else if (cmd === 'tmax') { if (v < 20 || v > 60) return refuse('refused: cutoff outside the allowed range'); s.tmax = v; s.sp = Math.min(s.sp, v - 1); }
+      else if (cmd === 'link') s.link = v;
+      else if (cmd === 'swap') { if (s.mode !== 'off') return refuse('refused: turn the heater off before swapping channels'); s.swap = v ? 1 : 0; }
+      else return refuse('refused: unknown command');
+      cfgOut();
+    },
+    close() { clearInterval(timer); },
+  };
+}
+
+// ---- controls ---------------------------------------------------------------
+function updateEnabled() {
+  const on = !!link;
+  for (const el of document.querySelectorAll('#modeSeg button, #offBtn, #spInput, #spDown, #spUp, #spSet, #dutyRange, #tuning input, #swap, #diagBtn, #recBtn')) el.disabled = !on;
+  $('connectBtn').textContent = on ? (link.sim ? 'Stop simulation' : 'Disconnect') : 'Connect';
+  $('connectBtn').classList.toggle('primary', !on);
+  $('simBtn').hidden = on;
+  $('simTools').hidden = !(on && link.sim);
+}
+
+function sendSetpoint() {
+  const v = parseFloat($('spInput').value);
+  if (!isFinite(v)) return false;
+  spDirty = false;
+  send(`sp ${v.toFixed(3)}`);
+  return true;
+}
+function nudgeSetpoint(delta) {
+  const base = parseFloat($('spInput').value);
+  if (!isFinite(base)) return;
+  $('spInput').value = (Math.round((base + delta) * 10) / 10).toFixed(2);
+  sendSetpoint();
+}
+
+$('connectBtn').onclick = connectClicked;
+$('simBtn').onclick = () => { clearData(); setConnected(makeSim()); log('Simulation started: no hardware is being driven'); };
+$('simSpeed').onchange = e => link && link.sim && link.setSpeed(+e.target.value);
+$('simBreak').onclick = e => {
+  const open = e.target.dataset.open !== '1';
+  e.target.dataset.open = open ? '1' : '';
+  e.target.textContent = open ? 'Reconnect block sensor' : 'Open block sensor';
+  if (link && link.sim) link.setOpen(open);
+};
+$('offBtn').onclick = () => send('off');
+$('clearBtn').onclick = () => send('clear');
+$('modeSeg').onclick = e => {
+  const mode = e.target.dataset.mode;
+  if (!mode) return;
+  if (mode === 'pi') sendSetpoint();
+  send(`mode ${mode}`);
+  if (mode === 'man') send(`duty ${(+$('dutyRange').value / 100).toFixed(3)}`);
+};
+$('spInput').oninput = () => { spDirty = true; };
+$('spInput').onkeydown = e => { if (e.key === 'Enter') sendSetpoint(); };
+$('spSet').onclick = sendSetpoint;
+$('spDown').onclick = () => nudgeSetpoint(-0.1);
+$('spUp').onclick = () => nudgeSetpoint(0.1);
+$('dutyRange').oninput = e => { $('dutyLabel').textContent = `${e.target.value} %`; };
+$('dutyRange').onchange = e => { if (latest && latest.mode === 'man') send(`duty ${(+e.target.value / 100).toFixed(3)}`); };
+for (const el of document.querySelectorAll('input[data-cmd]')) {
+  el.onchange = () => {
+    const v = parseFloat(el.value);
+    if (isFinite(v)) send(`${el.dataset.cmd} ${v / (+el.dataset.scale || 1)}`);
+    el.blur();
+  };
+}
+$('swap').onchange = e => send(`swap ${e.target.value}`);
+$('diagBtn').onclick = () => send('diag');
+$('rangeSeg').onclick = e => {
+  if (e.target.dataset.range === undefined) return;
+  rangeSec = +e.target.dataset.range;
+  for (const b of $('rangeSeg').children) b.setAttribute('aria-pressed', String(b === e.target));
+  hoverIdx = null;
+  renderAll();
+};
+
+// ---- capture ----------------------------------------------------------------
+function csvText(rows) {
+  const n = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : v.toFixed(d);
+  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault'];
+  for (const s of rows) {
+    out.push([s.wall.toISOString(), s.x.toFixed(3), s.t.toFixed(3), n(s.oil, 4), n(s.blk, 4), n(s.ro, 1), n(s.rb, 1),
+              n(s.sp, 3), n(s.duty, 4), s.mode, s.fault].join(','));
+  }
+  return out.join('\n') + '\n';
+}
+async function saveCsv(rows) {
+  if (!rows.length) return;
+  const name = `autooptics_${stamp(rows[0].wall)}.csv`;
+  const text = csvText(rows);
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: name,
+        types: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }] });
+      const w = await handle.createWritable();
+      await w.write(text);
+      await w.close();
+      log(`Saved ${rows.length} samples to ${handle.name}`);
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') { log('Save cancelled; the samples are still here'); return; }
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  log(`Saved ${rows.length} samples to Downloads/${name}`);
+}
+$('recBtn').onclick = () => {
+  if (recStart === null) {
+    recStart = samples.length;
+    log('Recording started');
+  } else {
+    const rows = samples.slice(recStart);
+    recStart = null;
+    saveCsv(rows);
+  }
+  renderCapture();
+};
+$('saveAllBtn').onclick = () => saveCsv(samples.slice());
+function clearData() {
+  samples.length = 0; xBase = null; lastT = null; recStart = null; hoverIdx = null;
+}
+$('clearDataBtn').onclick = () => { clearData(); renderAll(); };
+window.addEventListener('beforeunload', e => { if (recStart !== null) { e.preventDefault(); e.returnValue = ''; } });
+
+function renderCapture() {
+  const rec = recStart !== null;
+  $('recBtn').textContent = rec ? 'Stop and save' : 'Start recording';
+  $('recBtn').classList.toggle('primary', rec);
+  $('recInfo').textContent = rec ? `● recording, ${samples.length - recStart} samples` : '';
+  $('saveAllBtn').disabled = $('clearDataBtn').disabled = samples.length === 0;
+  $('bufInfo').textContent = samples.length
+    ? `${samples.length} samples in memory, ${fmtElapsed(samples[samples.length - 1].x, true)} since the first.`
+    : '';
+}
+
+// ---- readouts ---------------------------------------------------------------
+function sigma(key) {
+  if (!samples.length) return null;
+  const from = samples[samples.length - 1].x - 300;
+  let n = 0, sum = 0, sq = 0;
+  for (let i = samples.length - 1; i >= 0 && samples[i].x >= from; i--) {
+    const v = samples[i][key];
+    if (v === null) continue;
+    n++; sum += v; sq += v * v;
+  }
+  if (n < 30) return null;
+  const mean = sum / n;
+  return Math.sqrt(Math.max(0, sq / n - mean * mean) * n / (n - 1));
+}
+function sensorSub(ohm, sd) {
+  const parts = [];
+  if (ohm !== null && ohm !== undefined) parts.push(`${(ohm / 1000).toFixed(3)} kΩ`);
+  if (sd !== null) parts.push(`σ over 5 min ${sd < 0.1 ? (sd * 1000).toFixed(1) + ' mK' : sd.toFixed(3) + ' °C'}`);
+  return parts.join(' · ') || '\u00a0';
+}
+function showHint(text) { $('hint').textContent = text; $('hint').classList.toggle('show', !!text); }
+
+function renderReadouts() {
+  const s = latest;
+  const now = performance.now();
+  const stale = link && lastRxMs && now - lastRxMs > 3000;
+  const silent = link && !lastRxMs && now - connectedAtMs > 3000;
+  const pill = $('status');
+  pill.className = 'pill' + (!link ? '' : (stale || silent) ? ' stale' : link.sim ? ' sim' : ' live');
+  $('statusText').textContent = !link ? 'Not connected'
+    : silent ? 'Connected, no data'
+    : stale ? 'No data for ' + Math.round((now - lastRxMs) / 1000) + ' s'
+    : link.sim ? 'Simulation, no hardware'
+    : `Connected${cfg ? ' · firmware ' + cfg.fw : ''}`;
+  showHint(silent && !link.sim
+    ? 'The port is open but nothing is arriving. The board is probably not running the AutoOPTICS firmware yet: flash it with firmware/flash.sh, then reconnect.'
+    : '');
+
+  if (s && !spDirty && document.activeElement !== $('spInput')) $('spInput').value = s.sp.toFixed(2);
+
+  $('oilVal').textContent = s ? fix(s.oil, 3) : '–';
+  $('blkVal').textContent = s ? fix(s.blk, 3) : '–';
+  $('oilSub').textContent = s ? sensorSub(s.ro, sigma('oil')) : '\u00a0';
+  $('blkSub').textContent = s ? sensorSub(s.rb, sigma('blk')) : '\u00a0';
+  $('blkErr').textContent = (s && s.mode === 'pi' && s.blk !== null)
+    ? `${s.blk - s.sp >= 0 ? '+' : '−'}${Math.abs(s.blk - s.sp).toFixed(3)} °C from setpoint` : '\u00a0';
+  $('dutyVal').textContent = s ? fix(s.duty * 100, 1) : '–';
+  $('modeSub').textContent = !s ? '\u00a0'
+    : s.mode === 'pi' ? `Holding block at ${s.sp.toFixed(2)} °C`
+    : s.mode === 'man' ? 'Manual, open loop' : 'Off';
+  for (const b of $('modeSeg').children) b.setAttribute('aria-pressed', String(!!s && b.dataset.mode === s.mode));
+
+  const fault = s ? s.fault : 0, trip = s ? s.trip : 0, live = s ? s.live : 0;
+  $('banner').classList.toggle('show', !!fault);
+  if (fault) {
+    $('bannerTitle').textContent = trip ? `Heater shut off: ${faultList(trip)}` : `Fault: ${faultList(fault)}`;
+    $('bannerText').textContent = trip
+      ? (live ? `Still present: ${faultList(live)}. ` : '') + 'Clear the fault to allow heating again.'
+      : 'The heater cannot be turned on until this is fixed.';
+    $('clearBtn').hidden = !trip;
+  }
+}
+
+// ---- charts -----------------------------------------------------------------
+function el(parent, name, attrs) {
+  const e = document.createElementNS(SVGNS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent.appendChild(e);
+  return e;
+}
+function niceStep(span, target) {
+  const raw = span / target, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400];
+function lowerBound(x) {
+  let lo = 0, hi = samples.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (samples[mid].x < x) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+function visibleWindow() {
+  if (!samples.length) return null;
+  const xMax = samples[samples.length - 1].x;
+  const xMin = rangeSec ? Math.max(samples[0].x, xMax - rangeSec) : samples[0].x;
+  return { xMin, xMax: Math.max(xMax, xMin + 10), i0: lowerBound(xMin), i1: samples.length - 1 };
+}
+
+// Screen-space points for one series, split into runs wherever a value is
+// null. When there are more samples than pixels, each pixel column keeps its
+// min and max so spikes survive.
+function seriesRuns(win, get, sx, sy, plotW) {
+  const runs = [];
+  let run = null;
+  const add = i => {
+    if (!run) runs.push(run = []);
+    run.push([sx(samples[i].x).toFixed(1), sy(get(samples[i])).toFixed(1)]);
+  };
+  const count = win.i1 - win.i0 + 1;
+  if (count > plotW * 3) {
+    const per = count / plotW;
+    for (let b = 0; b < plotW; b++) {
+      const a = win.i0 + Math.floor(b * per), z = Math.min(win.i1, win.i0 + Math.floor((b + 1) * per) - 1);
+      let lo = null, hi = null;
+      for (let i = a; i <= z; i++) {
+        const v = get(samples[i]);
+        if (v === null) continue;
+        if (lo === null || v < get(samples[lo])) lo = i;
+        if (hi === null || v > get(samples[hi])) hi = i;
+      }
+      if (lo === null) { run = null; continue; }
+      add(Math.min(lo, hi));
+      if (lo !== hi) add(Math.max(lo, hi));
+    }
+  } else {
+    for (let i = win.i0; i <= win.i1; i++) {
+      if (get(samples[i]) === null) run = null; else add(i);
+    }
+  }
+  return runs;
+}
+function runPath(run, stepped) {
+  return run.map((p, k) => k === 0 ? `M${p[0]},${p[1]}` : stepped ? `H${p[0]}V${p[1]}` : `L${p[0]},${p[1]}`).join('');
+}
+
+function drawChart(svg, win, opt) {
+  const W = svg.clientWidth || 600, H = +svg.getAttribute('height');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.textContent = '';
+  const m = { l: 52, r: 14, t: 8, b: 24 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  if (!win || pw < 50) return null;
+
+  let yMin = opt.yMin, yMax = opt.yMax;
+  if (yMin === undefined) {
+    yMin = Infinity; yMax = -Infinity;
+    for (let i = win.i0; i <= win.i1; i++) {
+      for (const sr of opt.series) {
+        const v = sr.get(samples[i]);
+        if (v !== null) { if (v < yMin) yMin = v; if (v > yMax) yMax = v; }
+      }
+    }
+    if (!isFinite(yMin)) { yMin = 20; yMax = 30; }
+    const span = Math.max(yMax - yMin, opt.minSpan), mid = (yMin + yMax) / 2;
+    yMin = mid - span * 0.58; yMax = mid + span * 0.58;
+  }
+  const sx = x => m.l + (x - win.xMin) / (win.xMax - win.xMin) * pw;
+  const sy = y => m.t + (1 - (y - yMin) / (yMax - yMin)) * ph;
+
+  const yStep = opt.yStep || niceStep(yMax - yMin, 5);
+  const dec = Math.min(4, Math.max(0, -Math.floor(Math.log10(yStep) + 1e-9)));
+  for (let y = Math.ceil(yMin / yStep - 1e-9) * yStep; y <= yMax + yStep * 1e-6; y += yStep) {
+    el(svg, 'line', { x1: m.l, x2: W - m.r, y1: sy(y), y2: sy(y), stroke: 'var(--grid)', 'stroke-width': 1 });
+    el(svg, 'text', { x: m.l - 8, y: sy(y) + 4, 'text-anchor': 'end' }).textContent = y.toFixed(dec);
+  }
+  const span = win.xMax - win.xMin;
+  const xStep = TIME_STEPS.find(s => span / s <= Math.max(2, pw / 90)) || 86400;
+  for (let x = Math.ceil(win.xMin / xStep) * xStep; x <= win.xMax; x += xStep) {
+    el(svg, 'line', { x1: sx(x), x2: sx(x), y1: m.t + ph, y2: m.t + ph + 4, stroke: 'var(--axis)', 'stroke-width': 1 });
+    el(svg, 'text', { x: sx(x), y: H - 5, 'text-anchor': 'middle' }).textContent = fmtElapsed(x, xStep < 60 && x >= 3600);
+  }
+  el(svg, 'line', { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, stroke: 'var(--axis)', 'stroke-width': 1 });
+
+  for (const sr of opt.series) {
+    const runs = seriesRuns(win, sr.get, sx, sy, pw);
+    if (!runs.length) continue;
+    if (sr.area) {
+      const base = sy(0).toFixed(1);
+      el(svg, 'path', { d: runs.map(r => `${runPath(r, sr.stepped)}V${base}H${r[0][0]}Z`).join(''),
+        fill: sr.color, opacity: 0.1, stroke: 'none' });
+    }
+    el(svg, 'path', Object.assign({ d: runs.map(r => runPath(r, sr.stepped)).join(''), fill: 'none', stroke: sr.color,
+      'stroke-width': sr.ref ? 1.5 : 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' },
+      sr.ref ? { 'stroke-dasharray': '6 4' } : {}));
+  }
+  // End dots, with a surface ring so they read where the lines cross.
+  const last = samples[win.i1];
+  for (const sr of opt.series) {
+    const v = sr.get(last);
+    if (sr.ref || v === null) continue;
+    el(svg, 'circle', { cx: sx(last.x), cy: sy(v), r: 4, fill: sr.color, stroke: 'var(--surface)', 'stroke-width': 2 });
+  }
+  if (hoverIdx !== null && hoverIdx >= win.i0 && hoverIdx <= win.i1) {
+    const h = samples[hoverIdx];
+    el(svg, 'line', { x1: sx(h.x), x2: sx(h.x), y1: m.t, y2: m.t + ph, stroke: 'var(--text2)', 'stroke-width': 1 });
+    for (const sr of opt.series) {
+      const v = sr.get(h);
+      if (sr.ref || v === null) continue;
+      el(svg, 'circle', { cx: sx(h.x), cy: sy(v), r: 4, fill: sr.color, stroke: 'var(--surface)', 'stroke-width': 2 });
+    }
+  }
+  return { sx, m, pw, win };
+}
+
+const tempSeries = [
+  { get: s => s.mode === 'pi' ? s.sp : null, color: 'var(--text2)', ref: true, stepped: true },
+  { get: s => s.blk, color: 'var(--block)' },
+  { get: s => s.oil, color: 'var(--oil)' },
+];
+const dutySeries = [{ get: s => s.duty * 100, color: 'var(--duty)', stepped: true, area: true }];
+let geom = null;
+
+function renderCharts() {
+  const win = visibleWindow();
+  $('empty').hidden = !!win;
+  geom = drawChart($('tempChart'), win, { series: tempSeries, minSpan: 0.02 });
+  drawChart($('dutyChart'), win, { series: dutySeries, yMin: 0, yMax: 105, yStep: 25 });
+  renderTip();
+}
+
+function renderTip() {
+  const tip = $('tip');
+  if (hoverIdx === null || !geom || !samples[hoverIdx]) { tip.style.display = 'none'; return; }
+  const s = samples[hoverIdx];
+  tip.textContent = '';
+  const when = document.createElement('div');
+  when.className = 'when';
+  when.textContent = `${fmtElapsed(s.x, true)} · ${s.wall.toLocaleTimeString()}`;
+  tip.appendChild(when);
+  const rows = [['Oil', fix(s.oil, 3) + ' °C', 'var(--oil)', false], ['Block', fix(s.blk, 3) + ' °C', 'var(--block)', false]];
+  if (s.mode === 'pi') rows.push(['Setpoint', s.sp.toFixed(2) + ' °C', 'var(--text2)', true]);
+  rows.push(['Duty', fix(s.duty * 100, 1) + ' %', 'var(--duty)', false]);
+  for (const [name, value, color, dashed] of rows) {
+    const row = document.createElement('div'); row.className = 'row';
+    const key = document.createElement('span'); key.className = 'key' + (dashed ? ' dashed' : '');
+    if (!dashed) key.style.borderColor = color;
+    const b = document.createElement('b'); b.textContent = value;
+    const n = document.createElement('span'); n.className = 'name'; n.textContent = name;
+    row.append(key, b, n);
+    tip.appendChild(row);
+  }
+  tip.style.display = 'block';
+  const box = $('charts').getBoundingClientRect();
+  const x = geom.sx(s.x);
+  const left = x + 14 + tip.offsetWidth > box.width ? x - 14 - tip.offsetWidth : x + 14;
+  tip.style.left = `${Math.max(0, left)}px`;
+  tip.style.top = '40px';
+}
+
+function hoverFromPointer(e) {
+  if (!geom) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const x = geom.win.xMin + (px - geom.m.l) / geom.pw * (geom.win.xMax - geom.win.xMin);
+  let i = Math.min(samples.length - 1, lowerBound(x));
+  if (i > 0 && Math.abs(samples[i - 1].x - x) < Math.abs(samples[i].x - x)) i--;
+  if (i !== hoverIdx) { hoverIdx = i; renderCharts(); }
+}
+for (const id of ['tempChart', 'dutyChart']) {
+  $(id).addEventListener('pointermove', hoverFromPointer);
+  $(id).addEventListener('pointerleave', () => { hoverIdx = null; renderCharts(); });
+}
+$('tempChart').addEventListener('keydown', e => {
+  if (!samples.length || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  const start = hoverIdx === null ? samples.length - 1 : hoverIdx;
+  hoverIdx = Math.max(geom ? geom.win.i0 : 0, Math.min(samples.length - 1, start + (e.key === 'ArrowLeft' ? -1 : 1)));
+  renderCharts();
+});
+$('tempChart').addEventListener('blur', () => { hoverIdx = null; renderCharts(); });
+
+function renderTable() {
+  if (!$('tableDetails').open) return;
+  const body = $('tableBody');
+  body.textContent = '';
+  for (let i = samples.length - 1; i >= Math.max(0, samples.length - 30); i--) {
+    const s = samples[i], tr = document.createElement('tr');
+    for (const text of [fmtElapsed(s.x, true), fix(s.oil, 4), fix(s.blk, 4), s.mode === 'pi' ? s.sp.toFixed(2) : '–',
+                        fix(s.duty * 100, 1), MODE_TEXT[s.mode] || s.mode]) {
+      const td = document.createElement('td'); td.textContent = text; tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+}
+$('tableDetails').addEventListener('toggle', renderTable);
+
+function renderAll() { renderReadouts(); renderCharts(); renderCapture(); renderTable(); }
+
+new ResizeObserver(() => renderCharts()).observe($('charts'));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
+setInterval(renderReadouts, 1000);   // keeps the "no data" status honest when lines stop arriving
+
+if ('serial' in navigator) {
+  navigator.serial.addEventListener('disconnect', () => { if (link && !link.sim) setDisconnected('Board unplugged'); });
+  // Reopen a port this page was already given, so a reload carries straight on.
+  navigator.serial.getPorts().then(async ports => {
+    if (ports.length !== 1 || link) return;
+    try { setConnected(await openSerial(ports[0])); } catch (e) { /* in use elsewhere, or not plugged in */ }
+  });
+}
+updateEnabled();
+renderAll();
+
+// index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 C.
+const demo = new URLSearchParams(location.search).get('demo');
+if (demo !== null) {
+  $('simSpeed').value = '60';
+  $('simBtn').click();
+  if (demo === 'hold') {
+    setTimeout(() => { $('spInput').value = '25'; $('modeSeg').querySelector('[data-mode=pi]').click(); }, 300);
+  }
+}
+</script>
+</body>
+</html>

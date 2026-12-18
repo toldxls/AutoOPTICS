@@ -1,0 +1,25 @@
+#!/bin/bash
+# Double-click launcher for the stage screen. Serves app/index.html (next to
+# this .app) on a fixed local address and opens it in its own Chrome window.
+# The address is fixed so Chrome remembers the USB permission and saved tuning.
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+PORT=8765
+URL="http://127.0.0.1:$PORT/"
+
+PY=/opt/homebrew/bin/python3
+[ -x "$PY" ] || PY=/usr/local/bin/python3
+[ -x "$PY" ] || PY=/usr/bin/python3
+
+if ! /usr/bin/curl -s -o /dev/null --max-time 1 "$URL"; then
+  nohup "$PY" -m http.server "$PORT" --bind 127.0.0.1 --directory "$ROOT/app" >/dev/null 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    /usr/bin/curl -s -o /dev/null --max-time 1 "$URL" && break
+    sleep 0.3
+  done
+fi
+
+if [ -d "/Applications/Google Chrome.app" ]; then
+  /usr/bin/open -na "Google Chrome" --args --app="$URL"
+else
+  /usr/bin/osascript -e 'display alert "AutoOPTICS Stage needs Google Chrome" message "The screen talks to the board over Web Serial, which Safari does not support. Install Google Chrome and open this again."'
+fi

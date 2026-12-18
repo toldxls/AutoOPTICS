@@ -1,0 +1,127 @@
+<svg width="1600" height="1600" viewBox="-12 -12 960 960" xmlns="http://www.w3.org/2000/svg">
+<style>
+text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+.ts{font-size:12px;fill:#5F5E5A}
+.th{font-size:13px;font-weight:500;fill:#2C2C2A}
+.pin{font-size:11px;fill:#2C2C2A}
+.box{fill:#FFFFFF;stroke:#B4B2A9;stroke-width:0.8}
+.w{stroke:#5F5E5A;stroke-width:1.1;fill:none}
+.post{stroke:#5F5E5A;stroke-width:3;fill:none;stroke-linecap:round}
+.dash{fill:none;stroke:#C9C7BF;stroke-width:0.8;stroke-dasharray:5 4}
+.teal rect{fill:#E1F5EE;stroke:#0F6E56;stroke-width:0.8}
+.teal text{fill:#085041}
+.pur rect{fill:#EEEDFE;stroke:#534AB7;stroke-width:0.8}
+.pur text{fill:#3C3489}
+.cor rect{fill:#FAECE7;stroke:#993C1D;stroke-width:0.8}
+.cor text{fill:#712B13}
+.dot{fill:#5F5E5A}
+.pad{fill:#FFFFFF;stroke:#2C2C2A;stroke-width:1.1}
+.note{font-size:12px;fill:#2C2C2A}
+.amb{font-size:11px;font-weight:500;fill:#854F0B}
+.notehead{font-size:12px;font-weight:500;fill:#5F5E5A}
+.nc{font-size:11px;fill:#A3A199}
+.padnc{fill:#FFFFFF;stroke:#B4B2A9;stroke-width:0.8}
+</style>
+<rect x="-12" y="-12" width="960" height="960" fill="#FFFFFF"/>
+
+<rect class="dash" x="30" y="110" width="840" height="372" rx="8"/>
+<text class="ts" x="45" y="130" text-anchor="start">sensor cluster &#183; the ADC breakout has two headers</text>
+<g class="pur"><rect x="300" y="350" width="400" height="80" rx="4"/><text class="th" x="500" y="388" text-anchor="middle">ADS122C04</text><text class="pin" x="500" y="404" text-anchor="middle">STEMMA QT to Feather</text></g>
+<rect class="pad" x="335" y="345" width="10" height="10"/>
+<text class="pin" x="340" y="370" text-anchor="middle">Ref&#8722;</text>
+<rect class="padnc" x="395" y="345" width="10" height="10"/>
+<text class="nc" x="400" y="370" text-anchor="middle">A3</text>
+<rect class="padnc" x="455" y="345" width="10" height="10"/>
+<text class="nc" x="460" y="370" text-anchor="middle">A2</text>
+<rect class="pad" x="515" y="345" width="10" height="10"/>
+<text class="pin" x="520" y="370" text-anchor="middle">A1</text>
+<rect class="pad" x="575" y="345" width="10" height="10"/>
+<text class="pin" x="580" y="370" text-anchor="middle">A0</text>
+<rect class="pad" x="635" y="345" width="10" height="10"/>
+<text class="pin" x="640" y="370" text-anchor="middle">Ref+</text>
+<rect class="padnc" x="335" y="425" width="10" height="10"/>
+<text class="nc" x="340" y="420" text-anchor="middle">RST</text>
+<rect class="padnc" x="395" y="425" width="10" height="10"/>
+<text class="nc" x="400" y="420" text-anchor="middle">DRDY</text>
+<rect class="padnc" x="455" y="425" width="10" height="10"/>
+<text class="nc" x="460" y="420" text-anchor="middle">SDA</text>
+<rect class="padnc" x="515" y="425" width="10" height="10"/>
+<text class="nc" x="520" y="420" text-anchor="middle">SCL</text>
+<rect class="pad" x="575" y="425" width="10" height="10"/>
+<text class="pin" x="580" y="420" text-anchor="middle">GND</text>
+<rect class="pad" x="635" y="425" width="10" height="10"/>
+<text class="pin" x="640" y="420" text-anchor="middle">VIN</text>
+<text class="ts" x="292" y="362" text-anchor="end">analog header</text>
+<text class="ts" x="292" y="426" text-anchor="end">power / I&#178;C header</text>
+<line class="post" x1="640" y1="150" x2="640" y2="345"/>
+<text class="amb" x="648" y="140" text-anchor="start">Ref+ post</text>
+<line class="w" x1="640" y1="150" x2="615" y2="150"/><rect class="box" x="545" y="140" width="70" height="20" rx="3"/><text class="pin" x="580" y="154" text-anchor="middle">100 k&#937;</text>
+<line class="w" x1="545" y1="150" x2="520" y2="150"/><line class="w" x1="520" y1="150" x2="520" y2="345"/>
+<line class="w" x1="640" y1="196" x2="634" y2="196"/><rect class="box" x="586" y="186" width="48" height="20" rx="3"/><text class="pin" x="610" y="200" text-anchor="middle">100 k&#937;</text>
+<line class="w" x1="586" y1="196" x2="580" y2="196"/><line class="w" x1="580" y1="196" x2="580" y2="345"/>
+<circle class="dot" cx="520" cy="240" r="3.5"/><line class="w" x1="520" y1="240" x2="210" y2="240"/>
+<g class="teal"><rect x="110" y="222" width="100" height="36" rx="4"/><text class="th" x="160" y="238" text-anchor="middle">NTC oil</text><text class="pin" x="160" y="252" text-anchor="middle">10 k&#937;</text></g>
+<line class="w" x1="110" y1="240" x2="80" y2="240"/>
+<circle class="dot" cx="580" cy="290" r="3.5"/><line class="w" x1="580" y1="290" x2="526" y2="290"/><path class="w" d="M526 290 A 6 6 0 0 0 514 290"/><line class="w" x1="514" y1="290" x2="210" y2="290"/>
+<g class="teal"><rect x="110" y="272" width="100" height="36" rx="4"/><text class="th" x="160" y="288" text-anchor="middle">NTC block</text><text class="pin" x="160" y="302" text-anchor="middle">10 k&#937;</text></g>
+<line class="w" x1="110" y1="290" x2="80" y2="290"/>
+<line class="w" x1="80" y1="240" x2="80" y2="462"/><circle class="dot" cx="80" cy="290" r="3.5"/><circle class="dot" cx="80" cy="462" r="3.5"/>
+<line class="post" x1="580" y1="435" x2="580" y2="462"/>
+<text class="amb" x="588" y="476" text-anchor="start">GND post</text>
+<line class="w" x1="45" y1="462" x2="694" y2="462"/>
+<text class="amb" x="130" y="456" text-anchor="middle">ground bus</text>
+<line class="w" x1="340" y1="345" x2="340" y2="325"/><line class="w" x1="340" y1="325" x2="180" y2="325"/><line class="w" x1="180" y1="325" x2="180" y2="462"/><circle class="dot" cx="180" cy="462" r="3.5"/>
+<text class="pin" x="188" y="342" text-anchor="start">Ref&#8722; jumper</text>
+<line class="w" x1="640" y1="250" x2="652" y2="250"/><rect class="box" x="652" y="240" width="46" height="20" rx="3"/><text class="pin" x="675" y="254" text-anchor="middle">10 &#181;F</text>
+<line class="w" x1="698" y1="250" x2="706" y2="250"/><line class="w" x1="706" y1="250" x2="706" y2="444"/><path class="w" d="M706 444 A 6 6 0 0 1 706 456"/><line class="w" x1="706" y1="456" x2="706" y2="462"/><line class="w" x1="706" y1="462" x2="694" y2="462"/>
+<line class="w" x1="640" y1="435" x2="640" y2="450"/><line class="w" x1="640" y1="450" x2="760" y2="450"/><line class="w" x1="760" y1="450" x2="760" y2="340"/>
+<rect class="box" x="751" y="290" width="18" height="50" rx="3"/><text class="pin" x="775" y="319" text-anchor="start">100 &#937;</text>
+<line class="w" x1="760" y1="290" x2="760" y2="172"/><line class="w" x1="760" y1="172" x2="640" y2="172"/>
+<line class="w" x1="45" y1="462" x2="45" y2="625"/>
+<text class="pin" x="52" y="520" text-anchor="start">ground link</text>
+
+<rect class="dash" x="30" y="496" width="840" height="224" rx="8"/>
+<text class="ts" x="858" y="710" text-anchor="end">heater drive</text>
+
+<rect class="box" x="60" y="540" width="140" height="70" rx="4"/>
+<text class="th" x="130" y="566" text-anchor="middle">Feather STM32F405</text>
+<text class="pin" x="130" y="584" text-anchor="middle">pin 6 &#183; PWM</text>
+<text class="pin" x="130" y="600" text-anchor="middle">STEMMA QT to ADC</text>
+
+<line class="w" x1="200" y1="575" x2="240" y2="575"/>
+<rect class="box" x="240" y="565" width="60" height="20" rx="3"/>
+<text class="pin" x="270" y="579" text-anchor="middle">330 &#937;</text>
+<line class="w" x1="300" y1="575" x2="340" y2="575"/>
+
+<g class="pur"><rect x="340" y="530" width="180" height="110" rx="4"/><text class="th" x="430" y="550" text-anchor="middle">MOSFET driver 5648</text><text class="pin" x="350" y="579" text-anchor="start">In</text><text class="pin" x="350" y="594" text-anchor="start">V+</text><text class="pin" x="350" y="629" text-anchor="start">GND</text><text class="pin" x="510" y="564" text-anchor="end">+</text><text class="pin" x="510" y="604" text-anchor="end">&#8722;</text><text class="nc" x="510" y="618" text-anchor="end">switched, not GND</text></g>
+
+<line class="w" x1="520" y1="560" x2="560" y2="560"/>
+<g class="cor"><rect x="560" y="545" width="150" height="30" rx="4"/><text class="th" x="635" y="565" text-anchor="middle">nichrome in block</text></g>
+<line class="w" x1="710" y1="560" x2="745" y2="560"/>
+<line class="w" x1="745" y1="560" x2="745" y2="600"/>
+<line class="w" x1="745" y1="600" x2="520" y2="600"/>
+
+<line class="w" x1="45" y1="625" x2="340" y2="625"/>
+<circle class="dot" cx="260" cy="625" r="3.5"/>
+
+<rect class="box" x="60" y="645" width="130" height="60" rx="4"/>
+<text class="th" x="125" y="670" text-anchor="middle">Lab supply</text>
+<text class="pin" x="125" y="688" text-anchor="middle">0.5 A limit</text>
+<text class="pin" x="196" y="664" text-anchor="start">&#8722;</text>
+<line class="w" x1="190" y1="660" x2="260" y2="660"/>
+<line class="w" x1="260" y1="660" x2="260" y2="625"/>
+<text class="pin" x="196" y="684" text-anchor="start">+</text>
+<line class="w" x1="190" y1="680" x2="300" y2="680"/>
+<line class="w" x1="300" y1="680" x2="300" y2="590"/>
+<line class="w" x1="300" y1="590" x2="340" y2="590"/>
+
+<text class="notehead" x="45" y="752">build notes</text>
+<text class="note" x="45" y="776">Two headers, drawn schematically &#8212; match every pin by its printed label</text>
+<text class="note" x="45" y="798">Ref+ post carries only: 100 &#937; from VIN, 10 &#181;F, the two 100 k&#937;</text>
+<text class="note" x="45" y="820">NTC returns, 10 &#181;F and the Ref&#8722; jumper all go to GND, never to Ref+</text>
+<text class="note" x="45" y="842">There is no GND on the analog header: Ref&#8722; needs a wire across</text>
+<text class="note" x="500" y="776">A0 = block NTC, A1 = oil NTC; an NTC has no polarity</text>
+<text class="note" x="500" y="798">100 &#937; feeds Ref+; 330 &#937; is the gate resistor. Do not swap them</text>
+<text class="note" x="500" y="820">Supply &#8722; and the ground link both land on a driver GND pad</text>
+<text class="note" x="500" y="842">Driver &#8722; terminal is the switched side of the heater, not a ground</text>
+</svg>

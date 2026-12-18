@@ -1,0 +1,148 @@
+<svg width="1600" height="1580" viewBox="-12 -12 800 790" xmlns="http://www.w3.org/2000/svg">
+<style>
+text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+.t{font-size:14px;fill:#2C2C2A}
+.ts{font-size:12px;fill:#5F5E5A}
+.th{font-size:14px;font-weight:500;fill:#2C2C2A}
+.box{fill:#FFFFFF;stroke:#B4B2A9;stroke-width:0.8}
+.w{stroke:#5F5E5A;stroke-width:0.9;fill:none}
+.dash{fill:none;stroke:#C9C7BF;stroke-width:0.8;stroke-dasharray:5 4}
+.teal rect{fill:#E1F5EE;stroke:#0F6E56;stroke-width:0.8}
+.teal text{fill:#085041}
+.pur rect{fill:#EEEDFE;stroke:#534AB7;stroke-width:0.8}
+.pur text{fill:#3C3489}
+.cor rect{fill:#FAECE7;stroke:#993C1D;stroke-width:0.8}
+.cor text{fill:#712B13}
+.dot{fill:#5F5E5A}
+.cal circle{fill:#FFFFFF;stroke:#BA7517;stroke-width:1.2}
+.cal text{font-size:11px;font-weight:500;fill:#854F0B}
+.note{font-size:12px;fill:#2C2C2A}
+.notehead{font-size:12px;font-weight:500;fill:#5F5E5A}
+</style>
+<rect x="-12" y="-12" width="800" height="790" fill="#FFFFFF"/>
+
+<rect class="dash" x="30" y="40" width="620" height="340" rx="8"/>
+<rect class="dash" x="30" y="396" width="620" height="228" rx="8"/>
+
+<rect class="box" x="40" y="48" width="100" height="48" rx="4"/>
+<text class="th" x="90" y="70" text-anchor="middle">Feather</text>
+<text class="ts" x="90" y="86" text-anchor="middle">3V3 logic</text>
+
+<line class="w" x1="140" y1="73" x2="170" y2="73"/>
+<rect class="box" x="170" y="62" width="60" height="22" rx="4"/>
+<text class="ts" x="200" y="77" text-anchor="middle">100 &#937;</text>
+<line class="w" x1="230" y1="73" x2="580" y2="73"/>
+<circle class="dot" cx="270" cy="73" r="3"/>
+
+<line class="w" x1="300" y1="73" x2="300" y2="100"/>
+<rect class="box" x="275" y="100" width="50" height="22" rx="4"/>
+<text class="ts" x="300" y="115" text-anchor="middle">10 &#181;F</text>
+<line class="w" x1="300" y1="122" x2="300" y2="145"/>
+<line class="w" x1="291" y1="145" x2="309" y2="145"/>
+<line class="w" x1="294" y1="149" x2="306" y2="149"/>
+<line class="w" x1="297" y1="153" x2="303" y2="153"/>
+
+<line class="w" x1="340" y1="73" x2="340" y2="270"/>
+<text class="ts" x="334" y="264" text-anchor="end">Ref+</text>
+
+<line class="w" x1="460" y1="73" x2="460" y2="100"/>
+<rect class="box" x="418" y="100" width="84" height="22" rx="4"/>
+<text class="ts" x="460" y="115" text-anchor="middle">100 k&#937; 0.1%</text>
+<line class="w" x1="460" y1="122" x2="460" y2="185"/>
+<circle class="dot" cx="460" cy="160" r="3"/>
+<g class="teal"><rect x="417" y="185" width="86" height="38" rx="4"/><text class="th" x="460" y="201" text-anchor="middle">NTC block</text><text class="ts" x="460" y="216" text-anchor="middle">10 k&#937;</text></g>
+<line class="w" x1="460" y1="223" x2="460" y2="238"/>
+<line class="w" x1="451" y1="238" x2="469" y2="238"/>
+<line class="w" x1="454" y1="242" x2="466" y2="242"/>
+<line class="w" x1="457" y1="246" x2="463" y2="246"/>
+<line class="w" x1="460" y1="160" x2="400" y2="160"/>
+<line class="w" x1="400" y1="160" x2="400" y2="270"/>
+<text class="ts" x="406" y="264" text-anchor="start">A0</text>
+
+<line class="w" x1="580" y1="73" x2="580" y2="100"/>
+<rect class="box" x="538" y="100" width="84" height="22" rx="4"/>
+<text class="ts" x="580" y="115" text-anchor="middle">100 k&#937; 0.1%</text>
+<line class="w" x1="580" y1="122" x2="580" y2="185"/>
+<circle class="dot" cx="580" cy="160" r="3"/>
+<g class="teal"><rect x="537" y="185" width="86" height="38" rx="4"/><text class="th" x="580" y="201" text-anchor="middle">NTC oil</text><text class="ts" x="580" y="216" text-anchor="middle">10 k&#937;</text></g>
+<line class="w" x1="580" y1="223" x2="580" y2="238"/>
+<line class="w" x1="571" y1="238" x2="589" y2="238"/>
+<line class="w" x1="574" y1="242" x2="586" y2="242"/>
+<line class="w" x1="577" y1="246" x2="583" y2="246"/>
+<line class="w" x1="580" y1="160" x2="635" y2="160"/>
+<line class="w" x1="635" y1="160" x2="635" y2="300"/>
+<line class="w" x1="635" y1="300" x2="430" y2="300"/>
+<text class="ts" x="530" y="294" text-anchor="middle">A1</text>
+
+<line class="w" x1="90" y1="96" x2="90" y2="300"/>
+<line class="w" x1="90" y1="300" x2="120" y2="300"/>
+<rect class="box" x="120" y="289" width="88" height="22" rx="4"/>
+<text class="ts" x="164" y="304" text-anchor="middle">STEMMA QT</text>
+<line class="w" x1="208" y1="300" x2="250" y2="300"/>
+
+<g class="pur"><rect x="250" y="270" width="180" height="60" rx="4"/><text class="th" x="340" y="296" text-anchor="middle">ADS122C04</text><text class="ts" x="340" y="315" text-anchor="middle">24-bit ADC</text></g>
+<line class="w" x1="280" y1="330" x2="280" y2="352"/>
+<circle class="dot" cx="280" cy="352" r="4"/>
+<text class="ts" x="292" y="348" text-anchor="start">Ref&#8722; &#183; sensor star</text>
+<line class="w" x1="280" y1="352" x2="55" y2="352"/>
+<line class="w" x1="55" y1="352" x2="55" y2="545"/>
+<text class="ts" x="640" y="370" text-anchor="end">sensing</text>
+
+<rect class="box" x="75" y="438" width="100" height="48" rx="4"/>
+<text class="th" x="125" y="460" text-anchor="middle">Feather</text>
+<text class="ts" x="125" y="477" text-anchor="middle">PWM out</text>
+<line class="w" x1="175" y1="462" x2="195" y2="462"/>
+<rect class="box" x="195" y="451" width="60" height="22" rx="4"/>
+<text class="ts" x="225" y="466" text-anchor="middle">330 &#937;</text>
+<line class="w" x1="255" y1="462" x2="270" y2="462"/>
+<line class="w" x1="125" y1="486" x2="125" y2="545"/>
+
+<g class="pur"><rect x="270" y="406" width="150" height="104" rx="4"/><text class="th" x="345" y="428" text-anchor="middle">MOSFET driver</text><text class="ts" x="345" y="444" text-anchor="middle">Adafruit 5648</text><text class="ts" x="280" y="466" text-anchor="start">In</text><text class="ts" x="300" y="504" text-anchor="middle">GND</text><text class="ts" x="390" y="504" text-anchor="middle">V+</text><text class="ts" x="412" y="462" text-anchor="end">+</text><text class="ts" x="412" y="492" text-anchor="end">&#8722;</text></g>
+
+<line class="w" x1="420" y1="458" x2="470" y2="458"/>
+<g class="cor"><rect x="470" y="444" width="115" height="28" rx="4"/><text class="th" x="527" y="463" text-anchor="middle">nichrome</text></g>
+<line class="w" x1="585" y1="458" x2="620" y2="458"/>
+<line class="w" x1="620" y1="458" x2="620" y2="488"/>
+<line class="w" x1="620" y1="488" x2="420" y2="488"/>
+
+<line class="w" x1="300" y1="510" x2="300" y2="545"/>
+<line class="w" x1="55" y1="545" x2="300" y2="545"/>
+<circle class="dot" cx="300" cy="545" r="4"/>
+<text class="ts" x="312" y="541" text-anchor="start">power star</text>
+
+<line class="w" x1="390" y1="510" x2="390" y2="584"/>
+
+<rect class="box" x="75" y="550" width="110" height="48" rx="4"/>
+<text class="th" x="130" y="572" text-anchor="middle">Lab supply</text>
+<text class="ts" x="130" y="589" text-anchor="middle">0.5 A limit</text>
+<text class="ts" x="191" y="562" text-anchor="start">&#8722;</text>
+<line class="w" x1="185" y1="566" x2="300" y2="566"/>
+<line class="w" x1="300" y1="566" x2="300" y2="545"/>
+<text class="ts" x="191" y="580" text-anchor="start">+</text>
+<line class="w" x1="185" y1="584" x2="390" y2="584"/>
+<text class="ts" x="640" y="612" text-anchor="end">heater drive</text>
+
+<g class="cal"><circle cx="255" cy="150" r="9"/><text x="255" y="154" text-anchor="middle">1</text></g>
+<g class="cal"><circle cx="270" cy="52" r="9"/><text x="270" y="56" text-anchor="middle">2</text></g>
+<g class="cal"><circle cx="520" cy="250" r="9"/><text x="520" y="254" text-anchor="middle">3</text></g>
+<g class="cal"><circle cx="383" cy="240" r="9"/><text x="383" y="244" text-anchor="middle">4</text></g>
+<g class="cal"><circle cx="620" cy="510" r="9"/><text x="620" y="514" text-anchor="middle">5</text></g>
+<g class="cal"><circle cx="55" cy="415" r="9"/><text x="55" y="419" text-anchor="middle">6</text></g>
+<g class="cal"><circle cx="340" cy="560" r="9"/><text x="340" y="564" text-anchor="middle">7</text></g>
+
+<text class="notehead" x="45" y="655">wiring notes</text>
+<g class="cal"><circle cx="52" cy="680" r="9"/><text x="52" y="684" text-anchor="middle">1</text></g>
+<text class="note" x="70" y="684">10 &#181;F &#8212; <tspan font-weight="500">shortest</tspan> ground, straight to ADC pad</text>
+<g class="cal"><circle cx="52" cy="704" r="9"/><text x="52" y="708" text-anchor="middle">2</text></g>
+<text class="note" x="70" y="708">One junction: 100 &#937;, 100 k&#937; tops, cap, Ref+</text>
+<g class="cal"><circle cx="52" cy="728" r="9"/><text x="52" y="732" text-anchor="middle">3</text></g>
+<text class="note" x="70" y="732">NTC &#8212; <tspan font-weight="500">&#8805; 20 mm</tspan> free lead before anchoring</text>
+<g class="cal"><circle cx="52" cy="752" r="9"/><text x="52" y="756" text-anchor="middle">4</text></g>
+<text class="note" x="70" y="756">Twisted pair, away from heater leads</text>
+<g class="cal"><circle cx="400" cy="680" r="9"/><text x="400" y="684" text-anchor="middle">5</text></g>
+<text class="note" x="418" y="684">Heater loop &#8212; twist, keep tight, measure R in situ</text>
+<g class="cal"><circle cx="400" cy="704" r="9"/><text x="400" y="708" text-anchor="middle">6</text></g>
+<text class="note" x="418" y="708">Ground link &#8212; own conductor, &#181;A only, length free</text>
+<g class="cal"><circle cx="400" cy="728" r="9"/><text x="400" y="732" text-anchor="middle">7</text></g>
+<text class="note" x="418" y="732">Supply &#8722; on driver GND terminal, <tspan font-weight="500">never</tspan> a shared rail</text>
+</svg>
