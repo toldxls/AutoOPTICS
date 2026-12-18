@@ -7,7 +7,7 @@
 // anything is drawn and, if a newer build of this page has been downloaded
 // (see "Updates" under Preferences), swaps that build in before the app starts.
 (function () {
-  var BUILT_IN = '0.3.1';
+  var BUILT_IN = '0.3.2';
   function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
   function newer(a, b) {
     a = String(a).replace(/^v/, '').split('.'); b = String(b).replace(/^v/, '').split('.');
@@ -21,16 +21,18 @@
   var app = window.AUTOOPTICS = { version: BUILT_IN, installed: before ? before.installed : BUILT_IN,
                                   swapping: false, newer: newer };
   if (before) return;
-  if (/[?&]builtin\b/.test(location.search) || prefs.update === 'off') return;
+  if (/[?&]builtin\b/.test(location.search)) return;
 
   var update = read('autooptics.update.v1');
   if (!update || !update.html || !newer(update.version, BUILT_IN)) return;
   if ((prefs.update || 'auto') !== 'auto' && !update.accepted) return;
   // A build that starts up clears this marker. Finding it still set means the
-  // downloaded build did not get as far as running last time, so drop it.
+  // downloaded build did not get as far as running last time, so drop it and
+  // remember not to fetch that version again automatically.
   if (localStorage.getItem('autooptics.update.pending') === update.version) {
     localStorage.removeItem('autooptics.update.v1');
     localStorage.removeItem('autooptics.update.pending');
+    localStorage.setItem('autooptics.update.bad', update.version);
     return;
   }
   localStorage.setItem('autooptics.update.pending', update.version);
@@ -158,6 +160,12 @@
 
   .maincol { display: grid; gap: 14px; min-width: 0; }
   .caprow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  dialog { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
+           padding: 18px 20px; width: min(430px, 92vw); box-shadow: 0 12px 40px rgba(0,0,0,0.35); }
+  dialog::backdrop { background: rgba(0,0,0,0.45); }
+  dialog h2 { font-size: 16px; margin-bottom: 8px; }
+  dialog p { margin: 0 0 10px; }
+  dialog .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
   #updateBar { display: none; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 16px; }
   #updateBar.show { display: flex; }
   #updateBar .body { flex: 1; min-width: 200px; }
@@ -362,11 +370,10 @@
       <section class="card">
         <h2>Updates</h2>
         <div class="field" style="margin-top:0"><label for="prefUpdate">New versions</label>
-          <select id="prefUpdate"><option value="auto">Install automatically</option><option value="notify">Tell me, and let me decide</option><option value="off">Never check</option></select></div>
+          <select id="prefUpdate"><option value="auto">Install automatically</option><option value="notify">Ask me first</option></select></div>
         <div class="field"><span class="num" id="versionText" style="flex:1"></span><button id="checkBtn">Check now</button></div>
         <div class="muted small num" id="updateStatus" style="margin-top:6px">&nbsp;</div>
-        <div class="field" id="revertRow" hidden><span class="muted small" style="flex:1">Go back to the copy stored on this computer. This also switches new versions to "Tell me".</span><button id="revertBtn">Use installed copy</button></div>
-        <div class="muted small" style="margin-top:10px">Checking asks GitHub for the latest release of this screen. A new version is downloaded in the background and used the next time the screen starts; it never changes while you are running. This updates the screen only, never the firmware on the board.</div>
+        <div class="muted small" style="margin-top:10px">The screen looks for a new version each time it starts. Installing restarts the screen, which takes a second; it never restarts by itself while the heater is on or a recording is running. Only the screen is updated, never the firmware on the board.</div>
       </section>
 
       <section class="card">
@@ -384,6 +391,18 @@
     </div>
   </div>
 </main>
+
+<dialog id="updateDialog" aria-labelledby="dlgTitle">
+  <h2 id="dlgTitle"></h2>
+  <p id="dlgText" class="muted"></p>
+  <p id="dlgWarn" class="small" hidden></p>
+  <div class="row">
+    <a id="dlgNotes" class="small" target="_blank" rel="noopener">What changed</a>
+    <span style="flex:1"></span>
+    <button id="dlgLater">Later</button>
+    <button id="dlgInstall" class="primary" autofocus>Install and restart</button>
+  </div>
+</dialog>
 
 <script>
 (function () {
@@ -405,7 +424,8 @@ const TUNING_KEY = 'autooptics.tuning.v1';
 const PREFS_KEY = 'autooptics.prefs.v1';
 const UPDATE_KEY = 'autooptics.update.v1';
 const PENDING_KEY = 'autooptics.update.pending';
-const CHECKED_KEY = 'autooptics.update.checked';
+const BAD_KEY = 'autooptics.update.bad';
+const APPLIED_KEY = 'autooptics.update.applied';     // sessionStorage: version a restart was meant to bring in
 const PREF_DEFAULTS = { theme: 'system', range: 300, update: 'auto', supplyA: 0.5, heaterR: 1.27, keepHours: 24 };
 const readJson = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
 // Where new versions come from. 'autooptics.update.source' can point these
@@ -416,6 +436,7 @@ const SOURCE = Object.assign({
   notes: 'https://github.com/toldxls/AutoOPTICS/releases',
 }, readJson('autooptics.update.source') || {});
 let prefs = Object.assign({}, PREF_DEFAULTS, readJson(PREFS_KEY) || {});
+if (prefs.update !== 'auto') prefs.update = 'notify';   // "never check" no longer exists
 const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'];
 
 const OIL_KEY = 'autooptics.oil.v1';
@@ -1283,7 +1304,7 @@ function setPref(key, value) {
 $('prefTheme').onchange = e => setPref('theme', e.target.value);
 $('prefRange').onchange = e => setPref('range', +e.target.value);
 $('prefKeep').onchange = e => setPref('keepHours', +e.target.value);
-$('prefUpdate').onchange = e => { setPref('update', e.target.value); if (e.target.value !== 'off') checkForUpdate(false); };
+$('prefUpdate').onchange = e => { setPref('update', e.target.value); checkForUpdate(false, false); };
 $('prefSupplyA').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('supplyA', v); };
 $('prefHeaterR').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('heaterR', v); };
 $('prefsResetBtn').onclick = () => {
@@ -1294,37 +1315,38 @@ $('prefsResetBtn').onclick = () => {
 
 // ---- updates ----------------------------------------------------------------
 // The page cannot rewrite its own file, so a newer build is kept in the
-// browser's storage and the bootstrap at the top of this file swaps it in at
-// the next start. Nothing changes while a session is running.
+// browser's storage and the bootstrap at the top of this file swaps it in when
+// the page next loads. "Installing" is therefore: fetch it, store it, reload.
 let updateStatus = '';
 let available = null;            // {version, tag} seen on GitHub and newer than what is running
 function downloaded() {
   const u = readJson(UPDATE_KEY);
   return u && u.html && APP.newer(u.version, APP.version) ? u : null;
 }
-function renderUpdate() {
-  const viaDownload = APP.version !== APP.installed;
-  $('versionText').textContent = viaDownload
-    ? `Running version ${APP.version} (downloaded). The copy on this computer is ${APP.installed}.`
-    : `This is version ${APP.version}.`;
-  $('revertRow').hidden = !viaDownload;
-  $('updateStatus').textContent = updateStatus || '\u00a0';
+// Why a restart has to wait, or '' if it does not.
+function busyReason() {
+  if (link && !link.sim && latest && latest.mode !== 'off') return 'the heater is on';
+  if (recStart !== null) return 'a recording is running';
+  return '';
+}
+function offered() {
+  if (available) return available;
   const got = downloaded();
-  const ready = got && (prefs.update === 'auto' || got.accepted) && prefs.update !== 'off';
-  const offer = !ready && available && prefs.update !== 'off';
-  $('updateBar').classList.toggle('show', !!(ready || offer));
+  return got ? { version: got.version, tag: `v${got.version}` } : null;
+}
+function renderUpdate() {
+  $('versionText').textContent = `Version ${APP.version}`;
+  $('updateStatus').textContent = updateStatus || '\u00a0';
+  const found = offered();
+  $('updateBar').classList.toggle('show', !!found);
   $('updateNotes').href = SOURCE.notes;
-  if (ready) {
-    $('updateTitle').textContent = `Version ${got.version} is ready.`;
-    $('updateText').textContent = 'It will be used the next time the screen starts.';
-    $('updateBtn').textContent = 'Restart now';
-  } else if (offer) {
-    $('updateTitle').textContent = `Version ${available.version} is available.`;
-    $('updateText').textContent = `You are running ${APP.version}.`;
-    $('updateBtn').textContent = 'Update';
+  if (found) {
+    $('updateTitle').textContent = `Version ${found.version} is available.`;
+    $('updateText').textContent = downloaded() ? 'It will be used the next time the screen starts.' : `You are running ${APP.version}.`;
+    $('updateBtn').textContent = 'Install and restart';
   }
 }
-async function fetchUpdate(found, accepted) {
+async function fetchUpdate(found) {
   const res = await fetch(SOURCE.raw.replace('{tag}', found.tag), { cache: 'no-store' });
   if (!res.ok) throw new Error(`download failed (${res.status})`);
   const html = await res.text();
@@ -1332,12 +1354,40 @@ async function fetchUpdate(found, accepted) {
   if (html.length < 5000 || html.length > 3e6 || !html.includes(`var BUILT_IN = '${found.version}'`)) {
     throw new Error('the downloaded file is not the expected version');
   }
-  localStorage.setItem(UPDATE_KEY, JSON.stringify({ version: found.version, html, accepted: !!accepted }));
+  localStorage.setItem(UPDATE_KEY, JSON.stringify({ version: found.version, html, accepted: true }));
   localStorage.removeItem(PENDING_KEY);
-  log(`Version ${found.version} of the screen has been downloaded`);
 }
-async function checkForUpdate(manual) {
-  if (prefs.update === 'off' && !manual) return;
+function restartInto(version) {
+  sessionStorage.setItem(APPLIED_KEY, version);
+  location.reload();
+}
+async function installAndRestart(found) {
+  const why = busyReason();
+  if (why) { updateStatus = `Not installed: ${why}.`; log(updateStatus); renderUpdate(); return; }
+  try {
+    const got = downloaded();
+    if (!(got && got.version === found.version)) await fetchUpdate(found);
+    localStorage.removeItem(BAD_KEY);
+    restartInto(found.version);
+  } catch (e) {
+    updateStatus = `Could not install version ${found.version}: ${e.message}.`;
+    log(updateStatus); renderUpdate();
+  }
+}
+function showUpdateDialog(found) {
+  const why = busyReason();
+  $('dlgTitle').textContent = `Version ${found.version} is available`;
+  $('dlgText').textContent = `You are running version ${APP.version}. Installing restarts the screen, which takes a second.`;
+  $('dlgWarn').hidden = !why;
+  $('dlgWarn').textContent = why ? `It cannot be installed right now because ${why}.` : '';
+  $('dlgInstall').disabled = !!why;
+  $('dlgNotes').href = SOURCE.notes;
+  $('dlgInstall').onclick = () => { $('updateDialog').close(); installAndRestart(found); };
+  $('dlgLater').onclick = () => $('updateDialog').close();
+  if (!$('updateDialog').open) $('updateDialog').showModal();
+}
+// manual: the person pressed Check now. atStart: the check made as the screen opens.
+async function checkForUpdate(manual, atStart) {
   updateStatus = 'Checking…'; renderUpdate();
   try {
     const res = await fetch(SOURCE.api, { cache: 'no-store' });
@@ -1345,43 +1395,34 @@ async function checkForUpdate(manual) {
     const tag = (await res.json()).tag_name;
     if (typeof tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag)) throw new Error('unexpected release name');
     const version = tag.replace(/^v/, '');
-    localStorage.setItem(CHECKED_KEY, String(Date.now()));
     const stamp = new Date().toLocaleTimeString();
     if (!APP.newer(version, APP.version)) {
       available = null;
       updateStatus = `Up to date. Checked at ${stamp}.`;
     } else {
       available = { version, tag };
-      const got = downloaded();
-      if (prefs.update === 'auto' && !(got && got.version === version)) await fetchUpdate(available, true);
-      updateStatus = `Version ${version} found. Checked at ${stamp}.`;
+      updateStatus = `Version ${version} is available. Checked at ${stamp}.`;
+      if (manual) {
+        showUpdateDialog(available);
+      } else if (prefs.update === 'auto') {
+        if (localStorage.getItem(BAD_KEY) === version || sessionStorage.getItem(APPLIED_KEY) === version) {
+          // It was tried and this older build is still what is running.
+          updateStatus = `Version ${version} did not start properly when tried, so it was not installed again. Check now retries it.`;
+        } else {
+          const got = downloaded();
+          if (!(got && got.version === version)) await fetchUpdate(available);
+          // Nothing is going on yet at start-up, so switch over straight away.
+          if (atStart && !busyReason() && !/[?&]builtin\b/.test(location.search)) { restartInto(version); return; }
+        }
+      }
     }
   } catch (e) {
     updateStatus = `Could not check for a new version: ${e.message}.`;
   }
   renderUpdate();
 }
-$('checkBtn').onclick = () => checkForUpdate(true);
-$('updateBtn').onclick = async () => {
-  const got = downloaded();
-  const ready = got && (prefs.update === 'auto' || got.accepted);
-  if (!ready) {
-    if (!available) return;
-    try { await fetchUpdate(available, true); } catch (e) { updateStatus = `Update failed: ${e.message}.`; log(updateStatus); }
-    renderUpdate();
-    return;
-  }
-  if (latest && latest.mode !== 'off') { log('Turn the heater off before restarting the screen'); return; }
-  location.reload();
-};
-$('revertBtn').onclick = () => {
-  if (latest && latest.mode !== 'off') { log('Turn the heater off before restarting the screen'); return; }
-  localStorage.removeItem(UPDATE_KEY);
-  localStorage.removeItem(PENDING_KEY);
-  // Otherwise the next automatic check would simply install it again.
-  if (prefs.update === 'auto') { prefs.update = 'notify'; localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
-  location.reload();
-};
+$('checkBtn').onclick = () => checkForUpdate(true, false);
+$('updateBtn').onclick = () => { const found = offered(); if (found) installAndRestart(found); };
 // A stored download that is no newer than the copy on this computer is clutter.
 { const u = readJson(UPDATE_KEY); if (u && !APP.newer(u.version, APP.installed)) localStorage.removeItem(UPDATE_KEY); }
 
@@ -1393,11 +1434,12 @@ renderAll();
 
 // Got this far, so this build starts properly (see the bootstrap at the top).
 localStorage.removeItem(PENDING_KEY);
-if (prefs.update !== 'off') {
-  const sinceCheck = Date.now() - (+localStorage.getItem(CHECKED_KEY) || 0);
-  setTimeout(() => checkForUpdate(false), sinceCheck > 6 * 3600e3 ? 3000 : 6 * 3600e3 - sinceCheck);
-  setInterval(() => checkForUpdate(false), 6 * 3600e3);
+if (sessionStorage.getItem(APPLIED_KEY) === APP.version) {
+  sessionStorage.removeItem(APPLIED_KEY);
+  log(`Updated to version ${APP.version}`);
 }
+setTimeout(() => checkForUpdate(false, true), 3000);
+setInterval(() => checkForUpdate(false, false), 6 * 3600e3);
 // For poking at from the browser console.
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
             get prefs() { return prefs; }, csvText, measErr, withErr, checkForUpdate };

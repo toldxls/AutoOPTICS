@@ -178,13 +178,23 @@ and the reference and says in plain words what looks wrong.
 
 ### Updates
 
-The screen checks GitHub for a newer release when it starts. By default it
-downloads the new version in the background and uses it from the next start; it
-never changes during a session. Under Preferences this can be set to ask first
-or switched off, and a downloaded version can be dropped in favour of the copy
-on the computer. If a downloaded version fails to start, the screen goes back
-to the installed copy by itself on the following start. Only the screen is
-updated this way, never the firmware.
+The screen asks GitHub for the latest release each time it starts, and every
+six hours while it stays open.
+
+- **Install automatically** (the default): a newer version is downloaded and
+  the screen restarts into it straight away at start-up. If the heater is on or
+  a recording is running it waits and offers **Install and restart** instead.
+- **Ask me first**: a bar offers the new version; nothing is downloaded until
+  you accept.
+- **Check now** (under Preferences) pops up the new version, if there is one,
+  with an **Install and restart** button.
+
+If a downloaded version fails to start, the screen goes back to the copy on the
+computer the next time it is opened and does not fetch that version again by
+itself. Opening `app/index.html?builtin` forces the copy on the computer at any
+time. Only the screen is updated this way, never the firmware. A copy older
+than 0.3.0 has no updater and stays as it is; replace it with a current
+download.
 
 To publish a version, set `BUILT_IN` at the top of `app/index.html`, run
 `tools/package.sh`, and tag the release `v` plus that number. The updater
