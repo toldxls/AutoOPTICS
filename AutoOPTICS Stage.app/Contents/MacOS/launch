@@ -1,25 +1,39 @@
 #!/bin/bash
-# Double-click launcher for the stage screen. Serves app/index.html (next to
-# this .app) on a fixed local address and opens it in its own Chrome window.
-# The address is fixed so Chrome remembers the USB permission and saved tuning.
-ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+# Double-click launcher for the stage screen.
+#
+# Looks for app/index.html next to this .app (a checkout of the repository),
+# and otherwise uses the copy packed inside the bundle (a downloaded release).
+# If Python is available the page is served on a fixed local address, so Chrome
+# remembers the USB permission between sessions; if not, the page is opened
+# straight from disk, which works too but asks for the port each time.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PAGE_DIR="$(cd "$HERE/../../.." && pwd)/app"
+[ -f "$PAGE_DIR/index.html" ] || PAGE_DIR="$(cd "$HERE/../Resources/app" && pwd)"
 PORT=8765
 URL="http://127.0.0.1:$PORT/"
 
-PY=/opt/homebrew/bin/python3
-[ -x "$PY" ] || PY=/usr/local/bin/python3
-[ -x "$PY" ] || PY=/usr/bin/python3
+if [ ! -d "/Applications/Google Chrome.app" ]; then
+  /usr/bin/osascript -e 'display alert "AutoOPTICS Stage needs Google Chrome" message "The screen talks to the board over Web Serial, which Safari does not support. Install Google Chrome and open this again."'
+  exit 1
+fi
+
+PY=""
+for candidate in /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+  [ -x "$candidate" ] && PY="$candidate" && break
+done
+# /usr/bin/python3 is only real once the Xcode command line tools are installed;
+# without them, running it pops up an installer instead.
+if [ -z "$PY" ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then PY=/usr/bin/python3; fi
 
 if ! /usr/bin/curl -s -o /dev/null --max-time 1 "$URL"; then
-  nohup "$PY" -m http.server "$PORT" --bind 127.0.0.1 --directory "$ROOT/app" >/dev/null 2>&1 &
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    /usr/bin/curl -s -o /dev/null --max-time 1 "$URL" && break
-    sleep 0.3
-  done
+  if [ -n "$PY" ]; then
+    nohup "$PY" -m http.server "$PORT" --bind 127.0.0.1 --directory "$PAGE_DIR" >/dev/null 2>&1 &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      /usr/bin/curl -s -o /dev/null --max-time 1 "$URL" && break
+      sleep 0.3
+    done
+  fi
 fi
+/usr/bin/curl -s -o /dev/null --max-time 1 "$URL" || URL="file://$PAGE_DIR/index.html"
 
-if [ -d "/Applications/Google Chrome.app" ]; then
-  /usr/bin/open -na "Google Chrome" --args --app="$URL"
-else
-  /usr/bin/osascript -e 'display alert "AutoOPTICS Stage needs Google Chrome" message "The screen talks to the board over Web Serial, which Safari does not support. Install Google Chrome and open this again."'
-fi
+/usr/bin/open -na "Google Chrome" --args --app="$URL"

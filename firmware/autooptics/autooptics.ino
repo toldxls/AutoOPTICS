@@ -5,13 +5,13 @@
 // cutoff locally. Setpoint, mode and gains arrive over USB serial from the
 // screen in app/index.html, so tuning never needs a reflash.
 //
-// Wiring assumed (see CLAUDE.md):
+// Wiring assumed (see README.md):
 //   3.3V --[100 ohm]--+-- Ref+  (10uF to GND)
 //                     +--[100k 0.1%]-- A0 --[NTC block]-- GND
 //                     +--[100k 0.1%]-- A1 --[NTC oil]  -- GND
 //   Ref- -> GND,  heater MOSFET gate on pin 6 through 330 ohm.
 //
-// Serial protocol, one line each way (see CLAUDE.md, "Serial protocol"):
+// Serial protocol, one line each way (see README.md, "Serial protocol"):
 //   board -> host : JSON objects, one per line. Telemetry once per second.
 //   host -> board : "<command> [value]\n"
 

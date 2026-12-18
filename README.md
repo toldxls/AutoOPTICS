@@ -10,6 +10,16 @@ an absolute-accuracy one.
 
 ![The stage screen running against its built-in simulator](docs/screen.png)
 
+## Download
+
+The [latest release](https://github.com/toldxls/AutoOPTICS/releases/latest) has
+two files:
+
+- **`AutoOPTICS-Stage.zip`**: the screen with its macOS and Windows launchers.
+  Unzip it and double-click the launcher for your computer.
+- **`autooptics-firmware.bin`**: the firmware, already built, for anyone
+  who does not want to install the toolchain.
+
 ## Status
 
 Early bring-up. Read this before relying on anything here.
@@ -20,7 +30,7 @@ Early bring-up. Read this before relying on anything here.
 | Both temperature sensors | Reading on hardware |
 | Screen on macOS (Chrome) | Working with the real board |
 | Heater, open loop | Powered once, briefly |
-| Closed-loop hold | Not yet characterised; the default gains are placeholders |
+| Closed-loop hold | Run once: held ±0.03 °C after a 0.27 °C overshoot. The default gains are still placeholders |
 | Windows launcher | Written, **not yet tested on a Windows PC** |
 | Index calibration (setpoint → refractive index) | Not started |
 
@@ -40,7 +50,6 @@ AutoOPTICS Stage.app                 macOS launcher for the screen
 AutoOPTICS Stage.bat                 Windows launcher for the screen
 screen.sh                            terminal launcher for the screen (macOS)
 data/                                captured runs
-CLAUDE.md                            design notes: hardware, pinouts, serial protocol, bring-up log
 PLAN.md                              staged bring-up plan with an acceptance test per stage
 ```
 
@@ -139,7 +148,12 @@ and the reference and says in plain words what looks wrong.
   the link timeout and which input is the block sensor. The board keeps these
   in RAM; the screen remembers them and sends them again on connect.
 - **Capture.** Start recording, then Stop and save writes a CSV with time, both
-  temperatures and resistances, setpoint, duty, mode and fault.
+  temperatures and resistances, setpoint, duty, mode, fault and oil index.
+- **Error figures.** Each temperature shows an absolute error estimated from
+  the sensor's tolerances (about ±0.26 °C near 25 °C) and its short-term noise.
+- **Oil index.** Enter the index and temperature coefficient from the bottle
+  and the screen shows the index at the present oil temperature with its
+  uncertainty, and the oil temperature needed to reach a target index.
 
 ## What the firmware does to stay safe
 
@@ -169,20 +183,58 @@ compiles the real sketch against stand-ins for the Arduino core, with a
 register-level model of the ADS122C04 and a lumped thermal plant, and checks
 the control and safety behaviour. Run it after any firmware change.
 
+## Measured behaviour
+
+From the first characterisation run (a 15-minute hold, then free cooling), with
+the supply limited to 0.5 A:
+
+| | |
+|---|---|
+| Time constant | about 380 s |
+| Rise at full duty | about 3.5 °C above ambient, which is the ceiling at 0.5 A |
+| Dead time | about 10 s |
+| Sensor noise | block about 2 mK; oil bead in open air about 20 mK |
+
+Power goes as current squared, so a higher current limit raises the ceiling.
+With the default gains (Kp 0.5, Ki 0.004) the hold overshoots and takes about
+12 minutes to settle. The fitted model suggests **Kp 4, Ki 0.016**, which is
+not yet confirmed on the hardware; set them under Tuning and limits.
+
 ## Serial protocol
 
-One JSON object per line from the board, one text command per line to it. The
-full table is in `CLAUDE.md` under "Serial protocol". For example:
+The board sends one JSON object per line. Telemetry arrives once per second:
 
 ```
 {"t":12.000,"oil":24.1234,"blk":24.2345,"ro":10380.1,"rb":10331.2,"sp":25.000,"duty":0.1720,"mode":"pi","fault":0,"live":0,"trip":0}
 ```
 
-```
-sp 25.5
-mode pi
-off
-```
+`oil` and `blk` are `null` when that sensor is faulted. Fault bits: 1 oil
+sensor, 2 block sensor, 4 over-temperature, 8 ADC not answering, 16 host link
+lost. `live` is what is present now, `trip` is what latched because it shut the
+heater off, and `fault` is either. The board also sends `{"cfg":1,...}` after
+`get` or any accepted setting, and `{"msg":"..."}` for refusals and notices.
+
+The host sends one command per line:
+
+| Command | Meaning |
+|---|---|
+| `mode off\|pi\|man` | heater off / hold the block setpoint / open-loop duty |
+| `off` | same as `mode off` |
+| `sp <°C>` | block setpoint, 0 to cutoff − 1 |
+| `duty <0..1>` | manual duty; only honoured in `man` |
+| `kp <v>`, `ki <v>` | PI gains, in duty/°C and duty/°C·s |
+| `maxduty <0..1>` | duty clamp |
+| `tmax <°C>` | over-temperature cutoff, 20 to 60 |
+| `link <s>` | host-link timeout; 0 disables it |
+| `swap 0\|1` | 0 = A0 block, A1 oil; 1 = reversed. Only while off |
+| `clear` | clear a latched trip |
+| `get` | report the configuration |
+| `ping` | heartbeat |
+| `diag` | measure A0–A3, the reference and the supply in volts. Only while off |
+| `probe <r0> <r1> <r2> <r3>` | one conversion with these ADC register bytes (hex), raw code back. Only while off |
+| `dfu` | reboot into the USB bootloader. Only while off |
+
+Settings live in RAM and reset at power-up.
 
 ## License
 

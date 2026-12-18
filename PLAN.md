@@ -1,6 +1,6 @@
 # Development plan
 
-Read `CLAUDE.md` first for the hardware, the wiring, and the verified ADC API.
+Read `README.md` first for the hardware and the wiring.
 
 Each stage has an acceptance test. Don't advance past a stage whose test fails —
 in a thermal system the failures compound, and a bad plant model produces a
@@ -10,8 +10,9 @@ controller that looks like a wiring fault.
 
 ## Stage 0 — Sensing bring-up (heater supply OFF)
 
-**Status: sensing works on hardware (2026-12-18) after two wiring fixes logged
-in `CLAUDE.md`; checks 3 and 4 below have not yet been read at rest.** Open
+**Status: sensing works on hardware (2026-12-18) after two wiring fixes (see
+the wiring pitfalls in `README.md`); checks 3 and 4 below have not yet been
+read at rest.** Open
 `AutoOPTICS Stage.app`, connect, and leave the mode on Off. The heater supply
 stays off for this whole stage.
 
@@ -38,7 +39,7 @@ Checks, in order:
 - No second ground path from the supply negative
 - The bare ground bus is not touching the A0/A1 leads where the diagram shows
   wire crossings — those "hops" must be physically non-touching
-- **Measure the nichrome resistance with a DMM and write it into `CLAUDE.md`**
+- **Measure the nichrome resistance with a DMM and record it**
 
 ---
 
@@ -51,7 +52,7 @@ later: the controller would regulate the oil sensor while reporting it as the
 block, and the loop would be mysteriously sluggish.
 
 **Acceptance:** you know with certainty which channel is the block and which is
-the cover slip. Write it into `CLAUDE.md`.
+the cover slip. Record it.
 
 **Status: done 2026-12-18.** A0 = block, A1 = oil, matching the firmware default.
 
@@ -60,7 +61,7 @@ the cover slip. Write it into `CLAUDE.md`.
 ## Stage 2 — Open-loop step response (the characterization)
 
 This is the measurement everything else depends on. It replaces every calculated
-number in `CLAUDE.md`'s thermal table with a real one.
+calculated thermal figure with a measured one.
 
 **Protocol:**
 - Bench supply in **CC mode at 0.5 A**
@@ -135,7 +136,7 @@ screen once Stage 2 has produced a plant model.**
 ### Non-negotiable, present in the first version
 
 - Sensor-fault interlock → duty 0 on NaN / open / out-of-range
-  (see `CLAUDE.md`, constraint 1 — this is the failure mode that destroys the
+  (see "What the firmware does to stay safe" in `README.md` — this is the failure mode that destroys the
   stage)
 - Independent over-temperature cutoff on the block
 - Duty clamp
@@ -160,7 +161,6 @@ oil should sit comfortably inside the ±0.14 °C that 1 ×10⁻⁴ of index requ
 
 ```
 AutoOPTICS/
-  CLAUDE.md
   PLAN.md
   heater_ntc_connection_map.png / .svg
   heater_ntc_wiring.png / .svg

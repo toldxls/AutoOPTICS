@@ -109,6 +109,8 @@
   details[open] summary { margin-bottom: 4px; }
   hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
 
+  .big { font-size: 28px; font-weight: 600; line-height: 1.2; margin: 2px 0; }
+  .help { cursor: help; border-bottom: 1px dotted var(--axis); }
   #log { max-height: 150px; overflow: auto; font-size: 12px; color: var(--text2); }
   #log div { padding: 1px 0; }
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
@@ -143,11 +145,13 @@
     <div class="card tile hero">
       <div class="label"><span class="key" style="border-color:var(--oil)"></span>Oil temperature</div>
       <div class="value"><span id="oilVal">–</span><span class="unit">°C</span></div>
+      <div class="sub num" id="oilErr">&nbsp;</div>
       <div class="sub num" id="oilSub">&nbsp;</div>
     </div>
     <div class="card tile">
       <div class="label"><span class="key" style="border-color:var(--block)"></span>Block temperature</div>
       <div class="value"><span id="blkVal">–</span><span class="unit">°C</span></div>
+      <div class="sub num" id="blkUnc">&nbsp;</div>
       <div class="sub num" id="blkSub">&nbsp;</div>
       <div class="sub num" id="blkErr">&nbsp;</div>
     </div>
@@ -226,6 +230,21 @@
       </section>
 
       <section class="card">
+        <h2>Oil index</h2>
+        <div class="field" style="margin-top:0"><label for="nRef">Index on the label</label><input id="nRef" type="number" step="0.0001" placeholder="1.7000"></div>
+        <div class="field"><label for="tRef">stated at</label><input id="tRef" type="number" step="0.1" value="25"><span class="unit small">°C</span></div>
+        <div class="field"><label for="dndt">Temp. coefficient</label><input id="dndt" type="number" step="0.00001" placeholder="-0.00068"><span class="unit small">/°C</span></div>
+        <hr>
+        <div class="muted small">Index at the oil temperature now</div>
+        <div class="big num" id="nNow">–</div>
+        <div class="muted small num" id="nErr">Enter the label index and its temperature coefficient.</div>
+        <hr>
+        <div class="field" style="margin-top:0"><label for="nTarget">Target index</label><input id="nTarget" type="number" step="0.0001"></div>
+        <div class="muted small num" id="nTargetOut" style="margin-top:6px"></div>
+        <div class="muted small" style="margin-top:10px">n = label index + coefficient × (oil temperature − stated temperature). The ± figures come from the temperature measurement only; the oil's own labelled tolerance is not included.</div>
+      </section>
+
+      <section class="card">
         <details id="tuning">
           <summary>Tuning and limits</summary>
           <div class="field"><label for="kp">Kp</label><input id="kp" type="number" step="0.05" min="0" max="100" data-cmd="kp" disabled><span class="unit small">/°C</span></div>
@@ -277,6 +296,14 @@ const FAULTS = [
 const MODE_TEXT = { off: 'Off', pi: 'Holding setpoint', man: 'Manual' };
 const TUNING_KEY = 'autooptics.tuning.v1';
 const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'];
+
+// Tolerances behind the "absolute" error figure: TDK B57541G1103F000 is
+// 10 k +/-1 % at 25 C with B +/-1 %; the divider's top resistor is 0.1 %;
+// self-heating at 30 uA is about 0.02 C in still air. Beta-curve model error
+// is not included; it is small near 25 C.
+const TOL = { r25: 0.01, beta: 0.01, rSeries: 0.001, selfHeat: 0.02 };
+const NTC_BETA = 3435, NTC_T0 = 298.15;
+const OIL_KEY = 'autooptics.oil.v1';
 
 // ---- state ------------------------------------------------------------------
 const samples = [];          // {x, wall, t, oil, blk, ro, rb, sp, duty, mode, fault}
@@ -419,7 +446,8 @@ function onTelemetry(m) {
   if (lastT !== null && m.t < lastT) { xBase += lastT - m.t + 1; log('Board restarted'); }
   lastT = m.t;
   const s = { x: m.t + xBase, wall: new Date(), t: m.t, oil: m.oil, blk: m.blk, ro: m.ro, rb: m.rb,
-              sp: m.sp, duty: m.duty, mode: m.mode, fault: m.fault, live: m.live, trip: m.trip };
+              sp: m.sp, duty: m.duty, mode: m.mode, fault: m.fault, live: m.live, trip: m.trip,
+              n: indexAt(m.oil, oilSettings()) };
   if (latest && latest.mode !== s.mode) log(`Mode: ${MODE_TEXT[s.mode] || s.mode}`);
   if (s.trip && (!latest || latest.trip !== s.trip)) log(`Heater shut off: ${faultList(s.trip)}`);
   samples.push(s);
@@ -512,7 +540,8 @@ async function connectClicked() {
 }
 
 // ---- simulated board, so the screen can be tried with nothing attached -------
-// Same line protocol as the firmware; plant numbers are CLAUDE.md's estimates.
+// Same line protocol as the firmware; plant numbers are the ones measured on
+// the real stage (see README.md): 34 J/K, 11 K/W, 0.32 W at full duty.
 function makeSim() {
   const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, link: 10,
               integ: 0, duty: 0, man: 0, trip: 0, live: 0, tb: 22, to: 22, t: 0, open: false };
@@ -524,8 +553,8 @@ function makeSim() {
   const noise = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.0006;
   function tick() {
     s.t += 1;
-    s.tb += (0.315 * s.duty - 0.018 * (s.tb - 22)) / 8.5;
-    s.to += ((22 + 0.35 * (s.tb - 22)) - s.to) / 20;
+    s.tb += (0.317 * s.duty - 0.0893 * (s.tb - 22)) / 34;
+    s.to += ((22 + 0.6 * (s.tb - 22)) - s.to) / 20;
     const blk = s.open ? null : s.tb + noise(), oil = s.to + noise();
     s.live = (s.open ? 2 : 0) | ((s.tb > s.tmax || s.to > s.tmax) ? 4 : 0);
     if (s.live && s.mode !== 'off') { s.trip |= s.live; off(); }
@@ -647,10 +676,10 @@ $('rangeSeg').onclick = e => {
 // ---- capture ----------------------------------------------------------------
 function csvText(rows) {
   const n = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : v.toFixed(d);
-  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault'];
+  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index'];
   for (const s of rows) {
     out.push([s.wall.toISOString(), s.x.toFixed(3), s.t.toFixed(3), n(s.oil, 4), n(s.blk, 4), n(s.ro, 1), n(s.rb, 1),
-              n(s.sp, 3), n(s.duty, 4), s.mode, s.fault].join(','));
+              n(s.sp, 3), n(s.duty, 4), s.mode, s.fault, n(s.n, 6)].join(','));
   }
   return out.join('\n') + '\n';
 }
@@ -721,6 +750,83 @@ function sigma(key) {
   const mean = sum / n;
   return Math.sqrt(Math.max(0, sq / n - mean * mean) * n / (n - 1));
 }
+// 1-sigma-ish bound on how far the reading can sit from the true temperature.
+// Dominated by the NTC's 1 % resistance tolerance: about 0.26 C near 25 C.
+function absError(tC) {
+  if (tC === null || tC === undefined) return null;
+  const tk = tC + 273.15, perFraction = tk * tk / NTC_BETA;   // C per unit dR/R
+  return Math.sqrt((TOL.r25 * perFraction) ** 2 + (TOL.rSeries * perFraction) ** 2 +
+                   (TOL.beta * Math.abs(tC - 25) * tk / NTC_T0) ** 2 + TOL.selfHeat ** 2);
+}
+// Short-term scatter over the last minute, from second differences so that a
+// steady ramp does not count as noise.
+function noise(key) {
+  const n = samples.length;
+  let count = 0, sq = 0;
+  for (let i = Math.max(2, n - 60); i < n; i++) {
+    const a = samples[i][key], b = samples[i - 1][key], c = samples[i - 2][key];
+    if (a === null || b === null || c === null) continue;
+    const d = a - 2 * b + c;
+    sq += d * d; count++;
+  }
+  return count < 15 ? null : Math.sqrt(sq / count / 6);
+}
+function fmtSmallTemp(v) { return v < 0.1 ? `${(v * 1000).toFixed(1)} mK` : `${v.toFixed(2)} °C`; }
+function errorLine(tC, key) {
+  const abs = absError(tC), nz = noise(key);
+  if (abs === null) return '\u00a0';
+  return `±${abs.toFixed(2)} °C absolute` + (nz === null ? '' : ` · ±${fmtSmallTemp(nz)} noise`);
+}
+
+// ---- oil index ----------------------------------------------------------------
+function oilSettings() {
+  const num = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; };
+  return { nRef: num('nRef'), tRef: num('tRef'), dndt: num('dndt'), nTarget: num('nTarget') };
+}
+function indexAt(tC, o) {
+  if (tC === null || tC === undefined || o.nRef === null || o.tRef === null || o.dndt === null) return null;
+  return o.nRef + o.dndt * (tC - o.tRef);
+}
+const e4 = v => (v * 1e4).toFixed(v * 1e4 < 0.1 ? 3 : v * 1e4 < 1 ? 2 : 1);   // in units of 10^-4
+function renderIndex() {
+  const o = oilSettings(), t = latest ? latest.oil : null;
+  const n = indexAt(t, o);
+  $('nNow').textContent = n === null ? '–' : n.toFixed(5);
+  if (o.nRef === null || o.dndt === null || o.tRef === null) {
+    $('nErr').textContent = 'Enter the label index and its temperature coefficient.';
+  } else if (n === null) {
+    $('nErr').textContent = 'Waiting for an oil temperature.';
+  } else {
+    const k = Math.abs(o.dndt), nz = noise('oil');
+    $('nErr').textContent = `±${e4(k * absError(t))} × 10⁻⁴ from temperature accuracy` +
+      (nz === null ? '' : ` · ±${e4(k * nz)} × 10⁻⁴ short-term`) +
+      (o.dndt > 0 ? ' · the coefficient is normally negative' : '');
+  }
+  let out = '';
+  if (o.nTarget !== null && o.nRef !== null && o.tRef !== null && o.dndt) {
+    const need = o.tRef + (o.nTarget - o.nRef) / o.dndt;
+    out = `Oil must be at ${need.toFixed(2)} °C`;
+    if (t !== null) {
+      const d = need - t;
+      out += Math.abs(d) < 0.005 ? ', which is where it is now.'
+        : `, ${Math.abs(d).toFixed(2)} °C ${d > 0 ? 'warmer' : 'cooler'} than now.`;
+      if (d < -0.5) out += ' This stage can only heat.';
+    } else out += '.';
+    if (cfg && need > cfg.tmax - 1) out += ` That is above what the ${cfg.tmax} °C cutoff allows.`;
+  }
+  $('nTargetOut').textContent = out;
+}
+for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) {
+  $(id).addEventListener('input', () => {
+    localStorage.setItem(OIL_KEY, JSON.stringify(oilSettings()));
+    renderIndex();
+  });
+}
+try {
+  const saved = JSON.parse(localStorage.getItem(OIL_KEY) || 'null');
+  if (saved) for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) if (typeof saved[id] === 'number') $(id).value = saved[id];
+} catch (e) { /* ignore a corrupt entry */ }
+
 function sensorSub(ohm, sd) {
   const parts = [];
   if (ohm !== null && ohm !== undefined) parts.push(`${(ohm / 1000).toFixed(3)} kΩ`);
@@ -751,6 +857,9 @@ function renderReadouts() {
   $('blkVal').textContent = s ? fix(s.blk, 3) : '–';
   $('oilSub').textContent = s ? sensorSub(s.ro, sigma('oil')) : '\u00a0';
   $('blkSub').textContent = s ? sensorSub(s.rb, sigma('blk')) : '\u00a0';
+  $('oilErr').textContent = s ? errorLine(s.oil, 'oil') : '\u00a0';
+  $('blkUnc').textContent = s ? errorLine(s.blk, 'blk') : '\u00a0';
+  renderIndex();
   $('blkErr').textContent = (s && s.mode === 'pi' && s.blk !== null)
     ? `${s.blk - s.sp >= 0 ? '+' : '−'}${Math.abs(s.blk - s.sp).toFixed(3)} °C from setpoint` : '\u00a0';
   $('dutyVal').textContent = s ? fix(s.duty * 100, 1) : '–';
@@ -928,6 +1037,7 @@ function renderTip() {
   const rows = [['Oil', fix(s.oil, 3) + ' °C', 'var(--oil)', false], ['Block', fix(s.blk, 3) + ' °C', 'var(--block)', false]];
   if (s.mode === 'pi') rows.push(['Setpoint', s.sp.toFixed(2) + ' °C', 'var(--text2)', true]);
   rows.push(['Duty', fix(s.duty * 100, 1) + ' %', 'var(--duty)', false]);
+  if (s.n !== null && s.n !== undefined) rows.push(['Oil index', s.n.toFixed(5), 'transparent', false]);
   for (const [name, value, color, dashed] of rows) {
     const row = document.createElement('div'); row.className = 'row';
     const key = document.createElement('span'); key.className = 'key' + (dashed ? ' dashed' : '');

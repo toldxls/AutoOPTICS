@@ -12,7 +12,7 @@ IWatchdogSim IWatchdog;
 
 #include "../autooptics/autooptics.ino"
 
-// ---- plant: numbers from CLAUDE.md's calculated thermal table ---------------
+// ---- plant: the pre-build calculated figures, not the measured ones ----------
 enum { BLK = 0, OIL = 1 };              // A0 = block, A1 = oil, as built
 static const double AMBIENT = 22.0;
 static const double HEAT_CAP = 8.5;      // J/K
