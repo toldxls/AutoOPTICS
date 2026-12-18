@@ -7,7 +7,7 @@
 // anything is drawn and, if a newer build of this page has been downloaded
 // (see "Updates" under Preferences), swaps that build in before the app starts.
 (function () {
-  var BUILT_IN = '0.3.3';
+  var BUILT_IN = '0.3.4';
   function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
   function newer(a, b) {
     a = String(a).replace(/^v/, '').split('.'); b = String(b).replace(/^v/, '').split('.');
@@ -165,6 +165,17 @@
   hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
 
   .maincol { display: grid; gap: 14px; min-width: 0; }
+  .matchrow { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+  .matchrow label { display: grid; gap: 3px; font-size: 12px; color: var(--text2); }
+  .matchrow input { width: 96px; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 7px; background: var(--surface); }
+  .matchrow input.wide { width: 190px; }
+  #matchBtn { padding: 8px 22px; font-weight: 600; }
+  #matchTable input { width: 100%; min-width: 48px; border: 0; background: transparent; padding: 2px 0; text-align: inherit; }
+  #matchTable input:focus { outline: 1px solid var(--oil); }
+  #matchTable td, #matchTable th { white-space: nowrap; }
+  #matchTable td.note { white-space: normal; min-width: 120px; }
+  #matchTable button { padding: 0 7px; border: 0; color: var(--text2); }
+  #matchSummary div { margin-top: 4px; }
   .caprow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   dialog { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
            padding: 18px 20px; width: min(430px, 92vw); box-shadow: 0 12px 40px rgba(0,0,0,0.35); }
@@ -276,6 +287,30 @@
           <tbody id="tableBody"></tbody>
         </table></div>
       </details>
+    </section>
+
+    <section class="card" id="matchCard">
+      <h2>Measurements</h2>
+      <div class="matchrow">
+        <label>Grain<input id="mGrain" placeholder="1" autocomplete="off"></label>
+        <label>Direction<input id="mDir" list="dirList" placeholder="n" autocomplete="off"></label>
+        <label>Light, nm<input id="mWave" value="589" autocomplete="off"></label>
+        <label>Note<input id="mNote" class="wide" autocomplete="off"></label>
+        <button id="matchBtn" class="primary" disabled>Match</button>
+        <span id="matchHint" class="muted small" style="flex:1;min-width:160px"></span>
+      </div>
+      <datalist id="dirList">
+        <option value="n"><option value="n1"><option value="n2"><option value="ω"><option value="ε"><option value="ε′"><option value="α"><option value="β"><option value="γ">
+      </datalist>
+      <div class="tablewrap" id="matchWrap" hidden><table id="matchTable">
+        <thead><tr><th>#</th><th>Time</th><th>Grain</th><th>Direction</th><th>Light, nm</th><th>Oil °C</th><th>Index</th><th>Approach</th><th style="text-align:left">Note</th><th></th></tr></thead>
+        <tbody id="matchBody"></tbody>
+      </table></div>
+      <div id="matchSummary" class="small num" style="margin-top:8px"></div>
+      <div class="caprow" style="margin-top:10px">
+        <button id="matchSaveBtn" disabled>Save results as CSV</button>
+        <button id="matchClearBtn" disabled>Clear results</button>
+      </div>
     </section>
 
     <section class="card">
@@ -493,6 +528,7 @@ function send(line) {
 }
 
 function onLine(line) {
+  if (!link) return;               // a last line can still arrive just after disconnecting
   line = line.trim();
   if (!line.startsWith('{')) return;
   let m;
@@ -868,8 +904,9 @@ function csvText(rows) {
 }
 async function saveCsv(rows) {
   if (!rows.length) return;
-  const name = `autooptics_${stamp(rows[0].wall)}.csv`;
-  const text = csvText(rows);
+  await saveTextFile(`autooptics_${stamp(rows[0].wall)}.csv`, csvText(rows), `${rows.length} samples`);
+}
+async function saveTextFile(name, text, what) {
   if (window.showSaveFilePicker) {
     try {
       const handle = await window.showSaveFilePicker({ suggestedName: name,
@@ -877,10 +914,10 @@ async function saveCsv(rows) {
       const w = await handle.createWritable();
       await w.write(text);
       await w.close();
-      log(`Saved ${rows.length} samples to ${handle.name}`);
+      log(`Saved ${what} to ${handle.name}`);
       return;
     } catch (e) {
-      if (e.name === 'AbortError') { log('Save cancelled; the samples are still here'); return; }
+      if (e.name === 'AbortError') { log('Save cancelled; nothing was lost'); return; }
     }
   }
   const a = document.createElement('a');
@@ -888,7 +925,7 @@ async function saveCsv(rows) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  log(`Saved ${rows.length} samples to Downloads/${name}`);
+  log(`Saved ${what} to Downloads/${name}`);
 }
 $('recBtn').onclick = () => {
   if (recStart === null) {
@@ -903,7 +940,9 @@ $('recBtn').onclick = () => {
   renderCapture();
 };
 $('saveAllBtn').onclick = () => saveCsv(samples.slice());
+let plotEpoch = 0;                // bumps when the plot is cleared, so old markers are not redrawn
 function clearData() {
+  plotEpoch++;
   samples.length = 0; xBase = null; lastT = null; recStart = null; hoverIdx = null;
 }
 $('clearDataBtn').onclick = () => { clearData(); renderAll(); };
@@ -1191,6 +1230,12 @@ function drawChart(svg, win, opt) {
       'stroke-width': sr.ref ? 1.5 : 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' },
       sr.ref ? { 'stroke-dasharray': '6 4' } : {}));
   }
+  // Matches recorded during this plot: a ring on the oil trace.
+  for (const mk of (opt.marks || [])) {
+    if (mk.x < win.xMin || mk.x > win.xMax || mk.y === null) continue;
+    el(svg, 'circle', { cx: sx(mk.x), cy: sy(mk.y), r: 6, fill: 'var(--surface)', stroke: 'var(--text)', 'stroke-width': 1.5 });
+    el(svg, 'text', { x: sx(mk.x), y: sy(mk.y) - 10, 'text-anchor': 'middle' }).textContent = mk.label;
+  }
   // End dots, with a surface ring so they read where the lines cross.
   const last = samples[win.i1];
   for (const sr of opt.series) {
@@ -1221,7 +1266,8 @@ let geom = null;
 function renderCharts() {
   const win = visibleWindow();
   $('empty').hidden = !!win;
-  geom = drawChart($('tempChart'), win, { series: tempSeries, minSpan: 0.02 });
+  const marks = matches.filter(m => m.plot === plotKey()).map(m => ({ x: m.x, y: m.oil, label: String(m.id) }));
+  geom = drawChart($('tempChart'), win, { series: tempSeries, minSpan: 0.02, marks });
   drawChart($('dutyChart'), win, { series: dutySeries, yMin: 0, yMax: 105, yStep: 25 });
   renderTip();
 }
@@ -1293,7 +1339,7 @@ function renderTable() {
 }
 $('tableDetails').addEventListener('toggle', renderTable);
 
-function renderAll() { renderReadouts(); renderCharts(); renderCapture(); renderTable(); }
+function renderAll() { renderReadouts(); renderCharts(); renderCapture(); renderTable(); renderMatches(); }
 
 new ResizeObserver(() => renderCharts()).observe($('charts'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
@@ -1307,6 +1353,172 @@ if ('serial' in navigator) {
     try { setConnected(await openSerial(ports[0])); } catch (e) { /* in use elsewhere, or not plugged in */ }
   });
 }
+// ---- measurements -------------------------------------------------------------
+// A "match" is the moment the grain's outline (Becke line) disappears: the oil
+// and the grain then have the same index, so the oil's index at that instant is
+// the measurement. Each match keeps the oil constants it was worked out with.
+const MATCH_KEY = 'autooptics.matches.v1';
+const PAGE_ID = Date.now();
+const plotKey = () => `${PAGE_ID}:${plotEpoch}`;
+let matches = (readJson(MATCH_KEY) || []).filter(m => m && typeof m.id === 'number');
+function saveMatches() { localStorage.setItem(MATCH_KEY, JSON.stringify(matches)); }
+
+// Is the oil warming or cooling, and how fast? From the last 30 readings.
+function oilTrend() {
+  const xs = [], ys = [];
+  for (let i = Math.max(0, samples.length - 30); i < samples.length; i++) {
+    if (samples[i].oil !== null) { xs.push(samples[i].x); ys.push(samples[i].oil); }
+  }
+  if (xs.length < 10) return { rate: null, word: '' };
+  const n = xs.length, mx = xs.reduce((a, b) => a + b) / n, my = ys.reduce((a, b) => a + b) / n;
+  let sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
+  const rate = sxx > 0 ? sxy / sxx * 60 : 0;            // C per minute
+  return { rate, word: rate > 0.02 ? 'heating' : rate < -0.02 ? 'cooling' : 'steady' };
+}
+function recordMatch() {
+  const s = latest;
+  if (!s || s.oil === null) return;
+  const o = oilSettings(), n = indexAt(s.oil, o), trend = oilTrend();
+  const m = {
+    id: matches.reduce((a, b) => Math.max(a, b.id), 0) + 1,
+    time: new Date().toISOString(),
+    grain: $('mGrain').value.trim(), dir: $('mDir').value.trim(), wave: $('mWave').value.trim(), note: $('mNote').value.trim(),
+    oil: s.oil, oilErr: s.eo, blk: s.blk, sp: s.mode === 'pi' ? s.sp : null,
+    n, nErr: n === null || s.eo === null || s.eo === undefined ? null : Math.abs(o.dndt) * s.eo,
+    approach: trend.word, rate: trend.rate,
+    nRef: o.nRef, tRef: o.tRef, dndt: o.dndt,
+    x: s.x, plot: plotKey(),
+  };
+  matches.push(m);
+  saveMatches();
+  $('mNote').value = '';
+  log(`Match ${m.id}: oil ${withErr(m.oil, m.oilErr, 2)} °C` + (n === null ? '' : `, index ${withErr(n, m.nErr, 5)}`));
+  renderMatches();
+  if (!document.hidden) renderCharts();
+}
+function matchCell(m, key, cls) {
+  const td = document.createElement('td'), input = document.createElement('input');
+  if (cls) td.className = cls;
+  input.value = m[key] || '';
+  input.setAttribute('aria-label', key);
+  input.onchange = () => { m[key] = input.value.trim(); saveMatches(); renderMatchSummary(); };
+  td.appendChild(input);
+  return td;
+}
+// Per grain and direction: the mean of its matches, so a heating and a cooling
+// approach average out the lag between sensor and grain.
+function renderMatchSummary() {
+  const box = $('matchSummary');
+  box.textContent = '';
+  const groups = new Map();
+  for (const m of matches) {
+    if (m.n === null || m.n === undefined) continue;
+    const key = `${m.grain}\u0000${m.wave}`;
+    if (!groups.has(key)) groups.set(key, new Map());
+    const dirs = groups.get(key);
+    if (!dirs.has(m.dir)) dirs.set(m.dir, []);
+    dirs.get(m.dir).push(m);
+  }
+  for (const [key, dirs] of groups) {
+    const [grain, wave] = key.split('\u0000');
+    const parts = [], means = [];
+    for (const [dir, list] of dirs) {
+      const k = list.length, mean = list.reduce((a, m) => a + m.n, 0) / k;
+      const single = Math.min(...list.map(m => m.nErr === null || m.nErr === undefined ? Infinity : m.nErr));
+      let err = isFinite(single) ? single : null;
+      if (k >= 2) {
+        const sem = Math.sqrt(list.reduce((a, m) => a + (m.n - mean) ** 2, 0) / (k - 1) / k);
+        err = Math.max(sem, err || 0);
+      }
+      means.push({ dir, mean, err });
+      const how = k === 1 ? '1 match' : `${k} matches`;
+      parts.push(`${dir || 'n'} ${withErr(mean, err, 5)} (${how})`);
+    }
+    if (dirs.size < 2 && [...dirs.values()][0].length < 2) continue;      // nothing to add to the table row
+    let line = `Grain ${grain || '–'}${wave ? ` at ${wave} nm` : ''}: ${parts.join(', ')}`;
+    if (means.length >= 2) {
+      const hi = means.reduce((a, b) => a.mean > b.mean ? a : b), lo = means.reduce((a, b) => a.mean < b.mean ? a : b);
+      const dErr = hi.err === null || lo.err === null ? null : Math.hypot(hi.err, lo.err);
+      line += `. Difference ${hi.dir || 'n'} − ${lo.dir || 'n'}: ${withErr(hi.mean - lo.mean, dErr, 5)}`;
+    }
+    const row = document.createElement('div');
+    row.textContent = line;
+    box.appendChild(row);
+  }
+}
+function renderMatches() {
+  const ready = !!latest && latest.oil !== null;
+  $('matchBtn').disabled = !ready;
+  const o = oilSettings();
+  $('matchHint').textContent = !ready ? 'Needs an oil temperature.'
+    : (o.nRef === null || o.dndt === null || o.tRef === null) ? 'No oil constants yet: only the temperature will be recorded.'
+    : 'Click the moment the grain\u2019s outline disappears (or press M).';
+  $('matchWrap').hidden = matches.length === 0;
+  $('matchSaveBtn').disabled = $('matchClearBtn').disabled = matches.length === 0;
+  const body = $('matchBody');
+  if (body.contains(document.activeElement)) return;          // do not redraw under someone typing
+  if (body.dataset.sig === JSON.stringify(matches.map(m => m.id))) { renderMatchSummary(); return; }
+  body.dataset.sig = JSON.stringify(matches.map(m => m.id));
+  body.textContent = '';
+  for (const m of matches.slice().reverse()) {
+    const tr = document.createElement('tr');
+    const cell = text => { const td = document.createElement('td'); td.textContent = text; tr.appendChild(td); };
+    cell(String(m.id));
+    cell(new Date(m.time).toLocaleTimeString());
+    tr.appendChild(matchCell(m, 'grain'));
+    tr.appendChild(matchCell(m, 'dir'));
+    tr.appendChild(matchCell(m, 'wave'));
+    cell(withErr(m.oil, m.oilErr, 2));
+    cell(m.n === null || m.n === undefined ? '–' : withErr(m.n, m.nErr, 5));
+    cell(m.approach ? `${m.approach}${m.rate === null ? '' : `, ${m.rate >= 0 ? '+' : '−'}${Math.abs(m.rate).toFixed(2)} °C/min`}` : '–');
+    tr.appendChild(matchCell(m, 'note', 'note'));
+    const td = document.createElement('td'), del = document.createElement('button');
+    del.textContent = '×'; del.title = 'Delete this measurement.'; del.setAttribute('aria-label', `Delete measurement ${m.id}`);
+    del.onclick = () => { matches = matches.filter(x => x !== m); saveMatches(); renderMatches(); renderCharts(); };
+    td.appendChild(del); tr.appendChild(td);
+    body.appendChild(tr);
+  }
+  renderMatchSummary();
+}
+function matchesCsv() {
+  const f = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : (+v).toFixed(d);
+  const q = t => `"${String(t || '').replace(/"/g, '""')}"`;
+  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note'];
+  for (const m of matches) {
+    out.push([m.id, m.time, q(m.grain), q(m.dir), q(m.wave), f(m.oil, 4), f(m.oilErr, 4), f(m.n, 6), f(m.nErr, 6), m.approach || '',
+              f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), f(m.dndt, 6), q(m.note)].join(','));
+  }
+  return out.join('\n') + '\n';
+}
+$('matchBtn').onclick = recordMatch;
+document.addEventListener('keydown', e => {
+  if (e.key !== 'm' && e.key !== 'M') return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if ($('viewStage').hidden || $('updateDialog').open || $('matchBtn').disabled) return;
+  e.preventDefault();
+  recordMatch();
+});
+$('matchSaveBtn').onclick = () => {
+  if (matches.length) saveTextFile(`autooptics_results_${stamp(new Date(matches[0].time))}.csv`, matchesCsv(), `${matches.length} measurements`);
+};
+// Clearing asks twice, by turning into its own confirmation for a few seconds.
+let clearArmed = 0;
+$('matchClearBtn').onclick = () => {
+  if (performance.now() - clearArmed < 4000) {
+    matches = []; saveMatches(); clearArmed = 0;
+    $('matchClearBtn').textContent = 'Clear results';
+    $('matchBody').dataset.sig = '';
+    renderMatches(); renderCharts();
+    return;
+  }
+  clearArmed = performance.now();
+  $('matchClearBtn').textContent = 'Click again to clear';
+  setTimeout(() => { if (clearArmed) { clearArmed = 0; $('matchClearBtn').textContent = 'Clear results'; } }, 4000);
+};
+
 // ---- views ------------------------------------------------------------------
 function showView(name) {
   $('viewStage').hidden = name !== 'stage';
@@ -1506,6 +1718,15 @@ const TIPS = [
   ['#recBtn', 'Mark a starting point. Press again to stop and save a CSV file.'],
   ['#saveAllBtn', 'Save every reading in memory to a CSV file.'],
   ['#clearDataBtn', 'Empty the plots. Does not affect the heater.'],
+  ['#matchBtn', 'Click the moment the grain\u2019s outline disappears. Saves the oil temperature and index. Shortcut: M.'],
+  ['#mGrain', 'A name or number for the grain you are looking at.'],
+  ['#mDir', 'Which vibration direction this is, for example n, ω, ε, α, β or γ.'],
+  ['#mWave', 'Wavelength of the light in use. 589 is sodium yellow.'],
+  ['#mNote', 'Anything you want to remember about this measurement.'],
+  ['#matchTable', 'Your measurements, newest first. Grain, direction, light and note can be edited.'],
+  ['#matchSummary', 'Average of the matches for each grain and direction, and the difference between directions.'],
+  ['#matchSaveBtn', 'Save all measurements to a CSV file.'],
+  ['#matchClearBtn', 'Delete all measurements. Asks you to click twice.'],
   ['#bufInfo', 'Readings held in memory. They are lost if the window closes, so save what you need.'],
   ['#modeSeg [data-mode=pi]', 'Heat until the block reaches the setpoint, then hold it there.'],
   ['#modeSeg [data-mode=man]', 'Run the heater at a fixed power. Nothing controls the temperature.'],
@@ -1570,7 +1791,7 @@ if (location.protocol === 'https:') {
 
 // For poking at from the browser console.
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
-            get prefs() { return prefs; }, csvText, measErr, withErr, checkForUpdate };
+            get prefs() { return prefs; }, csvText, measErr, withErr, checkForUpdate, matchesCsv, get matches() { return matches; } };
 
 // index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 C.
 const demo = new URLSearchParams(location.search).get('demo');

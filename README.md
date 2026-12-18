@@ -168,6 +168,12 @@ and the reference and says in plain words what looks wrong.
 - **Oil index.** Enter the index and temperature coefficient from the bottle
   and the screen shows the index at the present oil temperature in the same
   bracket notation, and the oil temperature needed to reach a target index.
+- **Measurements.** Watching the grain, click **Match** (or press M) the moment
+  its outline disappears. The oil temperature and index at that instant are
+  logged with the grain, direction, light and note you typed, and whether the
+  oil was heating or cooling. Matches of the same grain and direction are
+  averaged, and the difference between directions is shown. Results survive a
+  restart and save to their own CSV.
 - **Heater current and power** on the Heater tile are estimates from the duty,
   the supply's current limit and the heater resistance (both set under
   Preferences). Nothing measures them: the MOSFET driver is only a switch.
