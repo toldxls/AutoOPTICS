@@ -151,18 +151,30 @@ and the reference and says in plain words what looks wrong.
   the link timeout and which input is the block sensor. The board keeps these
   in RAM; the screen remembers them and sends them again on connect.
 - **Capture.** Start recording, then Stop and save writes a CSV with time, both
-  temperatures and resistances, setpoint, duty, mode, fault and oil index.
-- **Error figures.** Each temperature shows an absolute error estimated from
-  the sensor's tolerances (about ±0.26 °C near 25 °C) and its short-term noise.
+  temperatures and resistances, setpoint, duty, mode, fault, oil index and the
+  two measurement errors.
+- **Measurement error.** Temperatures are shown as `23.04(2)`: the value, then
+  its standard error (one sigma) in units of the last digit. The error is the
+  standard deviation of the last minute of readings about their own
+  straight-line trend, so a steady ramp is not counted but sensor noise and
+  real short-term wander both are. The rounding of the display is combined in
+  and the result is rounded up, so it is never less than 1. On the first runs
+  it came out as about (1) for the block and (2) for an oil bead in open air
+  during a hold. It does not include sensor calibration: the NTC's 1 %
+  tolerance puts the absolute scale within about ±0.3 °C. For a minute after a
+  sudden change it reads high.
 - **Oil index.** Enter the index and temperature coefficient from the bottle
-  and the screen shows the index at the present oil temperature with its
-  uncertainty, and the oil temperature needed to reach a target index.
+  and the screen shows the index at the present oil temperature in the same
+  bracket notation, and the oil temperature needed to reach a target index.
 - **Heater current and power** on the Heater tile are estimates from the duty,
   the supply's current limit and the heater resistance (both set under
   Preferences). Nothing measures them: the MOSFET driver is only a switch.
 - **Preferences** (tab at the top). Light or dark theme, what the plot shows at
-  start, the sensor tolerances behind the error figure, the heater estimate,
+  start, how many hours of readings are kept in memory, the heater estimate,
   and updates.
+- **Memory.** Every reading since connecting is held in memory for the plot and
+  for saving, about 25 MB per day. Readings older than the chosen span (24
+  hours by default) are dropped, so the screen can be left running.
 
 ### Updates
 

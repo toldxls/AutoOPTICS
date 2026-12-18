@@ -7,7 +7,7 @@
 // anything is drawn and, if a newer build of this page has been downloaded
 // (see "Updates" under Preferences), swaps that build in before the app starts.
 (function () {
-  var BUILT_IN = '0.3.0';
+  var BUILT_IN = '0.3.1';
   function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
   function newer(a, b) {
     a = String(a).replace(/^v/, '').split('.'); b = String(b).replace(/^v/, '').split('.');
@@ -209,14 +209,12 @@
   <section class="tiles">
     <div class="card tile hero">
       <div class="label"><span class="key" style="border-color:var(--oil)"></span>Oil temperature</div>
-      <div class="value"><span id="oilVal">–</span><span class="unit">°C</span></div>
-      <div class="sub num" id="oilErr">&nbsp;</div>
+      <div class="value" title="The digits in brackets are the standard error in the last place: how much the readings of the last minute scattered about their trend. Sensor calibration is not included."><span id="oilVal">–</span><span class="unit">°C</span></div>
       <div class="sub num" id="oilSub">&nbsp;</div>
     </div>
     <div class="card tile">
       <div class="label"><span class="key" style="border-color:var(--block)"></span>Block temperature</div>
-      <div class="value"><span id="blkVal">–</span><span class="unit">°C</span></div>
-      <div class="sub num" id="blkUnc">&nbsp;</div>
+      <div class="value" title="The digits in brackets are the standard error in the last place: how much the readings of the last minute scattered about their trend. Sensor calibration is not included."><span id="blkVal">–</span><span class="unit">°C</span></div>
       <div class="sub num" id="blkSub">&nbsp;</div>
       <div class="sub num" id="blkErr">&nbsp;</div>
     </div>
@@ -321,7 +319,7 @@
         <hr>
         <div class="field" style="margin-top:0"><label for="nTarget">Target index</label><input id="nTarget" type="number" step="0.0001"></div>
         <div class="muted small num" id="nTargetOut" style="margin-top:6px"></div>
-        <div class="muted small" style="margin-top:10px">n = label index + coefficient × (oil temperature − stated temperature). The ± figures come from the temperature measurement only; the oil's own labelled tolerance is not included.</div>
+        <div class="muted small" style="margin-top:10px">n = label index + coefficient × (oil temperature − stated temperature). The error covers the temperature measurement only, not the oil's own labelled tolerance or the sensor's calibration.</div>
       </section>
 
       <section class="card">
@@ -356,6 +354,9 @@
           <select id="prefTheme"><option value="system">Match the computer</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
         <div class="field"><label for="prefRange">Plot shows at start</label>
           <select id="prefRange"><option value="300">Last 5 minutes</option><option value="1800">Last 30 minutes</option><option value="7200">Last 2 hours</option><option value="0">Everything</option></select></div>
+        <div class="field"><label for="prefKeep">Samples kept in memory</label>
+          <select id="prefKeep"><option value="6">Last 6 hours</option><option value="24">Last 24 hours</option><option value="72">Last 3 days</option><option value="168">Last 7 days</option></select></div>
+        <div class="muted small" style="margin-top:10px">Every reading since connecting is held in memory for the plot and for saving, about 25 MB per day. Older readings than this are dropped, so a recording cannot be longer than it.</div>
       </section>
 
       <section class="card">
@@ -366,13 +367,6 @@
         <div class="muted small num" id="updateStatus" style="margin-top:6px">&nbsp;</div>
         <div class="field" id="revertRow" hidden><span class="muted small" style="flex:1">Go back to the copy stored on this computer. This also switches new versions to "Tell me".</span><button id="revertBtn">Use installed copy</button></div>
         <div class="muted small" style="margin-top:10px">Checking asks GitHub for the latest release of this screen. A new version is downloaded in the background and used the next time the screen starts; it never changes while you are running. This updates the screen only, never the firmware on the board.</div>
-      </section>
-
-      <section class="card">
-        <h2>Error estimate</h2>
-        <div class="field" style="margin-top:0"><label for="prefTolR">NTC resistance tolerance</label><input id="prefTolR" type="number" step="0.1" min="0" max="20"><span class="unit small">%</span></div>
-        <div class="field"><label for="prefTolB">NTC B-value tolerance</label><input id="prefTolB" type="number" step="0.1" min="0" max="20"><span class="unit small">%</span></div>
-        <div class="muted small" style="margin-top:10px">These set the "absolute" figure shown under each temperature and the index uncertainty that follows from it. The defaults are 1 % and 1 %, for the TDK B57541G1103F000. They do not change the reading itself.</div>
       </section>
 
       <section class="card">
@@ -412,7 +406,7 @@ const PREFS_KEY = 'autooptics.prefs.v1';
 const UPDATE_KEY = 'autooptics.update.v1';
 const PENDING_KEY = 'autooptics.update.pending';
 const CHECKED_KEY = 'autooptics.update.checked';
-const PREF_DEFAULTS = { theme: 'system', range: 300, tolR: 1, tolB: 1, update: 'auto', supplyA: 0.5, heaterR: 1.27 };
+const PREF_DEFAULTS = { theme: 'system', range: 300, update: 'auto', supplyA: 0.5, heaterR: 1.27, keepHours: 24 };
 const readJson = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
 // Where new versions come from. 'autooptics.update.source' can point these
 // somewhere else for testing.
@@ -424,12 +418,6 @@ const SOURCE = Object.assign({
 let prefs = Object.assign({}, PREF_DEFAULTS, readJson(PREFS_KEY) || {});
 const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'];
 
-// Tolerances behind the "absolute" error figure: TDK B57541G1103F000 is
-// 10 k +/-1 % at 25 C with B +/-1 %; the divider's top resistor is 0.1 %;
-// self-heating at 30 uA is about 0.02 C in still air. Beta-curve model error
-// is not included; it is small near 25 C.
-const TOL = { r25: 0.01, beta: 0.01, rSeries: 0.001, selfHeat: 0.02 };
-const NTC_BETA = 3435, NTC_T0 = 298.15;
 const OIL_KEY = 'autooptics.oil.v1';
 
 // ---- state ------------------------------------------------------------------
@@ -578,11 +566,32 @@ function onTelemetry(m) {
   if (latest && latest.mode !== s.mode) log(`Mode: ${MODE_TEXT[s.mode] || s.mode}`);
   if (s.trip && (!latest || latest.trip !== s.trip)) log(`Heater shut off: ${faultList(s.trip)}`);
   samples.push(s);
+  s.eo = measErr('oil');
+  s.eb = measErr('blk');
   latest = s;
+  trimSamples();
   // Heartbeat rides on incoming data rather than a timer, because background
   // tabs have their timers throttled and the board would see the link drop.
   if (performance.now() - lastTxMs > 1500) send('ping');
   if (!document.hidden) renderAll();
+}
+
+// The buffer would otherwise grow for as long as the screen stays open. Drop
+// the oldest readings once it holds more than the chosen span (one per second).
+let warnedTrim = false;
+function trimSamples() {
+  const keep = Math.max(60, Math.round((+prefs.keepHours || 24) * 3600));
+  if (samples.length <= keep + 300) return;      // trim in batches, not every second
+  const drop = samples.length - keep;
+  samples.splice(0, drop);
+  hoverIdx = null;
+  if (recStart !== null) {
+    if (recStart < drop && !warnedTrim) {
+      warnedTrim = true;
+      log('This recording is now longer than the samples kept in memory; its earliest readings have been dropped');
+    }
+    recStart = Math.max(0, recStart - drop);
+  }
 }
 
 function setConnected(newLink) {
@@ -803,10 +812,10 @@ $('rangeSeg').onclick = e => {
 // ---- capture ----------------------------------------------------------------
 function csvText(rows) {
   const n = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : v.toFixed(d);
-  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index'];
+  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C'];
   for (const s of rows) {
     out.push([s.wall.toISOString(), s.x.toFixed(3), s.t.toFixed(3), n(s.oil, 4), n(s.blk, 4), n(s.ro, 1), n(s.rb, 1),
-              n(s.sp, 3), n(s.duty, 4), s.mode, s.fault, n(s.n, 6)].join(','));
+              n(s.sp, 3), n(s.duty, 4), s.mode, s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4)].join(','));
   }
   return out.join('\n') + '\n';
 }
@@ -837,6 +846,7 @@ async function saveCsv(rows) {
 $('recBtn').onclick = () => {
   if (recStart === null) {
     recStart = samples.length;
+    warnedTrim = false;
     log('Recording started');
   } else {
     const rows = samples.slice(recStart);
@@ -859,7 +869,7 @@ function renderCapture() {
   $('recInfo').textContent = rec ? `● recording, ${samples.length - recStart} samples` : '';
   $('saveAllBtn').disabled = $('clearDataBtn').disabled = samples.length === 0;
   $('bufInfo').textContent = samples.length
-    ? `${samples.length} samples in memory, ${fmtElapsed(samples[samples.length - 1].x, true)} since the first.`
+    ? `${samples.length} samples in memory (the last ${prefs.keepHours >= 48 ? prefs.keepHours / 24 + ' days' : prefs.keepHours + ' h'} are kept), not yet saved to a file.`
     : '';
 }
 
@@ -877,32 +887,40 @@ function sigma(key) {
   const mean = sum / n;
   return Math.sqrt(Math.max(0, sq / n - mean * mean) * n / (n - 1));
 }
-// 1-sigma-ish bound on how far the reading can sit from the true temperature.
-// Dominated by the NTC's 1 % resistance tolerance: about 0.26 C near 25 C.
-function absError(tC) {
-  if (tC === null || tC === undefined) return null;
-  const tk = tC + 273.15, perFraction = tk * tk / NTC_BETA;   // C per unit dR/R
-  return Math.sqrt((TOL.r25 * perFraction) ** 2 + (TOL.rSeries * perFraction) ** 2 +
-                   (TOL.beta * Math.abs(tC - 25) * tk / NTC_T0) ** 2 + TOL.selfHeat ** 2);
-}
-// Short-term scatter over the last minute, from second differences so that a
-// steady ramp does not count as noise.
-function noise(key) {
-  const n = samples.length;
-  let count = 0, sq = 0;
-  for (let i = Math.max(2, n - 60); i < n; i++) {
-    const a = samples[i][key], b = samples[i - 1][key], c = samples[i - 2][key];
-    if (a === null || b === null || c === null) continue;
-    const d = a - 2 * b + c;
-    sq += d * d; count++;
+// Measurement error of a reading: the standard deviation of the last minute of
+// samples about their own straight-line trend. Taking the trend out means a
+// steady ramp is not counted as error, while everything else is: sensor and
+// ADC noise and real short-term wander of the temperature alike. (An estimate
+// from sample-to-sample differences was tried first; on real captures it came
+// out about ten times too small, because the scatter is mostly slow wander.)
+// Calibration error of the sensor is not part of it.
+function measErr(key) {
+  const xs = [], ys = [];
+  for (let i = Math.max(0, samples.length - 60); i < samples.length; i++) {
+    if (samples[i][key] !== null) { xs.push(samples[i].x); ys.push(samples[i][key]); }
   }
-  return count < 15 ? null : Math.sqrt(sq / count / 6);
+  const n = xs.length;
+  if (n < 20) return null;
+  let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += xs[i]; my += ys[i]; }
+  mx /= n; my /= n;
+  let sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
+  const slope = sxx > 0 ? sxy / sxx : 0;
+  let ss = 0;
+  for (let i = 0; i < n; i++) ss += (ys[i] - my - slope * (xs[i] - mx)) ** 2;
+  return Math.sqrt(ss / (n - 2));
 }
-function fmtSmallTemp(v) { return v < 0.1 ? `${(v * 1000).toFixed(1)} mK` : `${v.toFixed(2)} °C`; }
-function errorLine(tC, key) {
-  const abs = absError(tC), nz = noise(key);
-  if (abs === null) return '\u00a0';
-  return `±${abs.toFixed(2)} °C absolute` + (nz === null ? '' : ` · ±${fmtSmallTemp(nz)} noise`);
+// "23.04(2)": the value, then its standard error in units of the last digit
+// shown. Rounding the value to that digit adds an error of its own (one count
+// spread uniformly, so 1/sqrt(12) of a count), which is combined in; the result
+// is rounded up, so it is never less than 1.
+function withErr(v, err, decimals) {
+  if (v === null || v === undefined || !isFinite(v)) return '–';
+  const text = v.toFixed(decimals);
+  if (err === null || err === undefined || !isFinite(err)) return text;
+  const counts = Math.sqrt((err * 10 ** decimals) ** 2 + 1 / 12);
+  return `${text}(${Math.ceil(counts - 1e-9)})`;
 }
 
 // ---- oil index ----------------------------------------------------------------
@@ -914,20 +932,18 @@ function indexAt(tC, o) {
   if (tC === null || tC === undefined || o.nRef === null || o.tRef === null || o.dndt === null) return null;
   return o.nRef + o.dndt * (tC - o.tRef);
 }
-const e4 = v => (v * 1e4).toFixed(v * 1e4 < 0.1 ? 3 : v * 1e4 < 1 ? 2 : 1);   // in units of 10^-4
 function renderIndex() {
   const o = oilSettings(), t = latest ? latest.oil : null;
   const n = indexAt(t, o);
-  $('nNow').textContent = n === null ? '–' : n.toFixed(5);
+  const tErr = latest ? latest.eo : null;
+  $('nNow').textContent = n === null ? '–' : withErr(n, tErr === null || tErr === undefined ? null : Math.abs(o.dndt) * tErr, 5);
   if (o.nRef === null || o.dndt === null || o.tRef === null) {
     $('nErr').textContent = 'Enter the label index and its temperature coefficient.';
   } else if (n === null) {
     $('nErr').textContent = 'Waiting for an oil temperature.';
   } else {
-    const k = Math.abs(o.dndt), nz = noise('oil');
-    $('nErr').textContent = `±${e4(k * absError(t))} × 10⁻⁴ from temperature accuracy` +
-      (nz === null ? '' : ` · ±${e4(k * nz)} × 10⁻⁴ short-term`) +
-      (o.dndt > 0 ? ' · the coefficient is normally negative' : '');
+    $('nErr').textContent = 'The digits in brackets are the standard error in the last place, carried over from the scatter of the oil temperature.' +
+      (o.dndt > 0 ? ' The coefficient is normally negative.' : '');
   }
   let out = '';
   if (o.nTarget !== null && o.nRef !== null && o.tRef !== null && o.dndt) {
@@ -980,12 +996,10 @@ function renderReadouts() {
 
   if (s && !spDirty && document.activeElement !== $('spInput')) $('spInput').value = s.sp.toFixed(2);
 
-  $('oilVal').textContent = s ? fix(s.oil, 2) : '–';
-  $('blkVal').textContent = s ? fix(s.blk, 2) : '–';
+  $('oilVal').textContent = s ? withErr(s.oil, s.eo, 2) : '–';
+  $('blkVal').textContent = s ? withErr(s.blk, s.eb, 2) : '–';
   $('oilSub').textContent = s ? sensorSub(s.ro, sigma('oil')) : '\u00a0';
   $('blkSub').textContent = s ? sensorSub(s.rb, sigma('blk')) : '\u00a0';
-  $('oilErr').textContent = s ? errorLine(s.oil, 'oil') : '\u00a0';
-  $('blkUnc').textContent = s ? errorLine(s.blk, 'blk') : '\u00a0';
   renderIndex();
   $('blkErr').textContent = (s && s.mode === 'pi' && s.blk !== null)
     ? `${s.blk - s.sp >= 0 ? '+' : '−'}${Math.abs(s.blk - s.sp).toFixed(2)} °C from setpoint` : '\u00a0';
@@ -1167,7 +1181,7 @@ function renderTip() {
   when.className = 'when';
   when.textContent = `${fmtElapsed(s.x, true)} · ${s.wall.toLocaleTimeString()}`;
   tip.appendChild(when);
-  const rows = [['Oil', fix(s.oil, 2) + ' °C', 'var(--oil)', false], ['Block', fix(s.blk, 2) + ' °C', 'var(--block)', false]];
+  const rows = [['Oil', withErr(s.oil, s.eo, 2) + ' °C', 'var(--oil)', false], ['Block', withErr(s.blk, s.eb, 2) + ' °C', 'var(--block)', false]];
   if (s.mode === 'pi') rows.push(['Setpoint', s.sp.toFixed(2) + ' °C', 'var(--text2)', true]);
   rows.push(['Duty', fix(s.duty * 100, 1) + ' %', 'var(--duty)', false]);
   if (s.n !== null && s.n !== undefined) rows.push(['Oil index', s.n.toFixed(5), 'transparent', false]);
@@ -1252,13 +1266,10 @@ $('viewSeg').onclick = e => { if (e.target.dataset.view) showView(e.target.datas
 function applyPrefs() {
   if (prefs.theme === 'light' || prefs.theme === 'dark') document.documentElement.setAttribute('data-theme', prefs.theme);
   else document.documentElement.removeAttribute('data-theme');
-  TOL.r25 = Math.max(0, +prefs.tolR || 0) / 100;
-  TOL.beta = Math.max(0, +prefs.tolB || 0) / 100;
   $('prefTheme').value = prefs.theme;
   $('prefRange').value = String(prefs.range);
+  $('prefKeep').value = String(prefs.keepHours);
   $('prefUpdate').value = prefs.update;
-  if (document.activeElement !== $('prefTolR')) $('prefTolR').value = prefs.tolR;
-  if (document.activeElement !== $('prefTolB')) $('prefTolB').value = prefs.tolB;
   if (document.activeElement !== $('prefSupplyA')) $('prefSupplyA').value = prefs.supplyA;
   if (document.activeElement !== $('prefHeaterR')) $('prefHeaterR').value = prefs.heaterR;
 }
@@ -1271,9 +1282,8 @@ function setPref(key, value) {
 }
 $('prefTheme').onchange = e => setPref('theme', e.target.value);
 $('prefRange').onchange = e => setPref('range', +e.target.value);
+$('prefKeep').onchange = e => setPref('keepHours', +e.target.value);
 $('prefUpdate').onchange = e => { setPref('update', e.target.value); if (e.target.value !== 'off') checkForUpdate(false); };
-$('prefTolR').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('tolR', v); };
-$('prefTolB').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('tolB', v); };
 $('prefSupplyA').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('supplyA', v); };
 $('prefHeaterR').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('heaterR', v); };
 $('prefsResetBtn').onclick = () => {
@@ -1390,7 +1400,7 @@ if (prefs.update !== 'off') {
 }
 // For poking at from the browser console.
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
-            get prefs() { return prefs; }, csvText, absError, checkForUpdate };
+            get prefs() { return prefs; }, csvText, measErr, withErr, checkForUpdate };
 
 // index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 C.
 const demo = new URLSearchParams(location.search).get('demo');
