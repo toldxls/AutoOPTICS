@@ -3,3 +3,6 @@ firmware/build/
 .claude/
 CLAUDE.md
 dist/
+*.kicad_prl
+fp-info-cache
+*-backups/

@@ -52,6 +52,7 @@ AutoOPTICS Stage.app                 macOS launcher for the screen
 AutoOPTICS Stage.bat                 Windows launcher for the screen
 screen.sh                            terminal launcher for the screen (macOS)
 tools/package.sh                     build the release downloads
+hardware/carrier/                    carrier board that the three boards mount on (designed, not yet built)
 data/                                captured runs
 PLAN.md                              staged bring-up plan with an acceptance test per stage
 ```
