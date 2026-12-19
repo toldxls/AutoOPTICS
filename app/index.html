@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.8.1';
+  var BUILT_IN = '0.8.2';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -1154,6 +1154,7 @@ function setConnected(newLink) {
   link = newLink;
   cfg = null; cfgSynced = false; latest = null; integSeen = null;
   oilHold.movedQ = -Infinity; oilHold.onQ = null; oilHold.capped = false; oilHold.settled = false;
+  oilHold.arrived = false; oilHold.aimSp = null; oilHold.tripped = '';
   heaterPending = null; modePending = null; spPending = null; holding = false; tripTemp = null;
   unplugged = false; newSegment = true;
   connectedAtMs = performance.now(); lastRxMs = 0; lastGetMs = connectedAtMs;
@@ -1480,6 +1481,7 @@ function nudgeSetpoint(delta) {
 }
 
 function startHeater(mode) {
+  oilHold.tripped = '';
   if (mode === 'pi' && holdingOil()) {
     if (oilHold.target === null) { flashHint('Type the oil temperature to hold first.'); return false; }
     if (!aimBlock()) return false;               // the block's setpoint for it goes first
@@ -1548,8 +1550,13 @@ $('holdSeg').onclick = e => {
     else if (oilHold.target === null && latest && latest.oil !== null) oilHold.target = Math.round(latest.oil * 10) / 10;
     oilHold.movedQ = latest ? latest.q : -Infinity;
     oilHold.capped = false; oilHold.settled = false;
+    // Switched over while holding: the oil is on its (new) setpoint by construction, and the trims start from here.
+    oilHold.arrived = !!(latest && latest.mode === 'pi');
+    oilHold.aimSp = latest && latest.mode === 'pi' && latest.sp !== null ? latest.sp : null;
+    oilHold.budget = OIL_TRIM_MOST_C;
     saveOilHold();
   }
+  oilHold.tripped = '';
   spPending = null;
   setPref('holdWhat', what);
   renderSetpoint(true);
@@ -2212,16 +2219,14 @@ function reachText() {
 // the oil should end up on target, from how the oil has followed the block so
 // far. After that, each time things have settled (the block on its setpoint,
 // the oil no longer moving, two and a half minutes since the last change),
-// half of what the oil's last minute and a half is still off by is taken out.
-// Half, and never inside 0.04 °C, because the oil's wander is that big and
-// chasing it would only add to it. (Tried with a minute's mean and 0.03 °C on
-// a stand-in with the real oil's wander: the setpoint was moved every two
-// minutes for nothing.)
+// half of what the oil's average is still off by is taken out. Half, and only
+// when the offset is clear of the oil's own wander (see trimOil), because
+// chasing that wander would only add to it.
 //
 // Measured on the first stage (2026-12-19, 73 minutes): the oil settles at
 // 0.68 of the block's rise, 17 s behind; its 30-second means wander ±0.06 °C.
 const OILHOLD_KEY = 'autooptics.oilhold.v1', OIL_GAIN_FIRST = 0.68, OIL_LAG_S = 17;
-const oilHold = { target: null, movedQ: -Infinity, onQ: null, capped: false, settled: false };
+const oilHold = { target: null, movedQ: -Infinity, onQ: null, capped: false, settled: false, arrived: false, aimSp: null, budget: 0, tripped: '' };
 let stageOilGain = null;
 {
   const kept = readJson(OILHOLD_KEY);
@@ -2280,12 +2285,55 @@ function aimBlock() {
   const line = oilLine(), blk = recentMean('blk', 10), oil = recentMean('oil', 30);
   const sp = line ? (oilHold.target - line.a) / line.c
     : (blk === null ? latest.blk : blk) + (oilHold.target - (oil === null ? latest.oil : oil)) / oilGain();
-  oilHold.settled = false;
+  oilHold.settled = false; oilHold.arrived = false;
+  const top = cfg ? cfg.tmax - 1 : 59, from = blk === null ? latest.blk : blk;
+  oilHold.aimSp = Math.max(0, Math.min(top, sp));
+  oilHold.budget = Math.max(OIL_TRIM_MOST_C, 0.25 * Math.abs(oilHold.aimSp - from));
   return sendBlockFor(sp);
+}
+// Holding the oil trusts the oil sensor, and that trust is misplaced the
+// moment the sensor is not in the oil: lift the slide or change the oil and
+// its reading falls, and a hold that only looked at the oil would push the
+// block up and up after it. So two things turn the heater off, and say why:
+//
+//   the oil had arrived on its setpoint and its 30-second mean is now more
+//   than 0.3 °C away from it (on the real stage it strayed 0.14 °C at most in
+//   a quarter of an hour, so this is twice the worst wander seen);
+//
+//   or the trims would take the block's setpoint further from where it was
+//   first sent than they have any business doing: 0.3 °C, or a quarter of the
+//   block's move if that is more. A sensor that is not in the oil shows up
+//   here, because no amount of block brings its reading onto target.
+//
+// Off, not "carry on holding the block": someone has their hands at the stage.
+// The board's own limits are all still there underneath (the cutoff, the
+// setpoint limit, the link timeout).
+const OIL_TRIP_C = 0.3, OIL_TRIM_MOST_C = 0.3;
+function tripOil(why) {
+  send('off');
+  oilHold.tripped = `Heater turned off: ${why} Check that the oil sensor is in the oil, then turn the heater on again.`;
+  oilHold.arrived = false; oilHold.settled = false;
+  log(oilHold.tripped);
+  renderReadouts();
+}
+function guardOil(s) {
+  if (s.ot === null || s.oil === null || oilHold.target === null) return false;
+  const mean = recentMean('oil', 30);
+  if (mean === null) return false;
+  const d = Math.abs(mean - oilHold.target);
+  if (d <= 0.08) oilHold.arrived = true;
+  else if (oilHold.arrived && d > OIL_TRIP_C) {
+    tripOil(`the oil reading moved ${d.toFixed(2)} °C away from its setpoint while it was being held. Was the slide or the oil changed?`);
+    return true;
+  }
+  return false;
 }
 // Called with every reading: take out half of what the oil is still off by, once things have settled.
 function trimOil(s) {
   if (s.ot === null || s.oil === null || s.blk === null || s.sp === null || !cfg) return;
+  if (guardOil(s)) return;
+  // A hold picked up part-way (the screen was reopened): the trims are counted from where the block is.
+  if (oilHold.aimSp === null) { oilHold.aimSp = s.sp; oilHold.budget = OIL_TRIM_MOST_C; }
   // The block has to have been on its setpoint for 100 readings, so that the minute and a half of oil
   // being averaged all comes from after it arrived. (On the first real run the average still held
   // readings from the way up, read 0.09 °C low when the oil was in fact there, and the block was
@@ -2293,11 +2341,23 @@ function trimOil(s) {
   if (Math.abs(s.blk - s.sp) > 0.05) { oilHold.onQ = null; return; }
   if (oilHold.onQ === null || s.q < oilHold.onQ) oilHold.onQ = s.q;
   if (s.q - oilHold.movedQ < 150 || s.q - oilHold.onQ < 100) return;
-  const rate = trend('oil', 60).rate, oil = recentMean('oil', 90);
+  // The oil is averaged over all the time the block has been settled, up to five minutes, and the
+  // longer the average the smaller the offset worth acting on: 0.055 °C on a minute and a half,
+  // 0.03 °C on five minutes. A first aim that is well out is still put right soon after arriving,
+  // while the oil's own wander, which over a minute and a half reaches 0.04 °C either way, is left
+  // alone. (On a 21-minute hold on the stage, a fixed minute and a half and 0.04 °C moved the block
+  // up at 12 minutes and back down at 17, for nothing.)
+  const span = Math.min(300, s.q - oilHold.onQ);
+  const rate = trend('oil', 60).rate, oil = recentMean('oil', span);
   if (rate === null || Math.abs(rate) > 0.06 || oil === null) return;
   const off = oilHold.target - oil;
-  if (Math.abs(off) < 0.04) return;
-  sendBlockFor(s.sp + Math.max(-0.5, Math.min(0.5, 0.5 * off / oilGain())));
+  if (Math.abs(off) < Math.max(0.03, 0.055 * Math.sqrt(90 / span))) return;
+  const next = s.sp + Math.max(-0.5, Math.min(0.5, 0.5 * off / oilGain()));
+  if (Math.abs(next - oilHold.aimSp) > oilHold.budget) {
+    tripOil(`the oil is ${Math.abs(off).toFixed(2)} °C ${off > 0 ? 'below' : 'above'} its setpoint and isn’t following the block as it should.`);
+    return;
+  }
+  sendBlockFor(next);
 }
 
 function renderPower() {
@@ -2357,6 +2417,7 @@ function renderReadouts() {
   const notice = !link && unplugged
     ? ['red', `The stage was unplugged. Its heater switches off within 10 seconds. Plug it back in to carry on.`]
     : stale ? ['amber', `No readings for ${Math.round((now - lastRxMs) / 1000)} s, so the numbers below are out of date. After ${cfg ? +cfg.link : 10} s without contact the stage switches its heater off.`]
+    : link && oilHold.tripped ? ['red', oilHold.tripped]
     : null;
   $('notice').classList.toggle('show', !!notice);
   if (notice) { $('notice').classList.toggle('amber', notice[0] === 'amber'); setText($('noticeText'), notice[1]); }
@@ -2411,7 +2472,7 @@ function renderReadouts() {
   $('holdBox').hidden = chosenMode !== 'pi';
   for (const b of $('holdSeg').children) b.setAttribute('aria-pressed', String(b.dataset.hold === (holdingOil() ? 'oil' : 'blk')));
   setText($('holdNote'), holdingOil()
-    ? 'The heater holds the oil at this temperature by moving the block’s setpoint. It takes a few minutes to settle, and the oil wanders a few hundredths of a degree.'
+    ? 'The heater holds the oil at this temperature by moving the block’s setpoint. It takes a few minutes to settle. If the oil reading strays 0.3 °C from the setpoint, the heater turns itself off, so turn it off yourself before changing the slide or the oil.'
     : 'The heater holds the block at this temperature. The oil runs a little cooler.');
   $('oilTargetKey').hidden = !samples.some(r => r.ot !== null && r.ot !== undefined) && !holdingOil();
   $('manBox').hidden = chosenMode !== 'man';
@@ -3383,7 +3444,7 @@ const TIPS = [
   ['#modeSeg [data-mode=man]', 'Run the heater at a fixed power. Nothing controls the temperature.'],
   ['#spInput', 'The temperature to hold. Press Enter to send it.', 'row'],
   ['#holdSeg [data-hold=blk]', 'Hold the heated block at the setpoint. The oil settles a little cooler.'],
-  ['#holdSeg [data-hold=oil]', 'Hold the oil sensor at the setpoint. The screen moves the block’s setpoint to keep it there.'],
+  ['#holdSeg [data-hold=oil]', 'Hold the oil sensor at the setpoint. The screen moves the block’s setpoint to keep it there, and turns the heater off if the oil reading strays.'],
   ['#nTargetUse', 'Hold the oil at the temperature that gives this index.'],
   ['#spDown', 'Lower the setpoint by 0.1 °C.'],
   ['#spUp', 'Raise the setpoint by 0.1 °C.'],

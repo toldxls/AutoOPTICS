@@ -406,8 +406,15 @@ tells you in plain words what looks wrong.
   a minute behind, and its reading wanders by about ±0.06 °C; the hold brings
   its average onto the target within a few minutes but cannot take that
   wander out. The readings file records the oil target in its last column.
-  Tried against the simulator and a stand-in built from a real run, not yet on
-  the stage itself.
+
+  Holding the oil trusts the oil sensor, so the screen turns the heater off,
+  with a red notice saying why, if that trust looks misplaced: the oil had
+  arrived and its 30-second average is now more than 0.3 °C from the setpoint
+  (as when the slide is lifted or the oil changed), or keeping the oil on
+  target would mean moving the block's setpoint more than 0.3 °C from where it
+  was first sent. Turn the heater off yourself before changing the slide or
+  the oil all the same. On the stage, a 21-minute hold at 25.00 °C averaged
+  24.987 °C, within 0.10 °C of target 97 % of the time.
 - **Heater current and watts** on the Heater tile are estimates, worked out
   from the power setting (the fraction of each second the heater is on), the
   supply's current limit and the heater resistance, both of which you set

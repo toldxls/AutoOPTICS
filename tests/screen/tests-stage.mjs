@@ -1613,3 +1613,65 @@ test('holding the oil', async t => {
     && s.back.field === s.back.sp.toFixed(2) && /^(Holding|Heating to|Cooling to)/.test(s.back.tile) && /holds the block/.test(s.back.note), s.back);
   t.check('K back on Oil while holding, it carries on from where the oil is, with nothing sent', s.again.sent.length === 0 && Math.abs(s.again.target - s.again.oil) < 0.02, s.again);
 });
+
+test('the oil hold turns the heater off if the oil reading strays', async t => {
+  // The sensor comes out of the oil while the oil is being held.
+  const p = await t.open({ kit: { granted: true } });
+  const a = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, K = __kit.board.knobs;
+    const state = () => ({ mode: D.latest.mode, sp: D.latest.sp, tile: __kit.text('modeSub'), notice: __kit.shown('notice') ? __kit.text('noticeText') : '', red: !__kit.$('notice').classList.contains('amber') });
+    await __kit.go(3000); document.querySelector('#tuning').open = true;
+    __kit.change('kp', '4'); __kit.change('ki', '0.016'); await __kit.go(1500);
+    await __kit.go(60000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    out.note = __kit.text('holdNote');
+    __kit.change('spInput', '23.2'); await __kit.go(100);
+    __kit.click('powerBtn');
+    await __kit.go(18 * 60000);
+    out.holding = state(); out.oil = D.samples.slice(-60).reduce((x, r) => x + r.oil, 0) / 60;
+    const at = __kit.now(), spBefore = D.latest.sp;
+    K.fixOil = 22.3;                                   // the slide is lifted: the sensor now reads the room
+    let took = null;
+    for (let i = 1; i <= 120 && took === null; i++) { await __kit.go(1000); if (D.latest.mode === 'off') took = i; }
+    out.tripped = Object.assign(state(), { took, off: __kit.sentOf('^off$', at).length, raised: __kit.sentOf('^sp ', at).length, spBefore, log: __kit.logText().find(l => /^Heater turned off/.test(l)) || '' });
+    await __kit.go(30000);
+    out.stays = state();
+    delete K.fixOil;                                   // the sensor is back in the oil
+    await __kit.go(5000);
+    __kit.click('powerBtn'); await __kit.go(3000);
+    out.again = state();
+    return out;
+  });
+  t.check('L the box says what will happen: "… If the oil reading strays 0.3 °C from the setpoint, the heater turns itself off, so turn it off yourself before changing the slide or the oil."',
+    / If the oil reading strays 0\.3 °C from the setpoint, the heater turns itself off, so turn it off yourself before changing the slide or the oil\.$/.test(a.note), a.note);
+  t.check('L the oil is held at 23.20 °C to begin with', a.holding.mode === 'pi' && Math.abs(a.oil - 23.2) < 0.06 && a.holding.tile === 'Holding the oil at 23.20 °C' && a.holding.notice === '', [a.holding, a.oil]);
+  t.check('L when the sensor leaves the oil the heater is turned off within half a minute, and the block is not pushed up first', a.tripped.took !== null && a.tripped.took <= 30 && a.tripped.off === 1 && a.tripped.raised === 0
+    && a.tripped.mode === 'off', a.tripped);
+  t.check('L a red notice says why: "Heater turned off: the oil reading moved N °C away from its setpoint while it was being held. Was the slide or the oil changed? Check that the oil sensor is in the oil, then turn the heater on again."',
+    a.tripped.red && /^Heater turned off: the oil reading moved \d\.\d\d °C away from its setpoint while it was being held\. Was the slide or the oil changed\? Check that the oil sensor is in the oil, then turn the heater on again\.$/.test(a.tripped.notice)
+    && a.tripped.log === a.tripped.notice, a.tripped);
+  t.check('L it stays off and the notice stays up until someone acts', a.stays.mode === 'off' && a.stays.notice === a.tripped.notice, a.stays);
+  t.check('L turning the heater on again clears the notice and takes up the hold', a.again.mode === 'pi' && a.again.notice === '' && /the oil (to|at) 23\.20 °C/.test(a.again.tile), a.again);
+
+  // The sensor was never in the oil: its reading does not follow the block at all.
+  const p2 = await t.open({ kit: { granted: true } });
+  const b = await p2.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, K = __kit.board.knobs;
+    await __kit.go(3000); document.querySelector('#tuning').open = true;
+    __kit.change('kp', '4'); __kit.change('ki', '0.016'); await __kit.go(1500);
+    K.fixOil = 22.5;
+    await __kit.go(60000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '23.5'); await __kit.go(100);
+    const at = __kit.now();
+    __kit.click('powerBtn');
+    let took = null, top = -Infinity;
+    for (let i = 1; i <= 1200 && took === null; i++) { await __kit.go(1000); top = Math.max(top, D.latest.sp); if (i > 5 && D.latest.mode === 'off') took = i; }
+    out.took = took; out.top = top; out.first = +__kit.sentOf('^sp ', at)[0].line.split(' ')[1]; out.moves = __kit.sentOf('^sp ', at).length;
+    out.notice = __kit.shown('notice') ? __kit.text('noticeText') : ''; out.blk = D.latest.blk;
+    return out;
+  });
+  t.check('L a sensor that never follows the block: the block goes where it was first sent and no further, and once it has settled there the heater is turned off', b.took !== null && b.took < 900 && b.moves === 1 && Math.abs(b.top - b.first) < 0.001, b);
+  t.check('L "Heater turned off: the oil is N °C below its setpoint and isn’t following the block as it should. Check that the oil sensor is in the oil, then turn the heater on again."',
+    /^Heater turned off: the oil is \d\.\d\d °C below its setpoint and isn’t following the block as it should\. Check that the oil sensor is in the oil, then turn the heater on again\.$/.test(b.notice), b.notice);
+});
