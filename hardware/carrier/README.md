@@ -1,23 +1,25 @@
 # Carrier board
 
-A board that the three purchased boards mount on, so the stage can be built
-with almost no soldering and without the flying-wire network of the first
-build.
+This folder holds the design and manufacturing files for the AutoOPTICS
+carrier board. The carrier holds the Feather, the ADC breakout and the MOSFET
+driver on sockets and carries the sensing and heater wiring between them.
 
 ![The carrier board](carrier_render.png)
 
-This is revision F. It's 73 × 66 mm, laid out, and passes KiCad's design-rule
-check with no errors (there are four warnings, all for terminal-block outlines
-that reach the board edge on purpose). It hasn't been ordered, built or tested
-yet, so "Before ordering" below is worth reading first. The "What changed"
-sections near the end say how it differs from the revisions before.
+The board is at revision F and measures 73 × 66 mm. It passes KiCad's
+design-rule check with no errors; the four warnings are for terminal-block
+outlines that reach the board edge on purpose. No board has been built or
+tested yet, which is what "Before ordering" below is for. The revision history
+is at the end.
 
 ## Files
 
+Here are the files for making the board.
+
 | File | What it is |
 |---|---|
-| `make_board.py` | The design itself. Every part position, net and track is written out in this script, which generates the board with KiCad's Python module. To change the board, change the script. |
-| `make_fab.sh` | Runs the script and the design-rule check, then rewrites every file below. It stops if the script fails, if the check finds an error or if any pad is left unconnected. |
+| `make_board.py` | The design itself. Every part position, net and track is written out in this script, which generates the board with KiCad's Python module. Changes to the board are made in the script. |
+| `make_fab.sh` | Runs the script and the design-rule check, then rewrites the generated files below. It stops if the script fails, if the check finds an error or if any pad is left unconnected. |
 | `carrier.kicad_pcb`, `carrier.kicad_pro` | The generated board, for opening in KiCad |
 | `fab/carrier_gerbers.zip` | Gerber and drill files |
 | `fab/bom.csv` | Parts list for the factory, one line per distinct part: the surface-mount parts and the sockets and screw terminals, each with the board house's part number |
@@ -31,8 +33,8 @@ There's no drawn schematic. The connection list in this file and the nets in
 `make_board.py` define the circuit.
 
 `make_fab.sh` needs KiCad 9 or later. It looks in `~/Applications` and
-`/Applications`, then for `kicad-cli` on the path. To use another copy, set
-`KICAD_CLI`, `KICAD_PYTHON` and `KICAD_FOOTPRINTS`.
+`/Applications`, then for `kicad-cli` on the path. Another copy can be used by
+setting `KICAD_CLI`, `KICAD_PYTHON` and `KICAD_FOOTPRINTS`.
 
 ## What it does
 
@@ -43,8 +45,8 @@ There's no drawn schematic. The connection list in this file and the nets in
 - Makes every connection between the three boards itself. There's no cable
   and no loose wire: power, ground, I²C and the heater signal all pass through
   the sockets.
-- Carries the sensor network that was hand-wired before: the 100 Ω and 10 µF
-  excitation filter and the 100 kΩ 0.1 % divider resistors.
+- Carries the sensor network: the 100 Ω and 10 µF excitation filter and the
+  100 kΩ 0.1 % divider resistors.
 - Arrives finished. The board house fits every part on it, the sockets and
   screw terminals included, so there's nothing to solder on the carrier
   itself.
@@ -59,8 +61,8 @@ There's no drawn schematic. The connection list in this file and the nets in
   terminals, the driver's own terminal block for the heater wires and the
   terminals for the thermal cutoff all face the top edge, side by side, so
   those leads can run to the block together.
-- Adds what the first build lacked: a measured heater current, a place for a
-  hardware thermal cutoff, and a fuse.
+- Measures the heater current, has a place for a hardware thermal cutoff, and
+  has a fuse.
 
 ## How the three boards connect
 
@@ -82,13 +84,11 @@ There's no drawn schematic. The connection list in this file and the nets in
 > the Ref− and A3 contacts, which the carrier joins to the sensors' ground
 > through 1 kΩ each. The breakout ends up fed backwards through its Ref−
 > input, with those two resistors holding the current to about 5 mA. The ADC's
-> inputs are rated for 10 mA, so nothing should be damaged, but it's a less
-> gentle mistake than it was on revision D, where the breakout took its power
-> from the Qwiic cable and only a milliamp or three flowed. Either way the
-> ADC doesn't answer or its readings are meaningless, so take it out and turn
-> it round. That's why the first power-up check at the end of this file comes
-> before the heater supply is switched on. (Worked out from the two boards'
-> files and the datasheet's limits, not tried.)
+> inputs are rated for 10 mA, so nothing should be damaged. The ADC doesn't
+> answer or its readings are meaningless, and the cure is to take it out and
+> turn it round. That's why the first power-up check at the end of this file
+> comes before the heater supply is switched on. (Worked out from the two
+> boards' files and the datasheet's limits, not tried.)
 
 > **The Feather goes in with its USB socket toward the left-hand edge,** where
 > the board says `USB THIS END`, parts facing up. Its two header rows are
@@ -128,16 +128,16 @@ decides two things:
   wire that thin. Even so, the leads are far thinner than these terminals are
   made for: the terminal is listed for 24 to 18 AWG wire, and a 0.2 mm lead is
   about 32 AWG. A lead that's only pinched, not gripped, shows up later as a
-  sensor fault that comes and goes. So each lead gets a leader: solder it to a
-  short length of thicker wire, 24 to 18 AWG, put a bit of sleeving over the
-  joint, and clamp the leader in the terminal.
+  sensor fault that comes and goes. So each lead gets a leader: a short length
+  of thicker wire, 24 to 18 AWG, soldered on, with a bit of sleeving over the
+  joint. It's the leader that is clamped in the terminal.
 - The carrier has to sit within reach of the leads, or the leads have to be
   extended. The NTC terminals are along one edge so that edge can face the
   stage. If the board has to sit further away, a two-wire extension from a
   small screw terminal strip beside the stage is fine electrically: the
   measurement is a 10 kΩ against 100 kΩ ratio, so a metre of wire adds nothing
-  that matters. Keep each pair twisted and away from the heater leads, and
-  sleeve the bare leads so they can't touch the block or each other.
+  that matters. Each pair is best kept twisted, with the bare leads sleeved so
+  they can't touch the block or each other.
 
 ## Circuit
 
@@ -167,11 +167,11 @@ I²C: Feather SDA and SCL -- ADC breakout (0x40) -- current monitor (0x41)
 
 There are three grounds on the board, and each meets the next at exactly one
 place. Power ground (supply −) joins the board's ground through a link between
-the two pours on the back, as before. The sensors' ground, SGND, is a track of
-its own on the top of the board; it joins the board's ground through a second
-link right beside the oil sensor's terminal, and nowhere else. The sensors'
-current therefore leaves SGND within a few millimetres of where it arrives,
-and the run from there to the ADC's sense input carries none at all.
+the two pours on the back. The sensors' ground, SGND, is a track of its own on
+the top of the board; it joins the board's ground through a second link right
+beside the oil sensor's terminal, and nowhere else. The sensors' current
+therefore leaves SGND within a few millimetres of where it arrives, and the
+run from there to the ADC's sense input carries none at all.
 
 ### The sense wire
 
@@ -183,18 +183,19 @@ heater current, the I²C lines or an earth loop through the USB cable, is then
 common to both sides of the measurement and drops out. The only current in
 SGND is the sensors' own, about 30 µA each.
 
-Reading the sensors this way is a firmware setting that arrives in firmware
-0.3.1. The board doesn't depend on it. Older firmware reads A0 and A1 against
-the ADC's ground, and because SGND is linked to that ground the readings come
-out the same as on revision B.
+Reading the sensors this way is a setting in firmware 0.3.1 and later, and the
+board doesn't depend on it. With the setting off, or with older firmware, A0
+and A1 are read against the ADC's ground, and because SGND is linked to that
+ground the readings come out the same.
 
 ### The input resistors and capacitors
 
 A 1 kΩ resistor stands between each sensor terminal and its ADC pin, and
 another between SGND and A3. The ADC's inputs draw a few nanoamps, so each
 resistor shifts its pin by a few microvolts, which is under a thousandth of a
-degree and constant. What they buy is protection: the NTC leads are bare, and if one takes
-a static discharge from a finger, the resistor limits what reaches the ADC.
+degree and constant. What they buy is protection: the NTC leads are bare, and
+if one takes a static discharge from a finger, the resistor limits what
+reaches the ADC.
 
 On the ADC's side of those resistors, a 10 nF capacitor sits straight across
 each pair of inputs being measured (A0 to A3, A1 to A3). With the resistors
@@ -216,40 +217,40 @@ here), so in normal use it shifts Ref− by about 10 µV, which is about
   to the right. The bench supply goes into `SUPPLY`, on the right-hand edge,
   away from the leads to the stage.
 - **Running the leads together.** The heater, sensor and cutoff leads all go
-  to the same block, and it's fine to run them there as one bundle. Twist the
-  two heater wires together, and twist each sensor's pair together: a twisted
+  to the same block, and it's fine to run them there as one bundle. The two
+  heater wires are twisted together, and so is each sensor's pair: a twisted
   pair's field nearly cancels, so the heater's current doesn't induce
   anything in the sensor leads, and the sensor pairs pick up very little of
   anything else. The heater switches about a volt, once a second, which is a
   gentle thing to have next door in any case.
-- **Supply voltage.** Set the supply's voltage limit to 1.0 V or more, so that
-  it stays in current limit. The fuse, the shunt, the terminals and the tracks
-  add an estimated 0.2 to 0.3 Ω in series with the heater. The first build
-  measured 0.70 V at 0.50 A; through the carrier the same current needs about
-  0.85 V.
-- **Keep the supply's output floating.** Most bench supplies have a separate
-  earth post beside the + and − posts; leave it unlinked. With today's
-  firmware the sensors are read against the ADC's own ground. If the supply's
-  − is strapped to earth and the computer is earthed too, some of the
-  heater's return current finds its way home through the USB cable and the
-  board's ground, and shows up as an error of something like 0.05 to 0.1 °C
-  that comes and goes with the heater. (That figure is an estimate.) The
-  sense-wire setting, once the firmware uses it, takes this away; a floating
-  supply takes it away now.
+- **Supply voltage.** The supply's voltage limit is set to 1.0 V or more, so
+  that it stays in current limit. The fuse, the shunt, the terminals and the
+  tracks add an estimated 0.2 to 0.3 Ω in series with the heater. The heater
+  with its leads and the MOSFET measures 0.70 V at 0.50 A without the carrier;
+  through the carrier the same current needs about 0.85 V.
+- **The supply's output stays floating.** Most bench supplies have a separate
+  earth post beside the + and − posts, and it is left unlinked. Unless the
+  sense-wire setting is on, the sensors are read against the ADC's own ground.
+  If the supply's − is strapped to earth and the computer is earthed too, some
+  of the heater's return current finds its way home through the USB cable and
+  the board's ground, and shows up as an error of something like 0.05 to
+  0.1 °C that comes and goes with the heater. (That figure is an estimate.)
+  The sense-wire setting removes it, and so does a floating supply.
 - **Fuse.** It's a resettable fuse that holds 1.5 A and trips at 3 A, rated
   24 V. That leaves room for the 0.9 A or so the stage needs to reach
-  gallium's melting point. It's there for
-  a wiring short on a supply that can deliver several amps. With a bench supply
-  in current limit it never acts, and it does nothing about a heater that's
-  stuck on, because that current is the normal current. If the heater will
-  never run above 0.5 A, a 0.75 A part in the same 1812 size is a closer fit.
+  gallium's melting point. It's there for a wiring short on a supply that can
+  deliver several amps. With a bench supply in current limit it never acts,
+  and it does nothing about a heater that's stuck on, because that current is
+  the normal current. For a heater that never runs above 0.5 A, a 0.75 A part
+  in the same 1812 size is a closer fit.
 - **Thermal cutoff.** This one is worth fitting. The `THERMAL CUTOFF` terminals
   are in series with the heater supply, and they're meant for a normally-closed
-  thermal switch fastened to the block. Choose one that opens above anything
-  the stage will be worked at and below what the oil and the potting epoxy
-  tolerate, rated for at least the heater current. It's the only protection
-  that works whatever the firmware and the MOSFET are doing. A wire link across
-  the terminals lets the board work without one, but you lose that protection.
+  thermal switch fastened to the block. The right switch opens above anything
+  the stage is worked at and below what the oil and the potting epoxy
+  tolerate, and is rated for at least the heater current. It's the only
+  protection that works whatever the firmware and the MOSFET are doing. A wire
+  link across the terminals lets the board work without one, but without that
+  protection.
 
 ## Measured from Adafruit's board files
 
@@ -280,12 +281,12 @@ Both breakouts are 25.40 × 17.78 mm. Coordinates in mm from a corner.
   mounting holes. One end of it is 1.1 mm from the breakout's edge at the
   holed end; the other is in the middle of the board, facing the MOSFET and
   the JST socket. So the heater wires can only go in from the end with the
-  holes. That's read from the board file, not from a board in hand.
+  holes. That's read from the board file, and it was confirmed on a real
+  driver board in December 2026.
 - On the carrier the driver stands on its short end, turned a quarter turn
-  anticlockwise as you look down on it, so the holed end with the wire
-  openings is at the carrier's top edge and the 4-pin header becomes a column
-  down the driver's right-hand side: output at the top, then signal, supply
-  and ground.
+  anticlockwise seen from above, so the holed end with the wire openings is at
+  the carrier's top edge and the 4-pin header becomes a column down the
+  driver's right-hand side: output at the top, then signal, supply and ground.
 - Underside: nothing but two solder-jumper pads, at (8.3, 12.6) and
   (8.9, 6.2), and a few vias. Every part is surface-mount on the top face, and
   the 3-pin header's holes stay empty, so the corners at the end without
@@ -322,7 +323,7 @@ Both breakouts are 25.40 × 17.78 mm. Coordinates in mm from a corner.
 | a little | Hook-up wire, 24 to 18 AWG, and thin sleeving | Leaders for the NTC leads: see "NTC leads" |
 | 2 + 1 | Pin header strips, 6-pin and 4-pin | For the breakouts; the strip supplied with each breakout will do |
 | 4 | M2.5 nylon standoff for the MOSFET driver, 10 or 11 mm, flat-topped (threaded both ends is fine) | These are posts the driver rests on, one near each corner. A socket and header stand 11 mm tall together, so 11 mm just touches and 10 mm leaves a 1 mm gap that closes under a finger. 12 mm is too tall: it would lift the driver out of its socket. Nylon, because two of them bear on the bare underside of the driver. |
-| 4 | M2.5 screws, 5 or 6 mm | They hold the driver's posts to the carrier from underneath. Two more if you decide to screw the driver down. |
+| 4 | M2.5 screws, 5 or 6 mm | They hold the driver's posts to the carrier from underneath. Two more if the driver is to be screwed down. |
 | 4 | M3 standoffs or feet, with screws | For the carrier's own corner holes |
 | 1 | Normally-closed thermal switch | See "Heater supply". No particular part has been tried. |
 
@@ -348,13 +349,14 @@ terminal block can't tip the board.
 
 Two things the posts don't do. A wire going into the terminal block is pushed
 in sideways, along the board, and it's the four header pins in the socket that
-take that push, so steady the driver with a finger while you push a wire in.
-And a driver that only rests on its posts can be levered up: a tug upward on
-the heater wires could work its header out of the socket. If the heater leads
-are likely to get pulled about, put a screw through each of the driver's two
-holes into the posts beneath them. The carrier allows for either.
+take that push, so the driver wants steadying with a finger while a wire goes
+in. And a driver that only rests on its posts can be levered up: a tug upward
+on the heater wires could work its header out of the socket. Where the heater
+leads are likely to get pulled about, a screw through each of the driver's two
+holes into the posts beneath them prevents that. The carrier allows for
+either.
 
-The four holes under the ADC breakout are spare. If you ever do want props
+The four holes under the ADC breakout are spare. If props are ever wanted
 there, they need to be nylon and no wider than 4.5 mm, held by a nylon screw:
 the socket's plastic starts 2.54 mm from each hole centre and the nearest
 solder joint is 2.96 mm away, which is too close for metal.
@@ -365,129 +367,129 @@ other holes touches neither ground.
 
 ## Ordering
 
-1. Upload `fab/carrier_gerbers.zip`. Board: 73 × 66 mm, two layers, 1.6 mm
-   thick, 1 oz copper, any finish. Smallest track 0.2 mm, smallest gap 0.15 mm,
-   smallest hole 0.3 mm, thinnest printed line 0.15 mm, which any board house
-   can make.
-2. For assembly, choose the top side and upload `fab/bom.csv` and
+1. **The board.** `fab/carrier_gerbers.zip` is the upload for the board
+   itself: 73 × 66 mm, two layers, 1.6 mm thick, 1 oz copper, any finish. The
+   smallest track is 0.2 mm, the smallest gap 0.15 mm, the smallest hole
+   0.3 mm and the thinnest printed line 0.15 mm, which any board house can
+   make.
+2. **Assembly.** Assembly is on the top side, from `fab/bom.csv` and
    `fab/placement.csv`. They cover all 26 parts on the board: 17 surface-mount
    parts, five socket strips and four screw terminals. The sockets and
    terminals are through-hole parts, which the board house solders by hand or
-   by wave, so expect the form to offer or require its hand-soldering or
+   by wave, so the form is likely to offer or require its hand-soldering or
    "standard" assembly service and to charge a little more for it.
-3. `fab/bom.csv` carries the board house's part number for every part (looked
-   up in December 2026). Stock comes and goes, so check each line in the order
-   form. The screw terminal named is a Cixi Kefa KF350-3.5-2P; the board was
-   drawn around a Phoenix Contact PT 1,5/2-3,5-H, which the board house doesn't
-   stock, and the KF350 fits the same holes. If R2 or R3 (100 kΩ, 0.1 %, 10 ppm/°C
-   thin film) is out of stock, Yageo RT0603BRD07100KL (C122538, 25 ppm/°C) is
-   a fine stand-in. C2 and C3 should stay C0G (also sold as NP0) whichever
-   maker's part is used; the other parts can be any equivalent of the same
-   value and size.
-4. Look over the preview of where each part will sit, and look hardest at U1,
-   the one part that can go on the wrong way round. When it's right, its two
-   columns of five leads run up and down the board, sitting on the pads to its
-   left and right, and its pin-1 dot is at the top-left corner, the corner
-   nearest the MOSFET driver, where the three long tracks arrive. A quarter
-   turn out, the leads point up and down, off the pads altogether. Half a
-   turn out, it sits on the pads and looks right except that the dot is at
-   the bottom right, toward the fuse and the supply terminals. The preview
-   lets you turn it.
+3. **Part numbers.** `fab/bom.csv` carries the board house's part number for
+   every part (looked up in December 2026). Stock comes and goes, so each line
+   is worth checking in the order form. The screw terminal named is a Cixi
+   Kefa KF350-3.5-2P; the board is drawn around a Phoenix Contact
+   PT 1,5/2-3,5-H, which the board house doesn't stock, and the KF350 fits the
+   same holes. If R2 or R3 (100 kΩ, 0.1 %, 10 ppm/°C thin film) is out of
+   stock, Yageo RT0603BRD07100KL (C122538, 25 ppm/°C) is a fine stand-in. C2
+   and C3 should stay C0G (also sold as NP0) whichever maker's part is used;
+   the other parts can be any equivalent of the same value and size.
+4. **U1 in the preview.** The order form shows a preview of where each part
+   will sit, and U1 is the part to look at hardest, because it's the one that
+   can go on the wrong way round. When it's right, its two columns of five
+   leads run up and down the board, sitting on the pads to its left and right,
+   and its pin-1 dot is at the top-left corner, the corner nearest the MOSFET
+   driver, where the three long tracks arrive. A quarter turn out, the leads
+   point up and down, off the pads altogether. Half a turn out, it sits on the
+   pads and looks right except that the dot is at the bottom right, toward the
+   fuse and the supply terminals. The preview allows it to be turned.
 
    `fab/placement.csv` gives U1 an angle of 270, not the 0 it has in the
    design. Assemblers measure a part's angle from the way it lies in their own
    library, and for chips of this shape JLCPCB's starting position is a
    quarter turn from KiCad's. The 270 is the correction KiCad users generally
-   apply for JLCPCB; it wasn't confirmed against JLCPCB's own picture of this
+   apply for JLCPCB; it isn't confirmed against JLCPCB's own picture of this
    part, which is why the preview matters. Another assembler may want 0.
-5. In the same preview, check which way the four screw terminals face. This
-   terminal's pins are nearly central in its body, so it fits either way
-   round, and the angle in the placement file can't be relied on to say which
-   (through-hole parts are listed with the angle they have in the design,
-   uncorrected). Each one's wire opening has to face the nearest board edge:
-   the two NTC terminals and the cutoff terminal toward the top edge, the
-   supply terminal toward the right-hand edge. The board carries an arrow and
-   the word `WIRE` beside each, pointing the way the wire goes in. Say so in the order
-   remarks as well, in so many words: "Screw terminals J3, J4, J6, J8: wire
-   entry faces the board edge, as the WIRE arrows on the silkscreen show."
-   The socket strips are the same either way round, but each should lie along
-   its row of holes, not across it. The first preview of this board showed
-   them a quarter turn out, and the placement file now corrects for that.
-6. If the board house can't fit a through-hole part after all, leave it off
-   the order and solder it yourself. The whole set is 52 joints: 44 for the
-   five sockets and 8 for the four terminals.
+5. **Terminals and sockets in the preview.** The same preview shows which way
+   the four screw terminals face. This terminal's pins are nearly central in
+   its body, so it fits either way round, and the angle in the placement file
+   can't be relied on to say which (the terminals are listed with the angle
+   they have in the design, uncorrected). Each one's wire opening has to face
+   the nearest board edge: the two NTC terminals and the cutoff terminal
+   toward the top edge, the supply terminal toward the right-hand edge. The
+   board carries an arrow and the word `WIRE` beside each, pointing the way
+   the wire goes in. The order remarks should say so as well, in so many
+   words: "Screw terminals J3, J4, J6, J8: wire entry faces the board edge, as
+   the WIRE arrows on the silkscreen show." The socket strips are the same
+   either way round, but each should lie along its row of holes, not across
+   it. JLCPCB draws a single-row socket strip a quarter turn from the way
+   KiCad does, and the placement file corrects for that.
+6. **If a through-hole part can't be fitted.** It's left off the order and
+   soldered in by hand. The whole set is 52 joints: 44 for the five sockets
+   and 8 for the four terminals.
 
 ## Before ordering
 
 Four things are worth checking before any money is spent.
 
-1. **A paper fit.** Print `carrier_1to1.pdf` at 100 % (no scaling) and stand
-   the three boards on it, pins on the printed holes. All three sets of
-   positions come from Adafruit's own board files, but none has been tried
-   against a real board, and the Feather's two rows are the ones to look at
-   hardest: every pin should sit on a printed pad with the USB socket at the
-   `USB THIS END` mark.
+1. **A paper fit.** The check is to print `carrier_1to1.pdf` at 100 % (no
+   scaling) and stand the three boards on it, pins on the printed holes. All
+   three sets of positions come from Adafruit's own board files, but none has
+   been tried against a real board, and the Feather's two rows are the ones to
+   look at hardest: every pin should sit on a printed pad with the USB socket
+   at the `USB THIS END` mark.
 2. **Which end of the MOSFET driver takes the wires.** The carrier is laid
    out for a driver whose terminal block opens at the end with the two
-   mounting holes, because that end is what faces the top edge. Look at the
-   real board: the two holes you push the heater wires into should be at the
-   short end that has the mounting holes, not the end with the white JST
-   socket. That's what Adafruit's board file says, and the builder has
-   confirmed it on a real driver board (December 2026). If a different
-   version of the driver ever opens at the JST end, change one word near the
-   middle of `make_board.py`, `DRIVER_WIRES_ENTER = "holes"` to `"jst"`, and
-   run `make_fab.sh` again before ordering. The driver is then drawn turned
-   end for end and its socket and tracks move to suit; that version passes
-   the design-rule check too.
+   mounting holes, because that end is what faces the top edge. On the real
+   board, the two holes the heater wires push into should be at the short end
+   that has the mounting holes, not the end with the white JST socket. That's
+   what Adafruit's board file says, and it was confirmed on a real driver
+   board in December 2026. For a version of the driver that opens at the JST
+   end, one word near the middle of `make_board.py` changes,
+   `DRIVER_WIRES_ENTER = "holes"` to `"jst"`, and `make_fab.sh` is run again
+   before ordering. The driver is then drawn turned end for end and its socket
+   and tracks move to suit; that version passes the design-rule check too.
 3. **The MOSFET driver's header.** The socket takes the 4-pin row along the
    driver's long edge. The labels for that row are printed on the driver's
    underside and read GND, V+, In, Out. With the driver standing the way the
    carrier's outline shows, holed end at the top, that row is on the right
    and the carrier names its contacts `OUT`, `SIG`, `V+`, `GND` from the top
-   down. Check that each of the driver's pins sits over its own name.
+   down. Each of the driver's pins should sit over its own name.
 4. **The fuse.** The part named is Bourns MF-MSMF150/24X-2 (C78695), which the
    board house lists. Its hold, trip and voltage figures come from the
-   distributor's listing, not from a part in hand, so it's worth a glance at
-   the datasheet.
+   distributor's listing, not from a part in hand, so the datasheet is worth a
+   glance.
 
 ## Putting it together
 
-1. Look the carrier over when it arrives. Each screw terminal's wire opening
-   should face the nearest board edge, the way the `WIRE` arrows point. If the
-   board house left any socket or terminal off, solder it in now; a socket
-   goes in straightest if the board it's for is plugged into it while you
-   solder.
-2. Solder a 6-pin header to each row of the ADC breakout, with the pins
+1. The carrier gets a look over when it arrives. Each screw terminal's wire
+   opening should face the nearest board edge, the way the `WIRE` arrows
+   point. Any socket or terminal the board house left off is soldered in at
+   this point; a socket goes in straightest with the board it's for plugged
+   into it during soldering.
+2. A 6-pin header is soldered to each row of the ADC breakout, with the pins
    pointing down from the printed side.
-3. Solder a 4-pin header to the row along the MOSFET driver's long edge, pins
-   pointing down.
-4. Screw the four nylon posts for the MOSFET driver to the carrier from
+3. A 4-pin header is soldered to the row along the MOSFET driver's long edge,
+   pins pointing down.
+4. The four nylon posts for the MOSFET driver screw to the carrier from
    underneath.
-5. Plug in the ADC breakout with its analog pins on the row marked
+5. The ADC breakout plugs in with its analog pins on the row marked
    `ANALOG >` (see the note above about it fitting both ways). It doesn't
    need screws.
-6. Plug the MOSFET driver into its socket, standing on end inside its printed
+6. The MOSFET driver plugs into its socket, standing on end inside its printed
    outline, with the end that has the mounting holes and the wire openings at
    the carrier's top edge. It lies on its four posts, so it doesn't need
    screws either.
-7. Plug in the Feather with its USB socket at the `USB THIS END` mark and its
+7. The Feather plugs in with its USB socket at the `USB THIS END` mark and its
    parts facing up. Every pin should be in a socket hole, with none hanging
    past the end of either socket (see the note above about what happens if
    one does). There's no cable and no wire to add.
-8. Push the nichrome leads into the MOSFET driver's own push-in terminal
-   block, the same as on the first build. They leave over the top edge, next
-   to the sensor leads. Twist the two of them together on the way to the
-   stage.
-9. Solder a leader of thicker wire to each NTC lead (see "NTC leads"), then
-   clamp the leaders in `NTC BLOCK` and `NTC OIL`. Either lead of a sensor can go in
-   either screw of its pair. Give each one a gentle pull to be sure it's
-   held.
-10. Wire the thermal switch to `THERMAL CUTOFF`.
-11. Connect the supply to `SUPPLY`, + and − as marked, with its output off and
-    its earth post left unlinked.
-12. For the first power-up, leave the heater supply off, open the screen and
-    click **Check sensor wiring** under Tuning and limits. You're looking for
-    two "Looks right." lines.
+8. The nichrome leads push into the MOSFET driver's own push-in terminal
+   block. They leave over the top edge, next to the sensor leads, and are
+   twisted together on the way to the stage.
+9. Each NTC lead gets a leader of thicker wire soldered on (see "NTC leads"),
+   and the leaders are clamped in `NTC BLOCK` and `NTC OIL`. Either lead of a
+   sensor can go in either screw of its pair. A gentle pull on each shows
+   whether it's held.
+10. The thermal switch is wired to `THERMAL CUTOFF`.
+11. The supply connects to `SUPPLY`, + and − as marked, with its output off
+    and its earth post left unlinked.
+12. For the first power-up the heater supply stays off. With the screen open,
+    **Check sensor wiring** under Tuning and limits should answer with two
+    "Looks right." lines.
 
 ## The 5 V pads
 
@@ -504,14 +506,14 @@ the computer's USB budget with the Feather, typically half an amp in all.
 
 ## Firmware still to write
 
-The carrier has two things the firmware doesn't use yet. One is the heater
-current monitor (INA226 at I²C address 0x41, 50 mΩ shunt). The other is the
-sense wire on A3: reading each sensor against it is a setting that comes with
-firmware 0.3.1, and until then the board behaves like revision B. Remembering
-settings doesn't need a part, because the Feather can keep them in its own
-flash.
+The carrier has two things the firmware doesn't use by default. One is the
+heater current monitor (INA226 at I²C address 0x41, 50 mΩ shunt), which has no
+firmware support yet. The other is the sense wire on A3: reading each sensor
+against it is a setting in firmware 0.3.1, and with the setting off the
+sensors are read against the ADC's ground. Remembering settings doesn't need a
+part, because the Feather can keep them in its own flash.
 
-## Considered and not done
+## Left out on purpose
 
 - **Four-wire connection to the shunt.** The monitor's sense tracks join the
   shunt's pads at their centres, not at their inner edges. The solder joints'
@@ -523,68 +525,72 @@ flash.
 - **A connector that only fits one way for the ADC breakout.** Its pin
   positions are fixed by Adafruit's board, which is symmetrical, so the carrier
   relies on its markings and on the 1 kΩ that makes a wrong fit harmless.
+- **A smoother heater drive.** The heater is switched on and off once a second
+  by the MOSFET breakout. A smoother drive would mean replacing that breakout
+  with a regulator on the carrier, which is a larger step.
+- **A shielding can over the driver.** It doesn't need one. What keeps the
+  heater out of the readings is the ground arrangement: the heater's current
+  has its own ground, joined to the measurement ground at one point, and the
+  sensors have a ground of their own with a sense wire back to the ADC. The
+  heater also switches slowly and at about a volt, which gives it very little
+  to couple with.
 
 ## Why there is no room-temperature sensor
 
-A third NTC in free air was considered, to let the controller react to the
-room before the block does, and left off. Simulated on the measured stage, the
-block loop alone already holds the block within about 0.03 °C through a 0.5 °C
-room change, and a room sensor only improves that to about 0.01 °C. What a room
-change really moves is the oil, which sits partly in the room's air: about
-0.2 °C for that same 0.5 °C, and no amount of holding the block fixes it. The
-cure for that is to trim the block setpoint from the oil sensor that is already
-there, which needs no extra hardware. A2 is on a test pad if a third sensor is
-ever wanted.
+There's no third NTC in free air. One would let the controller react to the
+room before the block does, but it buys very little. Simulated on the measured
+stage, the block loop alone holds the block within about 0.03 °C through a
+0.5 °C room change, and a room sensor only improves that to about 0.01 °C.
+What a room change really moves is the oil, which sits partly in the room's
+air: about 0.2 °C for that same 0.5 °C, and no amount of holding the block
+fixes it. The cure for that is to trim the block setpoint from the oil sensor
+that is already there, which needs no extra hardware. A2 is on a test pad if a
+third sensor is ever wanted.
 
 ## What changed in revision F
 
-The leads to the stage now all leave the board together.
+The leads to the stage all leave the board together.
 
 - The MOSFET driver stands on its short end beside the ADC breakout, with the
   end that takes the heater wires at the top edge, next to the two sensor
-  terminals. Before, it lay across the far corner and its wires left over the
-  right-hand edge.
+  terminals. On revision E it lay across the far corner and its wires left
+  over the right-hand edge.
 - The thermal cutoff terminals moved to the top edge too, just to the right of
   the driver, since the switch they're for lives on the block with the heater
   and the sensors. The supply terminals stay on the right-hand edge.
 - The fuse, the shunt and the current monitor moved into the strip down the
   right-hand side, between the cutoff terminals above and the supply terminals
-  below. The heater's current now runs straight down that strip.
+  below. The heater's current runs straight down that strip.
 - The gate resistors moved up to sit just below the driver. The heater signal
   leaves the Feather's pin on the back of the board for 6 mm, to pass under
   the I²C lines, and is on the front the rest of the way.
 - The boundary between the two grounds moved with the driver. The power
-  ground is now the copper under the driver and down the right-hand strip;
-  it stops 2 mm short of the ADC breakout's outline, and the nearest sensor
-  track is another 8 mm in. The two grounds still meet at one link.
+  ground is the copper under the driver and down the right-hand strip; it
+  stops 2 mm short of the ADC breakout's outline, and the nearest sensor track
+  is another 8 mm in. The two grounds still meet at one link.
 - The board is 16 mm narrower: 73 × 66 mm, down from 89 × 66. What sets the
-  width now is the foot in the top right corner, which has to clear the
-  cutoff terminal. The height is unchanged, for the same reason as before.
-- The circuit hasn't changed. Read back from the two boards, every pad is on
+  width is the foot in the top right corner, which has to clear the cutoff
+  terminal. The height is unchanged.
+- The fuse is the 1.5 A part, Bourns MF-MSMF150/24X-2, in place of the 1.1 A
+  one.
+- The placement file turns the socket strips a quarter turn, the way JLCPCB
+  draws them.
+- The circuit is unchanged. Read back from the two boards, every pad is on
   the net it was on in revision E.
-
-There's no shielding can over the driver, and it doesn't need one. What keeps
-the heater out of the readings is the same as before: its current has its own
-ground, joined to the measurement ground at one point, and the sensors have a
-ground of their own with a sense wire back to the ADC. The heater also
-switches slowly and at about a volt, which gives it very little to couple
-with.
-
-One thing rests on Adafruit's board file and not on a board in hand: which
-end of the driver the heater wires go into. "Before ordering" says how to
-check it and what to change if it's the other end.
+- Which end of the driver the heater wires go into was read from Adafruit's
+  board file and confirmed on a real driver board in December 2026.
 
 ## What changed in revision E
 
-The Feather now plugs into the carrier, as the two breakouts do.
+The Feather plugs into the carrier, as the two breakouts do.
 
 - Two sockets take the Feather's own header pins: a 12-way (J10) and a 16-way
   (J11). They replace its four standoffs, the Qwiic cable to the ADC breakout
   and the wire from pin 6.
-- 3.3 V and ground now reach the carrier from the Feather's 3V and GND pins,
-  and reach the ADC breakout from the carrier. I²C runs from the Feather's
-  SDA and SCL pins to the ADC breakout and the current monitor. On the bus
-  that's the same wiring as before: the same three devices, with the Feather's
+- 3.3 V and ground reach the carrier from the Feather's 3V and GND pins, and
+  reach the ADC breakout from the carrier. I²C runs from the Feather's SDA and
+  SCL pins to the ADC breakout and the current monitor. On the bus that's the
+  same wiring as on revision D: the same three devices, with the Feather's
   10 kΩ pull-ups and the ADC breakout's 10 kΩ pull-ups side by side, 5 kΩ a
   line.
 - The heater signal comes from the Feather's pin 6 through the socket. The
@@ -593,20 +599,23 @@ The Feather now plugs into the carrier, as the two breakouts do.
 - The Feather's USB pin is brought to two unfitted pads (see "The 5 V pads").
 - The placement file gives U1 the angle JLCPCB is expected to want (see
   "Ordering").
-- The board house now fits the sockets and screw terminals too. The parts list
+- The board house fits the sockets and screw terminals too. The parts list
   and the placement list each cover everything, so there's one of each to
   upload, and the two separate through-hole lists are gone.
-- The screw terminal is now a Cixi Kefa KF350-3.5-2P, which the board house
+- The screw terminal is a Cixi Kefa KF350-3.5-2P, which the board house
   stocks, in the same holes. It takes 24 to 18 AWG wire. Because it can be
   fitted facing either way, the silkscreen has arrows marked `WIRE` showing
   which side the wire goes in.
+- A turned-round ADC breakout passes about 5 mA through its Ref− input, where
+  on revision D it was a milliamp or three, because the breakout takes its
+  power from the carrier and not from the Qwiic cable.
 - Everything else is revision D's: the sensing corner, the heater side and
   both grounds are untouched, pad for pad.
 
-The board is the same size, 89 × 66 mm. Taking the gate terminal off the
-bottom edge didn't free anything to trim, because that edge is set by the
-foot in the bottom-left corner, which has to sit clear of the Feather to be
-reached with a screwdriver.
+The board is the same size as revision D, 89 × 66 mm. Taking the gate terminal
+off the bottom edge didn't free anything to trim, because that edge is set by
+the foot in the bottom-left corner, which has to sit clear of the Feather to
+be reached with a screwdriver.
 
 What's left to solder is small: the header pins on the two breakouts, and a
 leader on each NTC lead. The Feather needs nothing, since its pins are already
@@ -616,28 +625,23 @@ sockets.
 
 ## What changed in revision D
 
-Revision D is a tidying pass before the first order. The circuit is exactly
-revision C's: every pad is on the same net, and no part the factory fits has
-moved.
+Revision D is a tidying pass. The circuit is exactly revision C's: every pad
+is on the same net, and no part the factory fits moved.
 
 - The board is 3 mm narrower, 89 × 66 mm, trimmed from the left-hand edge. The
   two feet on that side moved in with it.
-- The MOSFET driver now rests on four posts, not two. The two new ones are at
+- The MOSFET driver rests on four posts, not two. The two new ones are at
   the end where the driver has no mounting holes, and are marked `REST`.
 - The link between the sensors' ground and the board's ground moved from
   beside the ADC's ground pin to beside the oil sensor's terminal. That takes a
-  30 mm run down the left-hand edge off the sensors' ground, which is now 39 mm
+  30 mm run down the left-hand edge off the sensors' ground, which is 39 mm
   of track where it was 61 mm, and it means the run to the ADC's sense input
   carries no current.
 - The heater supply track from the cutoff terminal to the driver moved to the
   top of the board. On the back it had left the power ground squeezed through a
-  2 mm neck between the driver and the supply terminal; that ground is now in
-  one piece. The gate signal goes straight into the socket pin on the back,
-  which saves a via.
-
-The board could be made a good deal smaller, but not without moving the
-heater's driver up against the ADC or re-laying the whole board, so it wasn't.
-The space between the ADC breakout and the driver is there on purpose.
+  2 mm neck between the driver and the supply terminal; that ground is in one
+  piece. The gate signal goes straight into the socket pin on the back, which
+  saves a via.
 
 ## What changed in revision C
 
@@ -647,21 +651,13 @@ sockets, the terminals and the board's size stayed as they were.
 - The sensors have their own ground, SGND, with one link to the board's
   ground. On revision B the NTCs' second wires went straight into the ground
   pour.
-- A3 is now the sense input, wired to SGND through 1 kΩ, and Ref− follows SGND
+- A3 is the sense input, wired to SGND through 1 kΩ, and Ref− follows SGND
   too. A3's test pad has gone; A2 keeps its own.
 - Each sensor input has a 1 kΩ resistor in series, and the input capacitors
-  moved to the ADC's side of those resistors. They're now 10 nF C0G parts
-  across A0 to A3 and A1 to A3, where they were 100 nF from each input to
-  ground.
-- The 100 nF on Ref− now sits across Ref+ and Ref−.
-- Three resistors were added (R9, R10, R11), so the board house fits 17 parts,
-  not 14. Nothing was added to what you solder.
-
-The board works as it is with the firmware of today. The sense wire starts to
-matter once firmware 0.3.1 is on the Feather and its setting is switched on.
-
-## What it doesn't change
-
-The heater is still switched on and off once a second by the MOSFET breakout.
-A smoother heater drive would mean replacing that breakout with a regulator on
-the carrier, which is a larger step.
+  moved to the ADC's side of those resistors. They're 10 nF C0G parts across
+  A0 to A3 and A1 to A3, where they were 100 nF from each input to ground.
+- The 100 nF on Ref− sits across Ref+ and Ref−.
+- Three resistors were added (R9, R10, R11), so the board house fitted 17
+  parts, not 14. Nothing was added to the hand soldering.
+- With firmware that reads against the ADC's own ground, the readings are the
+  same as on revision B.
