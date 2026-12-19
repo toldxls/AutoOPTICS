@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.8.0';
+  var BUILT_IN = '0.8.1';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -1153,7 +1153,7 @@ function setConnected(newLink) {
   if (newLink.sim || samplesFrom === 'sim') clearData();     // pretend readings and real ones are never mixed
   link = newLink;
   cfg = null; cfgSynced = false; latest = null; integSeen = null;
-  oilHold.movedQ = -Infinity; oilHold.capped = false; oilHold.settled = false;
+  oilHold.movedQ = -Infinity; oilHold.onQ = null; oilHold.capped = false; oilHold.settled = false;
   heaterPending = null; modePending = null; spPending = null; holding = false; tripTemp = null;
   unplugged = false; newSegment = true;
   connectedAtMs = performance.now(); lastRxMs = 0; lastGetMs = connectedAtMs;
@@ -2221,7 +2221,7 @@ function reachText() {
 // Measured on the first stage (2026-12-19, 73 minutes): the oil settles at
 // 0.68 of the block's rise, 17 s behind; its 30-second means wander ±0.06 °C.
 const OILHOLD_KEY = 'autooptics.oilhold.v1', OIL_GAIN_FIRST = 0.68, OIL_LAG_S = 17;
-const oilHold = { target: null, movedQ: -Infinity, capped: false, settled: false };
+const oilHold = { target: null, movedQ: -Infinity, onQ: null, capped: false, settled: false };
 let stageOilGain = null;
 {
   const kept = readJson(OILHOLD_KEY);
@@ -2272,6 +2272,7 @@ function sendBlockFor(sp) {
   if (oilHold.capped && !was) flashHint(`The block would have to go above ${+top.toFixed(2)} °C to bring the oil to ${oilHold.target.toFixed(2)} °C, so it stops there.`);
   if (!send(`sp ${Math.max(0, Math.min(top, sp)).toFixed(3)}`)) return false;
   oilHold.movedQ = latest ? latest.q : -Infinity;
+  oilHold.onQ = null;
   return true;
 }
 function aimBlock() {
@@ -2285,7 +2286,13 @@ function aimBlock() {
 // Called with every reading: take out half of what the oil is still off by, once things have settled.
 function trimOil(s) {
   if (s.ot === null || s.oil === null || s.blk === null || s.sp === null || !cfg) return;
-  if (s.q - oilHold.movedQ < 150 || Math.abs(s.blk - s.sp) > 0.05) return;
+  // The block has to have been on its setpoint for 100 readings, so that the minute and a half of oil
+  // being averaged all comes from after it arrived. (On the first real run the average still held
+  // readings from the way up, read 0.09 °C low when the oil was in fact there, and the block was
+  // pushed up for nothing.)
+  if (Math.abs(s.blk - s.sp) > 0.05) { oilHold.onQ = null; return; }
+  if (oilHold.onQ === null || s.q < oilHold.onQ) oilHold.onQ = s.q;
+  if (s.q - oilHold.movedQ < 150 || s.q - oilHold.onQ < 100) return;
   const rate = trend('oil', 60).rate, oil = recentMean('oil', 90);
   if (rate === null || Math.abs(rate) > 0.06 || oil === null) return;
   const off = oilHold.target - oil;
