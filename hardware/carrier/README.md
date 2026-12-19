@@ -22,6 +22,7 @@ sections near the end say how it differs from the revisions before.
 | `fab/carrier_gerbers.zip` | Gerber and drill files |
 | `fab/bom.csv` | Parts list for the factory, one line per distinct part: the surface-mount parts and the sockets and screw terminals, each with the board house's part number |
 | `fab/placement.csv` | Where each of those parts goes, for assembly |
+| `fab/JLCPCB_bom.xls` | The board house's own parts list for the order, as matched on their site: the same 16 lines and part numbers as `bom.csv` |
 | `fab/drc_report.txt` | The design-rule report, errors and warnings |
 | `carrier_1to1.pdf` | The board at full size, for a paper fit check |
 | `carrier_render.png` | The picture above |
@@ -431,8 +432,9 @@ Four things are worth checking before any money is spent.
    mounting holes, because that end is what faces the top edge. Look at the
    real board: the two holes you push the heater wires into should be at the
    short end that has the mounting holes, not the end with the white JST
-   socket. That's what Adafruit's board file says, but it hasn't been checked
-   against a board. If yours opens at the JST end, change one word near the
+   socket. That's what Adafruit's board file says, and the builder has
+   confirmed it on a real driver board (December 2026). If a different
+   version of the driver ever opens at the JST end, change one word near the
    middle of `make_board.py`, `DRIVER_WIRES_ENTER = "holes"` to `"jst"`, and
    run `make_fab.sh` again before ordering. The driver is then drawn turned
    end for end and its socket and tracks move to suit; that version passes

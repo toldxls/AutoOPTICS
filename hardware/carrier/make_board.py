@@ -483,6 +483,8 @@ assign_by_position(J11, [(x, F_NETS.get(name, "")) for name, x in F_BOT.items()]
 # breakout is then drawn turned end for end, its socket moves to its other
 # long edge, and every track that goes to it follows. Both ways round pass the
 # design-rule check.
+# Confirmed on the builder's own driver board, 2026-12-19: the wires go in at
+# the end with the mounting holes.
 DRIVER_WIRES_ENTER = "holes"
 DX, DY = 41.0, 1.0                                   # top-left corner of the breakout as it lies here: 17.78 wide, 25.40 tall
 DRV_W, DRV_H = 17.78, 25.40
