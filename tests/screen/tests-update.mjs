@@ -67,9 +67,9 @@ test('update: a signed release installs by itself', async t => {
 });
 
 for (const [name, how, wantStatus] of [
-  ['a release changed after it was signed', { tamper: true }, `Version ${NEW} was not installed: it could not be checked as genuine.`],
-  ['a release signed with a different key', { key: OTHER_KEY }, `Version ${NEW} was not installed: it could not be checked as genuine.`],
-  ['a release with no signature file', { noSig: true }, `Could not download version ${NEW}. It will try again later.`],
+  ['a release changed after it was signed', { tamper: true }, `Version ${NEW} wasn’t installed because its signature didn’t check out.`],
+  ['a release signed with a different key', { key: OTHER_KEY }, `Version ${NEW} wasn’t installed because its signature didn’t check out.`],
+  ['a release with no signature file', { noSig: true }, `Couldn’t download version ${NEW}. It’ll try again later.`],
 ]) {
   test(`update: ${name} is refused`, async t => {
     const site = newSite();
@@ -182,12 +182,12 @@ test('update: a restart that does not bring the new version in', async t => {
   const p = await t.open({ viaServer: true, site, kit: { granted: false },
     before: `try { if (!sessionStorage.getItem('__once')) { sessionStorage.setItem('__once', '1'); sessionStorage.setItem('autooptics.update.applied', '${NEW}'); } } catch (e) {}` });
   await p.fn(async () => { await __kit.go(3100); });
-  await p.until(`${STATUS}.startsWith('Version ${NEW} is ready')`);
+  await p.until(`${STATUS}.startsWith('Version ${NEW} is downloaded')`);
   await p.fn(async () => { await __kit.go(2000); });
   const s = await state(p);
   t.check('A it does not restart a second time for the same version', s.version === BUILT_IN && s.ran.length === 0, s);
   t.check('A it downloads the version and says it will be used at the next start', s.stored && s.stored.version === NEW && s.stored.sig === 'string'
-    && s.status.includes('It will be used the next time the screen starts') && s.bad === null, s);
+    && s.status.includes('will load the next time you open the screen') && s.bad === null, s);
   await p.open(p.url);
   await p.until(RUNNING(NEW));
   const next = await state(p);
@@ -232,10 +232,10 @@ test('update: a build that does not start is dropped', async t => {
   t.check('A after 15 s the next start drops it and runs the built-in copy', third.version === BUILT_IN && third.ran.length === 0 && third.stored === null && third.pending === null && third.bad === NEW, third);
   const hitsBefore = site.hits.filter(h => h.startsWith('raw/')).length;
   await p.fn(async () => { await __kit.go(3100); });
-  await p.until(`${STATUS}.includes('did not start properly')`);
+  await p.until(`${STATUS}.includes('failed to start last time')`);
   const fourth = await state(p);
   t.check('A that version is not fetched again by itself', fourth.version === BUILT_IN && fourth.stored === null && site.hits.filter(h => h.startsWith('raw/')).length === hitsBefore
-    && fourth.status === `Version ${NEW} did not start properly when tried, so it was not installed again. Check now tries once more.`, [fourth.status, site.hits]);
+    && fourth.status === `Version ${NEW} failed to start last time, so it wasn’t installed again. Click Check now to retry.`, [fourth.status, site.hits]);
 }, { errorsExpected: true });
 
 test('update: "Ask me first"', async t => {
@@ -266,32 +266,32 @@ test('update: it never restarts once the screen is in use', async t => {
   const p = await t.open({ viaServer: true, site, kit: { granted: false } });
   await p.fn(async () => { await __kit.go(11500); });
   let_go(); site.hold = null;
-  await p.until(`${NEWER_RUNS} || ${STATUS}.includes('is ready')`);
+  await p.until(`${NEWER_RUNS} || ${STATUS}.includes('is downloaded')`);
   await p.fn(async () => { await __kit.settle(150); });
   const s = await state(p);
   t.check('A a check that finishes more than 10 s after opening does not restart the screen', s.version === BUILT_IN && s.stored && s.stored.version === NEW
-    && s.status === `Version ${NEW} is ready. It will be used the next time the screen starts.` && s.bar && s.bar[1] === 'It will be used the next time the screen starts.', s);
+    && s.status === `Version ${NEW} is downloaded and will load the next time you open the screen.` && s.bar && s.bar[1] === 'It’ll load the next time you open the screen.', s);
   await p.open(p.url);
   await p.until(RUNNING(NEW));
   t.check('A it is used at the next start', true);
 
-  // The pretend stage is running.
+  // The simulator is running.
   const site2 = newSite();
   release(site2);
   const q = await t.open({ viaServer: true, site: site2, kit: { granted: false } });
   await q.fn(async () => { __kit.click('simBtn'); await __kit.go(3100); });
-  await q.until(`${NEWER_RUNS} || ${STATUS}.includes('is ready')`);
+  await q.until(`${NEWER_RUNS} || ${STATUS}.includes('is downloaded')`);
   await q.fn(async () => { await __kit.settle(150); });
   const s2 = await state(q);
   const sim = await q.run(`__kit.text('statusText')`);
-  t.check('A nor while the pretend stage is running', s2.version === BUILT_IN && sim === 'Simulation, no hardware' && s2.stored && s2.stored.version === NEW, [s2.status, sim]);
+  t.check('A nor while the simulator is running', s2.version === BUILT_IN && sim === 'Simulation, no hardware' && s2.stored && s2.stored.version === NEW, [s2.status, sim]);
 
   // A real board with readings coming in, heater on: installing by hand is refused too.
   const site3 = newSite();
   release(site3);
   const r = await t.open({ viaServer: true, site: site3, kit: { granted: true } });
   await r.fn(async () => { await __kit.go(1200); __kit.click('powerBtn'); await __kit.go(2000); });
-  await r.until(`${NEWER_RUNS} || ${STATUS}.includes('is ready')`);
+  await r.until(`${NEWER_RUNS} || ${STATUS}.includes('is downloaded')`);
   const s3 = await r.fn(async () => {
     await __kit.settle(150);
     __kit.click('updateBtn');
@@ -299,7 +299,7 @@ test('update: it never restarts once the screen is in use', async t => {
     return { version: AUTOOPTICS.version, hint: __kit.text('hint'), status: __kit.text('statusText'), mode: __kit.board.s.mode };
   });
   t.check('A nor with readings coming in; and with the heater on, "Install and restart" is refused', s3.version === BUILT_IN && s3.mode === 'pi'
-    && s3.hint === `Version ${NEW} was not installed because the heater is on.` && /^Connected/.test(s3.status), s3);
+    && s3.hint === `Version ${NEW} can’t be installed while the heater is on.` && /^Connected/.test(s3.status), s3);
 });
 
 test('update: when the internet is not there', async t => {
@@ -307,22 +307,22 @@ test('update: when the internet is not there', async t => {
   site.down = true;
   const p = await t.open({ viaServer: true, site, kit: { granted: false } });
   await p.fn(async () => { await __kit.go(3100); });
-  await p.until(`${STATUS}.startsWith('Could not')`);
+  await p.until(`${STATUS}.startsWith('Couldn’t')`);
   const s = await state(p);
-  t.check('30 "Could not check for a new version (no internet?). It will try again later."', s.status === 'Could not check for a new version (no internet?). It will try again later.' && s.version === BUILT_IN, s.status);
-  t.check('30 the check made by itself at start-up does not put up a hint; it is in the log', s.hint === '' && s.log.some(l => l.startsWith('Could not check for a new version')), [s.hint, s.log]);
+  t.check('30 "Couldn’t check for a new version. Are you online? It’ll try again later."', s.status === 'Couldn’t check for a new version. Are you online? It’ll try again later.' && s.version === BUILT_IN, s.status);
+  t.check('30 the check made by itself at start-up does not put up a hint; it is in the log', s.hint === '' && s.log.some(l => l.startsWith('Couldn’t check for a new version')), [s.hint, s.log]);
   await p.fn(() => { __kit.click('checkBtn'); });
   await p.until(`__kit.shown('hint')`);
   const manual = await p.run(`__kit.text('hint')`);
-  t.check('26 "Check now" failing says so in the hint', manual === 'Could not check for a new version (no internet?). It will try again later.', manual);
+  t.check('26 "Check now" failing says so in the hint', manual === 'Couldn’t check for a new version. Are you online? It’ll try again later.', manual);
 
   const site2 = newSite();
   site2.tag = `v${NEW}`;                     // announced, but the files are not there
   const q = await t.open({ viaServer: true, site: site2, kit: { granted: false } });
   await q.fn(async () => { await __kit.go(3100); });
-  await q.until(`${STATUS}.startsWith('Could not')`);
+  await q.until(`${STATUS}.startsWith('Couldn’t')`);
   const s2 = await state(q);
-  t.check('30 "Could not download version 9.9.9. It will try again later."', s2.status === `Could not download version ${NEW}. It will try again later.` && s2.hint === s2.status && s2.stored === null, s2.status);
+  t.check('30 "Couldn’t download version 9.9.9. It’ll try again later."', s2.status === `Couldn’t download version ${NEW}. It’ll try again later.` && s2.hint === s2.status && s2.stored === null, s2.status);
 });
 
 test('update: the address to update from cannot be redirected', async t => {
@@ -359,8 +359,8 @@ test('update: a copy on a web address', async t => {
   });
   t.check('A on a web address a stored build is never run, even a properly signed one, and is removed', s.ran.length === 0 && s.stored === null && s.version === BUILT_IN, s);
   t.check('A at an address that is not on the approved list, Connect is disabled and a hint says why', s.connect && s.shown && s.opens === 0 && s.requests === 0 && s.status !== 'Connected'
-    && s.hint === 'This copy of the screen is not at an approved address, so it cannot connect to the stage. Use the copy on your computer.', s);
-  t.check('A the pretend stage still works there', s.sim === 'Simulation, no hardware', s.sim);
+    && s.hint === 'This copy isn’t at an approved address, so it can’t connect to the stage. Use the copy on your computer.', s);
+  t.check('A the simulator still works there', s.sim === 'Simulation, no hardware', s.sim);
 
   const q = await t.open({ viaServer: true, copy: { hosted: true, allowed: ['127.0.0.1'] }, kit: { granted: true } });
   const a = await q.fn(async () => { await __kit.go(1500); return { connect: __kit.text('connectBtn'), hint: __kit.shown('hint'), status: __kit.text('statusText') }; });

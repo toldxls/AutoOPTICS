@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.4.0';
+  var BUILT_IN = '0.4.1';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -143,7 +143,6 @@
   header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
            margin: 0 -20px 14px; padding: 10px 20px; background: var(--page); border-bottom: 1px solid var(--border); }
   header .group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  header .group.actions { flex: 1 0 auto; flex-wrap: nowrap; justify-content: center; }
   header .group.right { justify-content: flex-end; margin-left: auto; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
   .muted { color: var(--text2); }
@@ -160,10 +159,10 @@
   button.primary:hover:not(:disabled) { background: var(--text); opacity: 0.85; }
   button.stop { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 600; }
   button.stop:hover:not(:disabled) { background: var(--critical); opacity: 0.88; }
-  button.match { background: var(--action); border-color: var(--action); color: #fff; font-weight: 600; padding: 6px 20px; }
+  button.match { background: var(--action); border-color: var(--action); color: #fff; font-weight: 600; padding: 7px 22px; }
   button.match:hover:not(:disabled) { background: var(--action); opacity: 0.88; }
   button.match.flash { background: var(--good); border-color: var(--good); }
-  #powerBtn { min-width: 132px; font-weight: 600; }
+  #powerBtn { width: 100%; padding: 10px; font-weight: 600; }
   input[type=number] { width: 92px; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 7px;
                        background: var(--surface); font-variant-numeric: tabular-nums; }
   select { padding: 5px 8px; border: 1px solid var(--axis); border-radius: 7px; background: var(--surface); }
@@ -189,11 +188,9 @@
   #hint { display: none; margin-bottom: 14px; border-left: 4px solid var(--warning); }
   #hint.show { display: block; }
 
-  .matchwrap { position: relative; display: inline-flex; }
-  #matchDone { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 30;
-               white-space: nowrap; background: var(--surface); border: 1px solid var(--good); border-radius: 7px;
-               padding: 5px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); }
+  #matchDone { align-self: center; font-size: 13px; color: var(--text); }
   #matchDone:empty { display: none; }
+  h3.part { margin: 14px 0 2px; font-size: 12.5px; font-weight: 600; color: var(--text2); }
 
   .tiles { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; margin-bottom: 14px; transition: opacity 0.2s; }
   .tiles.old { opacity: 0.4; }
@@ -201,17 +198,18 @@
   .tile .label { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--text2); font-size: 12.5px; }
   .key { display: inline-block; width: 14px; height: 0; border-top: 2px solid; border-radius: 2px; flex: none; }
   .key.dashed { border-top: 1.5px dashed var(--text2); }
-  .tile .value { font-size: clamp(20px, 2.9vw, 28px); font-weight: 600; line-height: 1.15; margin: 4px 0 2px; white-space: nowrap; }
-  .tile.hero .value { font-size: clamp(26px, 4.6vw, 52px); }
-  .tile.hero .value.second { font-size: clamp(20px, 3.3vw, 38px); margin-top: 0; }
+  /* Oil, block and heater headlines are one size. The (1) after a reading is
+     part of the number and is drawn exactly like its digits. */
+  .tile .value { font-size: clamp(24px, 4.2vw, 48px); font-weight: 600; line-height: 1.15; margin: 4px 0 2px; white-space: nowrap; }
+  .tile .value.second { font-size: clamp(20px, 3.3vw, 38px); margin-top: 0; }
   .tile .unit { font-size: 0.5em; font-weight: 500; color: var(--text2); margin-left: 4px; }
   .tile .unit.lead { margin: 0 6px 0 0; }
-  .err { font-size: 0.55em; font-weight: 500; color: var(--text2); }
   .tile .state { font-size: 14px; }
   .tile .sub { color: var(--text2); font-size: 12.5px; }
 
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
-  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  /* One column in a narrow window: heater control first, so its button stays near the top. */
+  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .layout > .side { display: contents; } #heaterCard { order: -1; } }
   @media (max-width: 560px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
   .side { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 
@@ -247,7 +245,7 @@
   .field { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
   .field label { flex: 1; min-width: 96px; }
   .field .unit { color: var(--text2); width: 30px; white-space: nowrap; }
-  #nRef, #dndt, #nTarget { width: 128px; }
+  #nRef, #dndt, #nTol, #nTarget { width: 128px; }
   input[type=range] { flex: 1; min-width: 120px; accent-color: var(--duty); }
   details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
   details[open] summary { margin-bottom: 4px; }
@@ -304,13 +302,6 @@
         <button data-view="prefs" aria-pressed="false">Preferences</button>
       </div>
     </div>
-    <div class="group actions">
-      <button id="powerBtn" class="primary" disabled>Turn heater on</button>
-      <span class="matchwrap">
-        <button id="matchBtn" class="match" disabled>Match</button>
-        <span id="matchDone" class="num" role="status" aria-live="polite"></span>
-      </span>
-    </div>
     <div class="group right">
       <span id="simTools" hidden>
         <label class="small muted">Speed <select id="simSpeed"><option value="1">1×</option><option value="10" selected>10×</option><option value="60">60×</option></select></label>
@@ -331,7 +322,7 @@
   <div id="banner" class="banner" role="alert">
     <span class="icon" aria-hidden="true">!</span>
     <div class="body" id="bannerText"></div>
-    <button id="clearBtn">Allow heating again</button>
+    <button id="clearBtn">Clear fault</button>
   </div>
   <div id="notice" class="banner" role="status" aria-live="polite">
     <span class="icon" aria-hidden="true">!</span>
@@ -405,22 +396,26 @@
     </section>
 
     <section class="card" id="matchCard">
-      <h2>Matches</h2>
+      <h2>Measurements</h2>
       <div class="matchrow">
         <label>Grain<input id="mGrain" placeholder="e.g. 1" autocomplete="off"></label>
         <label>Direction<input id="mDir" list="dirList" placeholder="e.g. ω" autocomplete="off"></label>
         <label>Wavelength, nm<input id="mWave" value="589" autocomplete="off"></label>
         <label>Note<input id="mNote" class="wide" autocomplete="off"></label>
+        <button id="matchBtn" class="match" disabled>Match</button>
+        <span id="matchDone" class="num" role="status" aria-live="polite"></span>
       </div>
       <datalist id="dirList">
         <option value="n"><option value="n1"><option value="n2"><option value="ω"><option value="ε"><option value="ε′"><option value="α"><option value="β"><option value="γ">
       </datalist>
       <div id="matchHint" class="muted"></div>
+      <h3 class="part" id="matchHead" hidden>Matches</h3>
       <div class="tablewrap" id="matchWrap" hidden><table id="matchTable">
         <thead><tr><th>#</th><th>Time</th><th>Grain</th><th>Direction</th><th>Wavelength, nm</th><th>Oil °C</th><th>Index</th><th>Approach</th><th style="text-align:left">Note</th><th></th></tr></thead>
         <tbody id="matchBody"></tbody>
       </table></div>
-      <div id="matchSummary" class="num" style="margin-top:8px"></div>
+      <h3 class="part" id="valuesHead" hidden>Optical values</h3>
+      <div id="matchSummary" class="num"></div>
       <div class="caprow" style="margin-top:10px">
         <button id="matchSaveBtn" disabled>Save matches as CSV</button>
         <button id="matchClearBtn" disabled>Clear matches</button>
@@ -444,7 +439,8 @@
     <aside class="side">
       <section class="card" id="heaterCard">
         <h2 id="heaterHead">Heater control</h2>
-        <div class="seg wide" id="modeSeg" role="group" aria-label="What the heater does when it is on">
+        <button id="powerBtn" class="primary" disabled>Turn heater on</button>
+        <div class="seg wide" id="modeSeg" style="margin-top:10px" role="group" aria-label="What the heater does when it is on">
           <button data-mode="pi" aria-pressed="true" disabled>Hold temperature</button>
           <button data-mode="man" aria-pressed="false" disabled>Manual</button>
         </div>
@@ -474,6 +470,7 @@
         <div class="field" style="margin-top:0"><label for="nRef">Index on the bottle</label><input id="nRef" type="number" step="0.0001" placeholder="e.g. 1.7000"></div>
         <div class="field"><label for="tRef">measured at</label><input id="tRef" type="number" step="0.1" value="25"><span class="unit small">°C</span></div>
         <div class="field"><label for="dndt">Change per °C</label><input id="dndt" type="number" step="0.00001" placeholder="e.g. −0.00068"><span class="unit small">/°C</span></div>
+        <div class="field"><label for="nTol">± on the bottle</label><input id="nTol" type="number" step="0.0001" min="0" placeholder="e.g. 0.0002"></div>
         <div class="warn small" id="dndtWarn" style="margin-top:6px" hidden>Check the sign: index falls as oil warms, so this should be negative, e.g. −0.00068.</div>
         <hr>
         <div class="muted small">Index of the oil now</div>
@@ -517,7 +514,7 @@
           <select id="prefRange"><option value="300">Last 5 minutes</option><option value="1800">Last 30 minutes</option><option value="7200">Last 2 hours</option><option value="0">Everything</option></select></div>
         <div class="field"><label for="prefKeep">Readings kept in memory</label>
           <select id="prefKeep"><option value="6">Last 6 hours</option><option value="24">Last 24 hours</option><option value="72">Last 3 days</option><option value="168">Last 7 days</option></select></div>
-        <div class="muted small" style="margin-top:10px">Readings are held in memory for the plot and for saving, about 25 MB per day. Older ones are dropped, so a recording cannot be longer than this.</div>
+        <div class="muted small" style="margin-top:10px">Readings are held in memory for the plot and for saving, about 25 MB per day. Older ones are dropped, so a recording can’t run longer than this.</div>
       </section>
 
       <section class="card">
@@ -526,7 +523,7 @@
           <select id="prefUpdate"><option value="auto">Install automatically</option><option value="notify">Ask me first</option></select></div>
         <div class="field"><span class="num" id="versionText" style="flex:1"></span><button id="checkBtn">Check now</button></div>
         <div class="muted small num" id="updateStatus" style="margin-top:6px" aria-live="polite">&nbsp;</div>
-        <div class="muted small" style="margin-top:10px">The screen looks for a new version when it starts. Installing restarts the screen, which takes a second. It never restarts by itself once readings are coming in. Only the screen is updated, never the firmware on the board.</div>
+        <div class="muted small" style="margin-top:10px">The screen looks for a new version when it starts. Installing restarts the screen, which takes a second. It won’t restart on its own once readings are coming in. Only the screen is updated, never the firmware on the board.</div>
       </section>
 
       <section class="card">
@@ -696,9 +693,9 @@ function flashHint(text) {
 }
 function standingHint() {
   if (link && !link.sim && !lastRxMs && performance.now() - connectedAtMs > 3000) {
-    return 'The board is connected but is not sending readings. It may not have the AutoOPTICS firmware on it yet.';
+    return 'The board is connected but isn’t sending readings. It may not have the AutoOPTICS firmware on it yet.';
   }
-  if (!APP.hostOk) return 'This copy of the screen is not at an approved address, so it cannot connect to the stage. Use the copy on your computer.';
+  if (!APP.hostOk) return 'This copy isn’t at an approved address, so it can’t connect to the stage. Use the copy on your computer.';
   return '';
 }
 function renderHint() {
@@ -710,18 +707,18 @@ function renderHint() {
 // What the board's refusals mean, for a person.
 function plainRefusal(text) {
   if (/setpoint/.test(text)) return setpointLimitText();
-  if (/fault active/.test(text)) return 'The heater is locked off until the fault is dealt with.';
+  if (/fault active/.test(text)) return 'The heater stays off until the fault is cleared.';
   if (/not in manual/.test(text)) return 'Power can only be set while the heater is in Manual.';
   if (/turn the heater off/.test(text)) return 'Turn the heater off first, then try again.';
-  if (/no measurement yet/.test(text)) return 'The stage has no temperature reading yet. Try again in a moment.';
-  if (/needs a number/.test(text)) return 'That setting needs a number.';
+  if (/no measurement yet/.test(text)) return 'There’s no temperature reading yet. Try again in a moment.';
+  if (/needs a number/.test(text)) return 'That setting has to be a number.';
   if (/maxduty/.test(text)) return 'Max power must be between 0 and 100 %.';
   if (/duty/.test(text)) return 'Manual power must be between 0 and 100 %.';
   if (/cutoff/.test(text)) return `The cutoff must be between 20 and ${cfg ? cfg.hardmax : 60} °C.`;
   if (/link timeout/.test(text)) return 'The link timeout must be between 3 and 3600 s.';
   if (/\bkp\b/.test(text)) return 'Kp must be between 0 and 100.';
   if (/\bki\b/.test(text)) return 'Ki must be between 0 and 10.';
-  return `The board did not accept that (${text.replace(/^refused:\s*/, '')}).`;
+  return `The board refused that (${text.replace(/^refused:\s*/, '')}).`;
 }
 function setpointLimitText() {
   return cfg ? `Setpoint must be ${+(cfg.tmax - 1).toFixed(2)} °C or lower (1 °C under the cutoff).`
@@ -731,16 +728,16 @@ function setpointLimitText() {
 // ---- faults -------------------------------------------------------------------
 function faultSentences(bits) {
   const out = [];
-  if (bits & 2) out.push('Heater turned off: the block sensor is not reading. Check its two wires.');
-  if (bits & 1) out.push('Heater turned off: the oil sensor is not reading. Check its two wires.');
+  if (bits & 2) out.push('Heater turned off: the block sensor isn’t reading. Check its two wires.');
+  if (bits & 1) out.push('Heater turned off: the oil sensor isn’t reading. Check its two wires.');
   if (bits & 4) {
     const limit = cfg ? `the ${+cfg.tmax.toFixed(1)} °C limit` : 'the limit';
-    out.push(tripTemp !== null ? `Heater turned off: it reached ${tripTemp.toFixed(1)} °C, above ${limit}. Wait for it to cool.`
-                               : `Heater turned off: it went above ${limit}. Wait for it to cool.`);
+    out.push(tripTemp !== null ? `Heater turned off: it reached ${tripTemp.toFixed(1)} °C, above ${limit}. Let it cool down.`
+                               : `Heater turned off: it went above ${limit}. Let it cool down.`);
   }
-  if (bits & 8) out.push('Heater turned off: the sensor board is not answering. Check the small cable between the boards.');
-  if (bits & 16) out.push('Heater turned off: the computer stopped talking to the stage (asleep?).');
-  if (bits & 32) out.push('Heater turned off: the block did not warm up at full power, or the oil read hotter than the block. Check the block sensor is in the block and the heater supply is on.');
+  if (bits & 8) out.push('Heater turned off: the sensor board isn’t answering. Check the small cable between the boards.');
+  if (bits & 16) out.push('Heater turned off: the stage lost contact with this computer. Did it go to sleep?');
+  if (bits & 32) out.push('Heater turned off: the block didn’t warm up at full power, or the oil read hotter than the block. Check that the block sensor is in the block and the heater supply is on.');
   if (bits & ~63) out.push(`Heater turned off: the board reported fault code ${bits & ~63}.`);
   return out;
 }
@@ -834,7 +831,7 @@ function onDiag(d) {
   const raw = `Wiring check: A0 ${v(a0)}, A1 ${v(a1)}, reference ${v(vref)}, supply ${v(avdd)}`;
   if (!d.ok || vref === null) {
     // Nothing can be worked out from a measurement that was not made.
-    const text = 'The wiring check could not be made: the sensor board stopped answering. Check the small cable between the boards, then try again.';
+    const text = 'The wiring check couldn’t run because the sensor board stopped answering. Check the small cable between the boards, then try again.';
     log(raw); log(text);
     flashHint(text);
     return;
@@ -865,7 +862,7 @@ function onDiag(d) {
       const t = 1 / (1 / 298.15 + Math.log(r / 10000) / 3435) - 273.15;
       const fine = t > 5 && t < 60;
       if (fine) good++;
-      lines.push(`${name} is at ${v(a)}: ${(r / 1000).toFixed(2)} kΩ, about ${t.toFixed(1)} °C. ${fine ? 'Looks right.' : 'That is not a believable temperature.'}`);
+      lines.push(`${name} is at ${v(a)}: ${(r / 1000).toFixed(2)} kΩ, about ${t.toFixed(1)} °C. ${fine ? 'Looks right.' : 'That’s not a believable temperature.'}`);
     } else lines.push(`${name} is at ${v(a)}.`);
   });
   if (a0 !== null && a1 !== null && a0 >= 2.0 && a1 >= 2.0) lines.push('Both inputs are pulled up together, so look at what the two sensors share: their ground return is not reaching ground.');
@@ -1038,15 +1035,15 @@ async function openSerial(port) {
 
 function connectErrorText(e) {
   if (e && (e.name === 'InvalidStateError' || e.name === 'NetworkError')) {
-    return 'Could not connect: the board is in use by another window. Close it and try again.';
+    return 'Couldn’t connect: another window is already using the board. Close that one and try again.';
   }
-  return `Could not connect: ${e && e.message ? e.message : e}`;
+  return `Couldn’t connect: ${e && e.message ? e.message : e}`;
 }
 // auto: the screen is connecting by itself (page opened, or the board was plugged back in).
 async function connectTo(port, auto) {
   if (link || opening) return;
   if (recStart !== null && samplesFrom === 'sim') {
-    if (!auto) flashHint('Stop the recording first: it holds readings from the pretend stage.');
+    if (!auto) flashHint('Stop the recording first; it’s holding readings from the simulator.');
     return;
   }
   opening = true;
@@ -1074,7 +1071,7 @@ async function connectClicked() {
   }
   if (!APP.hostOk) return;
   if (!('serial' in navigator)) {
-    flashHint('This browser cannot talk to the stage. Open this page in Google Chrome or Microsoft Edge.');
+    flashHint('This browser can’t connect to the stage. Use Google Chrome or Microsoft Edge.');
     return;
   }
   manualOff = false;
@@ -1210,8 +1207,8 @@ function updateEnabled() {
   const c = $('connectBtn');
   c.textContent = on ? (link.sim ? 'Stop simulation' : 'Disconnect') : 'Connect';
   c.disabled = !on && !APP.hostOk;
-  c.title = !on ? (APP.hostOk ? 'Connect to the stage over USB.' : 'This copy of the screen is not at an approved address.')
-    : link.sim ? 'Stop the pretend stage.' : 'Stop talking to the stage. The heater is turned off first.';
+  c.title = !on ? (APP.hostOk ? 'Connect to the stage over USB.' : 'This copy isn’t at an approved address.')
+    : link.sim ? 'Stop the simulator.' : 'Disconnect from the stage. The heater is switched off first.';
   c.classList.toggle('primary', !on);
   $('simBtn').hidden = on;
   $('simTools').hidden = !(on && link.sim);
@@ -1269,7 +1266,7 @@ for (const id of ['simBtn', 'simBtn2']) {
   twoStep($(id), 'Click again: deletes the board’s readings', {
     allow: () => {
       if (link) return false;
-      if (recStart !== null) { flashHint('Stop the recording first. The pretend stage starts with an empty plot.'); return false; }
+      if (recStart !== null) { flashHint('Stop the recording first; the simulator starts with an empty plot.'); return false; }
       return true;
     },
     needs: () => samplesFrom === 'board' && samples.length > 0,
@@ -1280,7 +1277,7 @@ $('simSpeed').onchange = e => link && link.sim && link.setSpeed(+e.target.value)
 $('simBreak').onclick = e => {
   const open = e.target.dataset.open !== '1';
   e.target.dataset.open = open ? '1' : '';
-  e.target.textContent = open ? 'Mend block sensor' : 'Break block sensor';
+  e.target.textContent = open ? 'Fix block sensor' : 'Break block sensor';
   if (link && link.sim) link.setOpen(open);
 };
 // One button turns the heater on and off. What "on" means is whichever of
@@ -1416,7 +1413,7 @@ function renderCapture() {
   $('clearDataBtn').disabled = samples.length === 0 || rec;
   $('clearDataBtn').title = rec ? 'Stop the recording first.' : 'Delete every reading in memory and empty the plots. Asks you to click twice.';
   setText($('bufInfo'), samples.length
-    ? `${samples.length} readings in memory${samplesFrom === 'sim' ? ' (pretend stage)' : ''}, not yet saved to a file.`
+    ? `${samples.length} readings in memory${samplesFrom === 'sim' ? ' (simulator)' : ''}, not yet saved to a file.`
     : '');
 }
 
@@ -1493,9 +1490,35 @@ function withErr(v, err, decimals) {
 }
 
 // ---- oil index ----------------------------------------------------------------
+// How far the oil sensor may be from the true temperature: a 1 % NTC at room
+// temperature is 0.01 x T^2 / B = 0.26 degC. It does not average away.
+const SENSOR_CAL_C = 0.26;
 function oilSettings() {
   const read = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; };
-  return { nRef: read('nRef'), tRef: read('tRef'), dndt: read('dndt'), nTarget: read('nTarget') };
+  const tol = read('nTol');
+  return { nRef: read('nRef'), tRef: read('tRef'), dndt: read('dndt'), nTarget: read('nTarget'), nTol: tol === null ? null : Math.abs(tol) };
+}
+// Uncertainty of an index worked out from an oil temperature. Two figures:
+//   rand  reading noise only. This is what matters for the difference between
+//         two matches in the same oil, where everything else cancels.
+//   abs   what the index itself is good to: noise, the sensor's accuracy and
+//         the tolerance printed on the bottle, combined.
+// Judging the match by eye is not in either; it shows as scatter between
+// repeated matches, which the means below pick up.
+function indexErr(dndt, tErr, tol) {
+  const k = Math.abs(dndt);
+  const rand = tErr === null || tErr === undefined || !isFinite(tErr) ? null : k * tErr;
+  return { rand, abs: Math.hypot(rand || 0, k * SENSOR_CAL_C, tol || 0) };
+}
+// An index with its uncertainty, to as many decimals (five at most) as leave
+// one digit in the brackets: 1.7012(3), or 0.00890(2) for a small one.
+function idxText(v, err) {
+  if (v === null || v === undefined || !isFinite(v)) return '–';
+  if (err === null || err === undefined || !isFinite(err)) return v.toFixed(5);
+  for (let d = 5; d > 1; d--) {
+    if (Math.ceil(Math.sqrt((err * 10 ** d) ** 2 + 1 / 12) - 1e-9) <= 9) return withErr(v, err, d);
+  }
+  return withErr(v, err, 1);
 }
 const oilKnown = o => o.nRef !== null && o.tRef !== null && o.dndt !== null;
 function indexAt(tC, o) {
@@ -1506,14 +1529,15 @@ function renderIndex() {
   const o = oilSettings(), t = latest ? latest.oil : null;
   const n = indexAt(t, o);
   const tErr = latest ? latest.eo : null;
-  const text = n === null ? '–' : withErr(n, tErr === null || tErr === undefined ? null : Math.abs(o.dndt) * tErr, 5);
+  const text = n === null ? '–' : idxText(n, indexErr(o.dndt, tErr, o.nTol).abs);
   putErr($('nNow'), text);
   putErr($('oilIdx'), text);
   $('oilIdxRow').hidden = n === null;
   $('dndtWarn').hidden = !(o.dndt !== null && o.dndt > 0);
   setText($('nErr'), !oilKnown(o) ? 'Type the index and the change per °C from the bottle.'
     : n === null ? 'Waiting for an oil temperature.'
-    : '(1) = uncertainty in the last digit.');
+    : o.nTol === null ? 'Brackets = uncertainty in the last digit. Type the ± from the bottle to include it.'
+    : 'Brackets = uncertainty in the last digit.');
   let out = '';
   if (o.nTarget !== null && o.nRef !== null && o.tRef !== null && o.dndt) {
     const need = o.tRef + (o.nTarget - o.nRef) / o.dndt;
@@ -1528,7 +1552,7 @@ function renderIndex() {
   }
   setText($('nTargetOut'), out);
 }
-for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) {
+for (const id of ['nRef', 'tRef', 'dndt', 'nTol', 'nTarget']) {
   $(id).addEventListener('input', () => {
     writeJson(OIL_KEY, oilSettings());
     renderIndex();
@@ -1538,7 +1562,7 @@ for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) {
 {
   const saved = readJson(OIL_KEY);
   if (saved && typeof saved === 'object') {
-    for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) if (typeof saved[id] === 'number' && isFinite(saved[id])) $(id).value = saved[id];
+    for (const id of ['nRef', 'tRef', 'dndt', 'nTol', 'nTarget']) if (typeof saved[id] === 'number' && isFinite(saved[id])) $(id).value = saved[id];
   }
 }
 
@@ -1558,7 +1582,7 @@ function renderPower() {
   } else if (!link) {
     tip = NEED_BOARD;
   } else if (s && s.fault) {
-    text = 'Heater locked off'; tip = 'The heater stays off until the fault shown below is dealt with.';
+    text = 'Heater off (fault)'; tip = 'The heater stays off until the fault below is cleared.';
   } else if (!cfg || !s) {
     tip = 'Waiting for the stage.';
   } else if (now - lastOffMs < 2000) {
@@ -1599,8 +1623,8 @@ function renderReadouts() {
   // Old numbers must not look current.
   $('tiles').classList.toggle('old', stale);
   const notice = !link && unplugged
-    ? ['red', `The board was unplugged. The heater turns itself off within 10 seconds. Plug it back in.`]
-    : stale ? ['amber', `No readings for ${Math.round((now - lastRxMs) / 1000)} s. The numbers below are old. If this lasts ${cfg ? +cfg.link : 10} s the stage turns its heater off by itself.`]
+    ? ['red', `The stage was unplugged. Its heater switches off within 10 seconds. Plug it back in to carry on.`]
+    : stale ? ['amber', `No readings for ${Math.round((now - lastRxMs) / 1000)} s, so the numbers below are out of date. After ${cfg ? +cfg.link : 10} s without contact the stage switches its heater off.`]
     : null;
   $('notice').classList.toggle('show', !!notice);
   if (notice) { $('notice').classList.toggle('amber', notice[0] === 'amber'); setText($('noticeText'), notice[1]); }
@@ -1632,7 +1656,7 @@ function renderReadouts() {
   } else {
     holding = false;
     if (s && s.mode === 'man') doing = 'Manual';
-    else if (s && s.fault) doing = 'Locked off';
+    else if (s && s.fault) doing = 'Off because of a fault';
   }
   setText($('heatVal'), !s ? '–' : s.mode !== 'off' ? 'On' : 'Off');
   setText($('modeSub'), doing);
@@ -1936,12 +1960,19 @@ let matches = [];
 {
   const saved = readJson(MATCH_KEY);
   if (Array.isArray(saved)) matches = saved.filter(m => m && typeof m === 'object' && typeof m.id === 'number');
+  // Matches saved before 0.4.1 hold only the reading noise as their index error.
+  for (const m of matches) {
+    if (m.nRand !== undefined || m.n === null || m.n === undefined) continue;
+    m.nRand = m.nErr === undefined ? null : m.nErr;
+    m.nTol = null;
+    m.nErr = typeof m.dndt === 'number' ? indexErr(m.dndt, typeof m.oilErr === 'number' ? m.oilErr : null, null).abs : m.nRand;
+  }
 }
 // Numbers are handed out from a counter that is saved too, so deleting the
 // newest match does not give its number to the next one.
 let matchSeq = Math.max(0, parseInt(store.get(MATCH_SEQ_KEY), 10) || 0, ...matches.map(m => m.id));
 function saveMatches() {
-  if (!writeJson(MATCH_KEY, matches) && matches.length) flashHint('Could not save the matches in this browser. Save them as a CSV file now.');
+  if (!writeJson(MATCH_KEY, matches) && matches.length) flashHint('Couldn’t save the matches in this browser. Save them as a CSV file now.');
   store.set(MATCH_SEQ_KEY, String(matchSeq));
 }
 
@@ -1951,21 +1982,22 @@ function recordMatch() {
   if (!matchReady()) return;
   const s = latest;
   const o = oilSettings(), n = indexAt(s.oil, o), tr = trend('oil');
+  const e = n === null ? { rand: null, abs: null } : indexErr(o.dndt, s.eo, o.nTol);
   const m = {
     id: ++matchSeq,
     time: new Date().toISOString(),
     grain: $('mGrain').value.trim(), dir: $('mDir').value.trim(), wave: $('mWave').value.trim(), note: $('mNote').value.trim(),
     oil: s.oil, oilErr: s.eo, blk: s.blk, sp: s.mode === 'pi' ? s.sp : null,
-    n, nErr: n === null || s.eo === null || s.eo === undefined ? null : Math.abs(o.dndt) * s.eo,
+    n, nErr: e.abs, nRand: e.rand,
     approach: tr.word, rate: tr.rate,
-    nRef: o.nRef, tRef: o.tRef, dndt: o.dndt,
+    nRef: o.nRef, tRef: o.tRef, dndt: o.dndt, nTol: n === null ? null : o.nTol,
     x: s.x, plot: plotKey(), sim: !!link.sim,
   };
   matches.push(m);
   saveMatches();
   $('mNote').value = '';
-  const what = n === null ? `${withErr(m.oil, m.oilErr, 2)} °C` : withErr(n, m.nErr, 5);
-  log(`Match ${m.id}: oil ${withErr(m.oil, m.oilErr, 2)} °C` + (n === null ? '' : `, index ${withErr(n, m.nErr, 5)}`));
+  const what = n === null ? `${withErr(m.oil, m.oilErr, 2)} °C` : idxText(n, m.nErr);
+  log(`Match ${m.id}: oil ${withErr(m.oil, m.oilErr, 2)} °C` + (n === null ? '' : `, index ${idxText(n, m.nErr)}`));
   // Say so right beside the button, and flash it: eyes are on the microscope.
   setText($('matchDone'), `Match ${m.id} saved: ${what}`);
   $('matchBtn').classList.add('flash');
@@ -1988,8 +2020,54 @@ function matchCell(m, key, cls) {
   return td;
 }
 // Per grain and direction: the mean of its matches, so a warming and a cooling
-// approach average out the lag between sensor and grain. Then the difference
-// between two directions, which is the birefringence seen in that section.
+// approach average out the lag between sensor and grain. Then what follows
+// from two or three directions: birefringence, optic sign and 2V.
+//
+// Each mean carries two uncertainties (see indexErr). The mean itself is shown
+// with the full one. A difference between two directions uses only what does
+// not cancel: the noise, plus the bottles' tolerances if the two were matched
+// in different oils, plus the sensor's accuracy times the difference between
+// the two oils' coefficients.
+function groupStats(dir, list) {
+  const k = list.length, mean = list.reduce((a, m) => a + m.n, 0) / k;
+  const noise = Math.min(...list.map(m => typeof m.nRand === 'number' ? m.nRand : Infinity));
+  let rand = isFinite(noise) ? noise : 0;
+  if (k >= 2) rand = Math.max(rand, Math.sqrt(list.reduce((a, m) => a + (m.n - mean) ** 2, 0) / (k - 1) / k));
+  const dndt = list.reduce((a, m) => a + (typeof m.dndt === 'number' ? m.dndt : 0), 0) / k;
+  const tol = Math.max(...list.map(m => typeof m.nTol === 'number' ? m.nTol : 0));
+  const oils = new Set(list.map(m => `${m.nRef}/${m.tRef}/${m.dndt}`));
+  return { dir: dir || 'n', mean, k, rand, dndt, tol, oil: oils.size === 1 ? [...oils][0] : null,
+           abs: Math.hypot(rand, Math.abs(dndt) * SENSOR_CAL_C, tol) };
+}
+function diffErr(a, b) {
+  const sameOil = a.oil !== null && a.oil === b.oil;
+  return Math.hypot(a.rand, b.rand, (a.dndt - b.dndt) * SENSOR_CAL_C, sameOil ? 0 : a.tol, sameOil ? 0 : b.tol);
+}
+// 2V about Z from the three principal indices, in degrees.
+function twoVz(al, be, ga) {
+  const num = 1 / al ** 2 - 1 / be ** 2, den = 1 / be ** 2 - 1 / ga ** 2;
+  return 2 * Math.atan(Math.sqrt(num / den)) * 180 / Math.PI;
+}
+function opticLine(by) {
+  const al = by('α'), be = by('β'), ga = by('γ');
+  if (!al || !be || !ga) return '';
+  if (!(al.mean < be.mean && be.mean < ga.mean)) return ' · 2V: α, β and γ are not in order';
+  const v = twoVz(al.mean, be.mean, ga.mean);
+  // How far each index may move relative to the other two, then by numbers.
+  const sameOil = al.oil !== null && al.oil === be.oil && be.oil === ga.oil;
+  let sum = 0;
+  [al, be, ga].forEach((g, i) => {
+    const e = Math.hypot(g.rand, sameOil ? 0 : g.tol), n = [al.mean, be.mean, ga.mean];
+    if (!e) return;
+    const h = Math.min(e, (ga.mean - al.mean) / 20);
+    const up = n.slice(), down = n.slice(); up[i] += h; down[i] -= h;
+    const slope = (twoVz(...up) - twoVz(...down)) / (2 * h);
+    if (isFinite(slope)) sum += (slope * e) ** 2;
+  });
+  const err = Math.sqrt(sum), acute = Math.min(v, 180 - v);
+  const sign = Math.abs(v - 90) <= 2 * err ? 'sign not resolved' : v < 90 ? 'positive' : 'negative';
+  return ` · 2V ${withErr(acute, err || null, err && err < 0.5 ? 1 : 0)}°, ${sign}`;
+}
 function renderMatchSummary() {
   const box = $('matchSummary');
   const lines = [];
@@ -2004,34 +2082,29 @@ function renderMatchSummary() {
   }
   for (const [key, dirs] of groups) {
     const [grain, wave] = key.split('\u0000');
-    const parts = [], means = [];
-    for (const [dir, list] of dirs) {
-      const k = list.length, mean = list.reduce((a, m) => a + m.n, 0) / k;
-      const single = Math.min(...list.map(m => m.nErr === null || m.nErr === undefined ? Infinity : m.nErr));
-      let err = isFinite(single) ? single : null;
-      if (k >= 2) {
-        const sem = Math.sqrt(list.reduce((a, m) => a + (m.n - mean) ** 2, 0) / (k - 1) / k);
-        err = Math.max(sem, err || 0);
-      }
-      means.push({ dir: dir || 'n', mean, err });
-      parts.push(`${dir || 'n'} ${withErr(mean, err, 5)}` + (k > 1 ? `, mean of ${k}` : ''));
-    }
-    if (dirs.size < 2 && [...dirs.values()][0].length < 2) continue;      // nothing to add to the table row
+    const means = [...dirs].map(([dir, list]) => groupStats(dir, list));
+    if (means.length < 2 && means[0].k < 2) continue;      // nothing to add to the table row
+    const parts = means.map(g => `${g.dir} ${idxText(g.mean, g.abs)}` + (g.k > 1 ? `, mean of ${g.k}` : ''));
     let line = `Grain ${grain || '–'}${wave ? `, ${wave} nm` : ''}: ${parts.join(' · ')}`;
     if (means.length >= 2) {
       // ε − ω and γ − α by convention (their sign is the optic sign); otherwise larger minus smaller.
       const by = name => means.find(x => x.dir === name);
       let a = by('ε') && by('ω') ? by('ε') : by('γ') && by('α') ? by('γ') : null;
       let b = a ? (a.dir === 'ε' ? by('ω') : by('α')) : null;
+      const uniaxial = !!a && a.dir === 'ε';
       if (!a) {
         a = means.reduce((p, q) => p.mean > q.mean ? p : q);
         b = means.reduce((p, q) => p.mean < q.mean ? p : q);
       }
-      const dErr = a.err === null || b.err === null ? null : Math.hypot(a.err, b.err);
-      line += ` · birefringence ${a.dir} − ${b.dir} ${minus(withErr(a.mean - b.mean, dErr, 5))}`;
+      const d = a.mean - b.mean, dErr = diffErr(a, b);
+      line += ` · birefringence ${a.dir} − ${b.dir} ${minus(idxText(d, dErr))}`;
+      // Call the sign only when the difference is clear of twice its uncertainty and of the last digit shown.
+      if (uniaxial) line += Math.abs(d) <= Math.max(2 * dErr, 1e-5) ? ', sign not resolved' : d > 0 ? ', positive' : ', negative';
+      line += opticLine(by);
     }
     lines.push(line);
   }
+  $('valuesHead').hidden = lines.length === 0;
   if (box.dataset.shown === lines.join('\n')) return;
   box.dataset.shown = lines.join('\n');
   box.textContent = '';
@@ -2060,7 +2133,7 @@ function renderMatches(force) {
   $('matchBtn').title = ready ? 'Click the moment the grain’s outline disappears. Saves the oil temperature and index. Shortcut: M.'
     : !link ? NEED_BOARD : 'Waiting for a fresh oil temperature.';
   renderMatchHint();
-  $('matchWrap').hidden = matches.length === 0;
+  $('matchWrap').hidden = $('matchHead').hidden = matches.length === 0;
   $('matchSaveBtn').disabled = $('matchClearBtn').disabled = matches.length === 0;
   // Matches saved before the oil's numbers were typed in can be worked out now.
   const o = oilSettings();
@@ -2081,7 +2154,7 @@ function renderMatches(force) {
     const first = cell(String(m.id));
     if (m.sim) {
       const tag = document.createElement('span');
-      tag.className = 'tag'; tag.textContent = 'pretend'; tag.title = 'Saved from the pretend stage, not a real measurement.';
+      tag.className = 'tag'; tag.textContent = 'simulated'; tag.title = 'Saved from the simulator, not a real measurement.';
       first.appendChild(tag);
     }
     cell(new Date(m.time).toLocaleTimeString());
@@ -2089,7 +2162,7 @@ function renderMatches(force) {
     tr.appendChild(matchCell(m, 'dir'));
     tr.appendChild(matchCell(m, 'wave'));
     cell(withErr(num(m.oil), m.oilErr, 2));
-    cell(m.n === null || m.n === undefined ? '–' : withErr(m.n, m.nErr, 5));
+    cell(m.n === null || m.n === undefined ? '–' : idxText(m.n, m.nErr));
     cell(!m.approach ? '–' : m.approach === 'steady' || num(m.rate) === null ? m.approach : `${m.approach} ${Math.abs(m.rate).toFixed(2)} °C/min`);
     tr.appendChild(matchCell(m, 'note', 'note'));
     const td = document.createElement('td'), del = document.createElement('button');
@@ -2102,11 +2175,11 @@ function renderMatches(force) {
 }
 function matchesCsv() {
   const f = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : (+v).toFixed(d);
-  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source'];
+  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance'];
   for (const m of matches) {
     out.push([m.id, csvCell(m.time), csvCell(m.grain), csvCell(m.dir), csvCell(m.wave), f(m.oil, 4), f(m.oilErr, 4), f(m.n, 6), f(m.nErr, 6),
               csvCell(m.approach), f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), f(m.dndt, 6), csvCell(m.note),
-              m.sim ? 'pretend' : 'stage'].join(','));
+              m.sim ? 'simulator' : 'stage', f(m.nRand, 6), f(m.nTol, 5)].join(','));
   }
   return out.join('\n') + '\n';
 }
@@ -2137,8 +2210,9 @@ $('matchFillBtn').onclick = () => {
   for (const m of matches) {
     if ((m.n !== null && m.n !== undefined) || num(m.oil) === null) continue;
     m.n = indexAt(m.oil, o);
-    m.nErr = num(m.oilErr) === null ? null : Math.abs(o.dndt) * m.oilErr;
-    m.nRef = o.nRef; m.tRef = o.tRef; m.dndt = o.dndt;
+    const e = indexErr(o.dndt, num(m.oilErr), o.nTol);
+    m.nErr = e.abs; m.nRand = e.rand;
+    m.nRef = o.nRef; m.tRef = o.tRef; m.dndt = o.dndt; m.nTol = o.nTol;
   }
   saveMatches();
   renderMatches(true);
@@ -2217,7 +2291,7 @@ function renderUpdate() {
   $('updateNotes').href = SOURCE.notes;
   if (found) {
     setText($('updateTitle'), `Version ${found.version} is available.`);
-    setText($('updateText'), downloaded() ? 'It will be used the next time the screen starts.' : '');
+    setText($('updateText'), downloaded() ? 'It’ll load the next time you open the screen.' : '');
     setText($('updateBtn'), 'Install and restart');
     $('updateBtn').title = 'Get the new version and restart the screen.';
   } else if (updatedTo) {
@@ -2252,14 +2326,14 @@ function restartInto(version) {
   // A short pause first: the copy just stored has to reach the place the
   // reloaded page reads it from, and a reload straight away can get there first.
   setTimeout(() => {
-    if (busyReason()) { updateStatus = `Version ${version} is ready. It will be used the next time the screen starts.`; renderUpdate(); return; }
+    if (busyReason()) { updateStatus = `Version ${version} is downloaded and will load the next time you open the screen.`; renderUpdate(); return; }
     location.reload();
   }, 400);
 }
 function downloadFailed(found, e) {
   updateStatus = e && e.unverified
-    ? `Version ${found.version} was not installed: it could not be checked as genuine.`
-    : `Could not download version ${found.version}. It will try again later.`;
+    ? `Version ${found.version} wasn’t installed because its signature didn’t check out.`
+    : `Couldn’t download version ${found.version}. It’ll try again later.`;
   log(`${updateStatus} (${e && e.message ? e.message : e})`);
   flashHint(updateStatus);
 }
@@ -2267,7 +2341,7 @@ async function installAndRestart(found) {
   const why = busyReason();
   if (why) {
     updateStatus = `Not installed yet: ${why}.`;
-    log(updateStatus); flashHint(`Version ${found.version} was not installed because ${why}.`); renderUpdate();
+    log(updateStatus); flashHint(`Version ${found.version} can’t be installed while ${why}.`); renderUpdate();
     return;
   }
   try {
@@ -2287,7 +2361,7 @@ function showUpdateDialog(found) {
   setText($('dlgTitle'), `Version ${found.version} is available`);
   setText($('dlgText'), `You have version ${APP.version}. Installing restarts the screen, which takes a second.`);
   $('dlgWarn').hidden = !why;
-  setText($('dlgWarn'), why ? `It cannot be installed right now because ${why}.` : '');
+  setText($('dlgWarn'), why ? `It can’t be installed while ${why}.` : '');
   $('dlgInstall').disabled = !!why;
   $('dlgNotes').href = SOURCE.notes;
   $('dlgInstall').onclick = () => { $('updateDialog').close(); installAndRestart(found); };
@@ -2315,7 +2389,7 @@ async function checkForUpdate(manual, atStart) {
       version = tag.replace(/^v/, '');
       found = { version, tag };
     } catch (e) {
-      updateStatus = 'Could not check for a new version (no internet?). It will try again later.';
+      updateStatus = 'Couldn’t check for a new version. Are you online? It’ll try again later.';
       log(`${updateStatus} (${e && e.message ? e.message : e})`);
       if (manual) flashHint(updateStatus);
       return;
@@ -2324,7 +2398,7 @@ async function checkForUpdate(manual, atStart) {
     if (!APP.newer(version, APP.version)) {
       available = null;
       updateStatus = `Up to date. Checked at ${at}.`;
-      if (manual) flashHint(`Version ${APP.version} is the newest.`);
+      if (manual) flashHint(`You’re on the latest version, ${APP.version}.`);
     } else {
       available = found;
       updateStatus = `Version ${version} is available. Checked at ${at}.`;
@@ -2337,12 +2411,12 @@ async function checkForUpdate(manual, atStart) {
         if (store.get(BAD_KEY) === version || (tried && HOSTED)) {
           updateStatus = HOSTED
             ? `Version ${version} has been released, but this address is still serving ${APP.version}.`
-            : `Version ${version} did not start properly when tried, so it was not installed again. Check now tries once more.`;
+            : `Version ${version} failed to start last time, so it wasn’t installed again. Click Check now to retry.`;
         } else {
           const got = downloaded();
           if (!(got && got.version === version)) await fetchUpdate(found);
           if (atStart && !tried && quietStart()) { restartInto(version); return; }
-          if (!HOSTED) updateStatus = `Version ${version} is ready. It will be used the next time the screen starts.`;
+          if (!HOSTED) updateStatus = `Version ${version} is downloaded and will load the next time you open the screen.`;
         }
       }
     }
@@ -2381,12 +2455,12 @@ const TIPS = [
   ['#status', 'Shows whether the screen is talking to the stage.'],
   ['#viewSeg [data-view=stage]', 'Live readings and heater controls.'],
   ['#viewSeg [data-view=prefs]', 'Settings for this screen.'],
-  ['#simBtn, #simBtn2', 'Try the screen with a pretend stage. No hardware needed.'],
-  ['#simSpeed', 'How fast the pretend stage runs.'],
-  ['#simBreak', 'Pretend a wire on the block sensor has broken, to see what a fault looks like.'],
+  ['#simBtn, #simBtn2', 'Try the screen on a simulated stage. No hardware needed.'],
+  ['#simSpeed', 'How fast the simulator runs.'],
+  ['#simBreak', 'Simulate a broken wire on the block sensor, to see what a fault looks like.'],
   ['#installBtn', 'Install this screen as an app with its own icon.'],
   ['#updateNotes, #dlgNotes', 'See what is new.'],
-  ['#clearBtn', 'Let the heater be turned on again now that the fault has gone.'],
+  ['#clearBtn', 'The fault has cleared. Click to use the heater again.'],
   ['#heatTile', 'Whether the heater is on, what it is doing, and how hard it is working. 100 % is full power.'],
   ['#blkErr', 'How far the block is from the setpoint.'],
   ['#heatSub', 'Heater power, with a rough current and wattage worked out from it. Not measured.'],
@@ -2403,11 +2477,11 @@ const TIPS = [
   ['#mNote', 'Anything you want to remember about the next match.'],
   ['#matchHint', 'A match is the moment the grain’s outline disappears: the oil and the grain then have the same index.'],
   ['#matchTable', 'Your matches, newest first. Grain, direction, wavelength and note can be changed.'],
-  ['#matchSummary', 'Average of the matches for each grain and direction, and the difference between directions.'],
+  ['#matchSummary', 'Worked out from the matches: the mean index for each direction, the birefringence between two directions, and 2V and optic sign when α, β and γ are all there.'],
   ['#matchSaveBtn', 'Save all matches to a CSV file.'],
   ['#matchClearBtn', 'Delete all matches. Asks you to click twice.'],
   ['#matchFillBtn', 'Use the oil numbers typed in now to work out the index for matches saved without one.'],
-  ['#bufInfo', 'Readings held in memory. They are lost if the window closes, so save what you need.'],
+  ['#bufInfo', 'Readings held in memory. They’re lost if the window closes, so save what you need.'],
   ['#modeSeg [data-mode=pi]', 'Heat until the block reaches the setpoint, then hold it there.'],
   ['#modeSeg [data-mode=man]', 'Run the heater at a fixed power. Nothing controls the temperature.'],
   ['#spInput', 'The block temperature to hold. Press Enter to send it.', 'row'],
@@ -2418,8 +2492,9 @@ const TIPS = [
   ['#nRef', 'Refractive index printed on the oil bottle.', 'row'],
   ['#tRef', 'Temperature the bottle’s index is given at. Usually 25 °C.', 'row'],
   ['#dndt', 'How much the index changes per °C. Printed on the bottle; normally negative.', 'row'],
-  ['#nNow', 'Bottle index + change per °C × (oil temperature − bottle temperature). The uncertainty covers the temperature reading only, not the bottle’s own tolerance or the sensor’s calibration.'],
+  ['#nNow', 'Bottle index + change per °C × (oil temperature − bottle temperature). The uncertainty combines the sensor’s accuracy (±0.26 °C), the ± on the bottle and reading noise.'],
   ['#nErr', 'The number in brackets is how uncertain the last digit is.'],
+  ['#nTol', 'The tolerance printed on the bottle, such as ±0.0002. It is included in the index uncertainty.', 'row'],
   ['#nTarget', 'The index you want. Shows the oil temperature needed to reach it.', 'row'],
   ['#tuning summary', 'Settings kept on the board. Change with care.'],
   ['#kp', 'How hard the heater reacts when the block is off target. Higher is faster but can overshoot.', 'row'],
@@ -2433,7 +2508,7 @@ const TIPS = [
   ['#prefTheme', 'Light or dark colours.', 'row'],
   ['#prefRange', 'How much time the plots show when the screen opens.', 'row'],
   ['#prefKeep', 'How long readings stay in memory. Older ones are dropped.', 'row'],
-  ['#prefUpdate', 'Install new versions by themselves, or ask first.', 'row'],
+  ['#prefUpdate', 'Install new versions automatically, or ask first.', 'row'],
   ['#checkBtn', 'Look for a new version now.'],
   ['#versionText', 'The version of the screen you are running.'],
   ['#prefSupplyA', 'Your power supply’s current limit. Used only for the heater estimate.', 'row'],
@@ -2493,7 +2568,8 @@ if (HOSTED) {
 // For poking at from the browser console, and for the tests in tests/screen.
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
             get prefs() { return prefs; }, get link() { return link; }, get matches() { return matches; },
-            csvText, csvCell, measErr, withErr, trend, sigma, axisTime, checkForUpdate, matchesCsv, renderAll };
+            csvText, csvCell, measErr, withErr, trend, sigma, axisTime, checkForUpdate, matchesCsv, renderAll,
+            indexErr, idxText, groupStats, diffErr, twoVz };
 
 // index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 °C.
 const demo = new URLSearchParams(location.search).get('demo');

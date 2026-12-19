@@ -12,7 +12,7 @@ const OIL = JSON.stringify({ nRef: 1.7, tRef: 25, dndt: -0.00068 });
 
 await withChrome(async ({ chrome, wrapPage, KIT }) => {
   for (const dark of [false, true]) {
-    for (const [w, h] of [[1380, 900], [800, 1100]]) {
+    for (const [w, h] of [[1380, 900], [800, 1100]].concat(process.env.SHOTS_TALL ? [[1380, 1500]] : [])) {
       for (const state of ['idle', 'holding', 'fault', 'prefs']) {
         const site = newSite();
         const url = writeCopy(site, buildCopy(site));

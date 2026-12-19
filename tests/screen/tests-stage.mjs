@@ -15,7 +15,7 @@ test('first look', async t => {
     const header = q('header');
     return {
       ver: __kit.text('verTag'), status: __kit.text('statusText'), steps, emptyShown: __kit.shown('empty'), tryBtn: __kit.shown('simBtn2'),
-      sticky: getComputedStyle(header).position, inHeader: ['powerBtn', 'matchBtn', 'connectBtn', 'viewSeg', 'status'].every(id => header.contains(__kit.$(id))),
+      sticky: getComputedStyle(header).position, inHeader: ['connectBtn', 'viewSeg', 'status'].every(id => header.contains(__kit.$(id))), matchInCard: __kit.$('matchCard').contains(__kit.$('matchBtn')),
       powerInCard: __kit.$('heaterCard').contains(__kit.$('powerBtn')),
       tips: { sp: __kit.$('spInput').closest('.field').title, kp: __kit.$('kp').closest('.field').title, mode: q('#modeSeg button').title,
               power: __kit.$('powerBtn').title, match: __kit.$('matchBtn').title, rec: __kit.$('recBtn').title, diag: __kit.$('diagBtn').title },
@@ -38,8 +38,9 @@ test('first look', async t => {
     };
   });
   t.check('19 header shows the version, small, beside the title', s.ver === `v${BUILT_IN}`, s.ver);
-  t.check('19 the top bar is sticky and holds status, views, heater, Match and Connect', s.sticky === 'sticky' && s.inHeader, s);
-  t.check('19 the heater button is no longer in the Heater control card', s.powerInCard === false);
+  t.check('19 the top bar is sticky and holds status, views and Connect', s.sticky === 'sticky' && s.inHeader, s);
+  t.check('19 the Match button is in the Measurements box', s.matchInCard === true);
+  t.check('19 the heater button is in the Heater control card, at its top', s.powerInCard === true);
   t.check('27 an empty plot shows the three numbered steps and a Try button', s.emptyShown && s.tryBtn && s.steps.length === 3
     && s.steps[0] === '1 Plug in the stage and click Connect.' && s.steps[1] === '2 Type the oil’s index and coefficient from the bottle.'
     && s.steps[2] === '3 Turn the heater on; press M when the grain’s outline disappears.', s.steps);
@@ -50,7 +51,7 @@ test('first look', async t => {
   t.check('31 segmented controls are pressed-state buttons in a named group, not tabs', s.tabRoles === 0
     && s.segs.every(g => g.role === 'group' && g.named && g.pressed), s.segs);
   t.check('31 hint, status and match confirmation are announced politely', s.live.every(v => v === 'polite'), s.live);
-  t.check('28 names: Matches, Save matches as CSV, Clear matches, Delete readings, Wavelength, Break block sensor', s.names.card === 'Matches'
+  t.check('28 names: Measurements, Save matches as CSV, Clear matches, Delete readings, Wavelength, Break block sensor', s.names.card === 'Measurements'
     && s.names.save === 'Save matches as CSV' && s.names.clear === 'Clear matches' && s.names.del === 'Delete readings'
     && s.names.wave.startsWith('Wavelength, nm') && s.names.sim === 'Break block sensor' && s.names.recent === 'Recent readings', s.names);
   t.check('24 the two heater choices are "Hold temperature" and "Manual"', s.names.modeBtns.join('|') === 'Hold temperature|Manual', s.names.modeBtns);
@@ -76,7 +77,7 @@ test('storage that throws', async t => {
     return { started: AUTOOPTICS.started, status: __kit.text('statusText'), oil: __kit.text('oilVal'), matches: AUTOOPTICS.dev.matches.length, hint: __kit.text('hint') };
   });
   t.check('4 the screen starts, connects and records a match when browser storage throws', s.started && /^Connected/.test(s.status) && /^\d\d\.\d\d/.test(s.oil) && s.matches === 1, s);
-  t.check('4 it says so when a match could not be kept in the browser', /Could not save the matches/.test(s.hint), s.hint);
+  t.check('4 it says so when a match could not be kept in the browser', /Couldn’t save the matches/.test(s.hint), s.hint);
 });
 
 test('connecting', async t => {
@@ -118,9 +119,9 @@ test('connecting', async t => {
     await __kit.go(6200);
     return { hint, shown, later: __kit.shown('hint'), log: __kit.logText(), status: __kit.text('statusText') };
   });
-  t.check('26 a board in use elsewhere: "Could not connect: the board is in use by another window. Close it and try again."',
-    b.shown && b.hint === 'Could not connect: the board is in use by another window. Close it and try again.' && b.status === 'Not connected', b);
-  t.check('26 the hint goes away after about 6 s and is kept in the log', !b.later && b.log.some(l => l.startsWith('Could not connect: the board is in use')), b);
+  t.check('26 a board in use elsewhere: "Couldn’t connect: another window is already using the board. Close that one and try again."',
+    b.shown && b.hint === 'Couldn’t connect: another window is already using the board. Close that one and try again.' && b.status === 'Not connected', b);
+  t.check('26 the hint goes away after about 6 s and is kept in the log', !b.later && b.log.some(l => l.startsWith('Couldn’t connect: another window is already using the board')), b);
 
   const sig = await t.open({ kit: { granted: false, failSignals: true } });
   const g = await sig.fn(async () => {
@@ -128,7 +129,7 @@ test('connecting', async t => {
     await __kit.go(100);
     return { opens: __kit.port.opens, closes: __kit.port.closes, opened: __kit.port.opened, status: __kit.text('statusText'), hint: __kit.text('hint') };
   });
-  t.check('3 if raising DTR fails after opening, the port is closed again', g.opens === 1 && g.closes === 1 && !g.opened && g.status === 'Not connected' && /^Could not connect/.test(g.hint), g);
+  t.check('3 if raising DTR fails after opening, the port is closed again', g.opens === 1 && g.closes === 1 && !g.opened && g.status === 'Not connected' && /^Couldn’t connect/.test(g.hint), g);
 
   const cancel = await t.open({ kit: { granted: false } });
   const c = await cancel.fn(async () => {
@@ -367,12 +368,12 @@ test('setpoint and manual power', async t => {
 test('fault banner', async t => {
   const p = await t.open({ kit: { granted: true } });
   const want = {
-    1: 'Heater turned off: the oil sensor is not reading. Check its two wires.',
-    2: 'Heater turned off: the block sensor is not reading. Check its two wires.',
-    4: 'Heater turned off: it reached 41.2 °C, above the 40 °C limit. Wait for it to cool.',
-    8: 'Heater turned off: the sensor board is not answering. Check the small cable between the boards.',
-    16: 'Heater turned off: the computer stopped talking to the stage (asleep?).',
-    32: 'Heater turned off: the block did not warm up at full power, or the oil read hotter than the block. Check the block sensor is in the block and the heater supply is on.',
+    1: 'Heater turned off: the oil sensor isn’t reading. Check its two wires.',
+    2: 'Heater turned off: the block sensor isn’t reading. Check its two wires.',
+    4: 'Heater turned off: it reached 41.2 °C, above the 40 °C limit. Let it cool down.',
+    8: 'Heater turned off: the sensor board isn’t answering. Check the small cable between the boards.',
+    16: 'Heater turned off: the stage lost contact with this computer. Did it go to sleep?',
+    32: 'Heater turned off: the block didn’t warm up at full power, or the oil read hotter than the block. Check that the block sensor is in the block and the heater supply is on.',
   };
   const got = await p.fn(async bits => {
     await __kit.go(1200);
@@ -405,10 +406,10 @@ test('fault banner', async t => {
   for (const bit of Object.keys(want)) {
     const g = got[bit];
     t.check(`25 fault ${bit}: "${want[bit]}"`, g.live.shown && g.live.text === want[bit] && g.live.role === 'alert', g.live.text);
-    t.check(`25 fault ${bit}: no button while the cause is there; then "Allow heating again" sends "clear"`,
-      !g.live.button && g.gone.button && g.gone.label === 'Allow heating again' && g.sent === 1 && !g.after, g);
-    t.check(`1 fault ${bit}: the heater button reads "Heater locked off" and is disabled until cleared`,
-      g.live.power === 'Heater locked off' && g.live.powerOff && g.gone.power === 'Heater locked off' && !g.powerAfter, [g.live.power, g.gone.power, g.powerAfter]);
+    t.check(`25 fault ${bit}: no button while the cause is there; then "Clear fault" sends "clear"`,
+      !g.live.button && g.gone.button && g.gone.label === 'Clear fault' && g.sent === 1 && !g.after, g);
+    t.check(`1 fault ${bit}: the heater button reads "Heater off (fault)" and is disabled until cleared`,
+      g.live.power === 'Heater off (fault)' && g.live.powerOff && g.gone.power === 'Heater off (fault)' && !g.powerAfter, [g.live.power, g.gone.power, g.powerAfter]);
   }
   t.check('25 a fault that tripped nothing shows the sentence without a button, and clears by itself', !got.shownAtStart
     && got.liveOnly.text === want[2] && !got.liveOnly.button && got.liveOnly.blk === '–' && !got.liveGone, got.liveOnly);
@@ -478,16 +479,16 @@ test('stale readings and unplugging', async t => {
   });
   t.check('2 fresh readings: tiles at full strength, no banner', s.fresh.opacity === '1' && !s.fresh.notice && s.fresh.match && s.fresh.err, s.fresh);
   t.check('2 after 3 s without readings the tiles dim to 0.4', /\bold\b/.test(s.stale.cls) && s.stale.opacity === '0.4', s.stale);
-  t.check('2 stale banner: "No readings for 4 s. The numbers below are old. If this lasts 10 s the stage turns its heater off by itself."',
-    s.stale.shown && s.stale.notice === 'No readings for 4 s. The numbers below are old. If this lasts 10 s the stage turns its heater off by itself.', s.stale.notice);
+  t.check('2 stale banner: "No readings for 4 s, so the numbers below are out of date. After 10 s without contact the stage switches its heater off."',
+    s.stale.shown && s.stale.notice === 'No readings for 4 s, so the numbers below are out of date. After 10 s without contact the stage switches its heater off.', s.stale.notice);
   t.check('2 Match is disabled while stale, by button and by M', s.stale.match && s.matchWhileStale === 0 && s.stale.hint === 'Waiting for a fresh reading.', [s.stale.match, s.matchWhileStale, s.stale.hint]);
   t.check('2 the heater can still be turned off while stale', s.stale.power[0] === 'Turn heater off' && s.stale.power[1] === false, s.stale.power);
   t.check('2 it all comes back with the next reading', !/\bold\b/.test(s.back.cls) && !s.back.shown && !s.back.match, s.back);
   t.check('3 another serial device being unplugged is ignored', /^Connected/.test(s.otherGone), s.otherGone);
   t.check('3 unplugged: status "Board unplugged" in red, port closed, readings kept', s.unplugged.status === 'Board unplugged' && /\bstale\b/.test(s.unplugged.pill)
     && s.unplugged.closed && s.unplugged.oil === '–' && s.unplugged.readings, s.unplugged);
-  t.check('3 unplugged banner: "The board was unplugged. The heater turns itself off within 10 seconds. Plug it back in."',
-    s.unplugged.shown && s.unplugged.notice === 'The board was unplugged. The heater turns itself off within 10 seconds. Plug it back in.', s.unplugged.notice);
+  t.check('3 unplugged banner: "The stage was unplugged. Its heater switches off within 10 seconds. Plug it back in to carry on."',
+    s.unplugged.shown && s.unplugged.notice === 'The stage was unplugged. Its heater switches off within 10 seconds. Plug it back in to carry on.', s.unplugged.notice);
   t.check('3 plugging it back in reconnects by itself', /^Connected/.test(s.replugged.status) && !s.replugged.notice && s.replugged.opens === 2 && s.replugged.kept, s.replugged);
   t.check('9 a reconnect starts a new run of readings and moves the time axis on by the real gap', s.replugged.seg === s.seg0 + 1 && s.replugged.gap > 35 && s.replugged.gap < 45, [s.replugged.seg, s.replugged.gap]);
   t.check('9 uncertainty and trend use only the new run: none until it has enough readings', s.replugged.err === null && s.replugged.trend.trim() === '' && s.errBack, [s.replugged.err, s.replugged.trend, s.errBack]);
@@ -554,8 +555,8 @@ test('wiring check', async t => {
   });
   const all = o => o.lines.join(' | ');
   t.check('13 a good board: both sensors "Looks right."', /A0 \(block\).*Looks right\./.test(all(s.good)) && /A1 \(oil\).*Looks right\./.test(all(s.good)) && s.good.hint === 'Wiring check: both sensors look right.', s.good);
-  t.check('13 a check that did not complete says so and draws no conclusions about Ref+ or Ref−', /could not be made/.test(all(s.notOk)) && !/Ref[+−]/.test(all(s.notOk)) && /could not be made/.test(s.notOk.hint), s.notOk);
-  t.check('13 a missing reference reading is treated the same way', /could not be made/.test(all(s.noRef)) && !/Ref[+−]/.test(all(s.noRef)) && !/NaN|null/.test(all(s.noRef)), s.noRef);
+  t.check('13 a check that did not complete says so and draws no conclusions about Ref+ or Ref−', /couldn’t run/.test(all(s.notOk)) && !/Ref[+−]/.test(all(s.notOk)) && /couldn’t run/.test(s.notOk.hint), s.notOk);
+  t.check('13 a missing reference reading is treated the same way', /couldn’t run/.test(all(s.noRef)) && !/Ref[+−]/.test(all(s.noRef)) && !/NaN|null/.test(all(s.noRef)), s.noRef);
   t.check('13 a missing follow-up reading is not reported as "did not move"', /gave no reading, so it cannot tell/.test(all(s.pushNull)) && !/did not move/.test(all(s.pushNull)), s.pushNull);
   t.check('13 "did not move" and "not connected" are still told apart when the reading is there', /did not move it/.test(all(s.pushSame)) && /not connected to anything/.test(all(s.pushMoved)), [all(s.pushSame), all(s.pushMoved)]);
   t.check('13 a missing input reading is reported, not skipped or shown as NaN', /A0 \(block\) gave no reading/.test(all(s.nullInput)) && !/NaN/.test(all(s.nullInput)), s.nullInput);
@@ -582,6 +583,7 @@ test('matches', async t => {
     __kit.click('matchFillBtn');
     out.filled = { n: D.matches[0].n, cell: document.querySelector('#matchBody tr td:nth-child(7)').textContent, btn: __kit.shown('matchFillBtn') };
     out.oilTile = { shown: __kit.shown('oilIdxRow'), text: __kit.text('oilIdx'), now: __kit.text('nNow'), errSize: parseFloat(getComputedStyle(document.querySelector('#oilVal .err')).fontSize) / parseFloat(getComputedStyle(__kit.$('oilVal')).fontSize),
+                    oilSize: getComputedStyle(__kit.$('oilVal')).fontSize, blkSize: getComputedStyle(__kit.$('blkVal')).fontSize,
                     nErr: __kit.text('nErr'), sub: __kit.text('oilSub'), subSize: getComputedStyle(__kit.$('oilSub')).fontSize, tip: __kit.$('oilTile').title };
     await __kit.go(3000);
     out.doneGone = __kit.text('matchDone');
@@ -593,12 +595,14 @@ test('matches', async t => {
   t.check('12 a positive coefficient shows the sign warning, in the warning colour', s.signWarn[0] && s.signWarn[2]
     && s.signWarn[1] === 'Check the sign: index falls as oil warms, so this should be negative, e.g. −0.00068.' && !s.signOk, s.signWarn);
   t.check('18 one button: "Work out the index for 1 earlier match", and it does', s.fill[0] && s.fill[1] === 'Work out the index for 1 earlier match'
-    && typeof s.filled.n === 'number' && /^1\.70\d{3}\(\d+\)$/.test(s.filled.cell) && !s.filled.btn, [s.fill, s.filled]);
-  t.check('20 the oil tile shows the index on a second large line once the oil numbers are in', s.oilTile.shown && /^1\.70\d{3}\(\d+\)$/.test(s.oilTile.text) && s.oilTile.text === s.oilTile.now, s.oilTile);
-  t.check('20 brackets are drawn at about 55 % size', Math.abs(s.oilTile.errSize - 0.55) < 0.02, s.oilTile.errSize);
+    && typeof s.filled.n === 'number' && /^1\.70\d{2}\(\d\)$/.test(s.filled.cell) && !s.filled.btn, [s.fill, s.filled]);
+  t.check('20 the oil tile shows the index on a second large line once the oil numbers are in', s.oilTile.shown && /^1\.70\d{2}\(\d\)$/.test(s.oilTile.text) && s.oilTile.text === s.oilTile.now, s.oilTile);
+  t.check('20 the bracket is drawn the same size as the digits it belongs to', Math.abs(s.oilTile.errSize - 1) < 0.01, s.oilTile.errSize);
+  t.check('20 block temperature is drawn the same size as oil temperature', s.oilTile.blkSize === s.oilTile.oilSize, [s.oilTile.oilSize, s.oilTile.blkSize]);
   t.check('21 tile sub-line is the trend in plain words at 14 px; resistance is in the tooltip', /^(steady|warming \d\.\d\d °C\/min|cooling \d\.\d\d °C\/min)$/.test(s.oilTile.sub)
     && s.oilTile.subSize === '14px' && /Sensor: \d+\.\d{3} kΩ\./.test(s.oilTile.tip), s.oilTile);
-  t.check('29 the oil card explains the brackets in one line', s.oilTile.nErr === '(1) = uncertainty in the last digit.', s.oilTile.nErr);
+  t.check('29 the oil card explains the brackets in one line, and asks for the ± from the bottle while it is missing',
+    s.oilTile.nErr === 'Brackets = uncertainty in the last digit. Type the ± from the bottle to include it.', s.oilTile.nErr);
 
   // The keyboard: real key presses through the browser.
   await p.run('document.activeElement && document.activeElement.blur()');
@@ -647,7 +651,7 @@ test('matches', async t => {
     out.approach = Array.from(body.querySelectorAll('tr td:nth-child(8)')).map(td => td.textContent);
     return out;
   });
-  t.check('11 M saves one match; holding the key down does not save more', k.afterM === 2 && /^Match 2 saved: 1\.70\d{3}\(\d+\)$/.test(k.done), k);
+  t.check('11 M saves one match; holding the key down does not save more', k.afterM === 2 && /^Match 2 saved: 1\.70\d{2}\(\d\)$/.test(k.done), k);
   t.check('11 with the cursor in a Matches field the hint reads "Press Enter, then M."', k.hintInField === 'Press Enter, then M.' && k.hint === 'Press M the moment the grain’s outline disappears.', k);
   t.check('11 Enter leaves the field, and M works again', k2.count === 2 && k2.blurred && k2.hint === 'Press M the moment the grain’s outline disappears.' && k3.count === 3, [k2, k3.count]);
   t.check('28 table fields have readable labels', k3.label === 'Grain of match 3', k3.label);
@@ -690,15 +694,19 @@ test('match summary and saving', async t => {
     out.afterTwo = { left: D.matches.length, label: __kit.text('matchClearBtn'), disabled: __kit.$('matchClearBtn').disabled, stored: localStorage.getItem('autooptics.matches.v1'), table: __kit.shown('matchWrap') };
     return out;
   });
-  t.check('28 summary line: "Grain 1, 589 nm: ω 1.70088(9), mean of 2 · ε 1.70084(4), mean of 2 · birefringence ε − ω −0.00004(10)"',
-    s.summary[0] === 'Grain 1, 589 nm: ω 1.70088(9), mean of 2 · ε 1.70084(4), mean of 2 · birefringence ε − ω −0.00004(10)', s.summary[0]);
-  t.check('28 with α and γ present the birefringence is γ − α', /^Grain 2, 589 nm: α 1\.65120\(2\) · γ 1\.66010\(2\) · β 1\.65550\(2\) · birefringence γ − α 0\.00890\(2\)$/.test(s.summary[1]), s.summary[1]);
+  // Each mean carries the sensor's accuracy (0.26 °C × 0.00068 = 0.00018), so it is good to the fourth decimal;
+  // the difference between two directions in the same oil keeps only the scatter.
+  t.check('28 summary line: "Grain 1, 589 nm: ω 1.7009(2), mean of 2 · ε 1.7008(2), mean of 2 · birefringence ε − ω 0.0000(1), sign not resolved"',
+    s.summary[0] === 'Grain 1, 589 nm: ω 1.7009(2), mean of 2 · ε 1.7008(2), mean of 2 · birefringence ε − ω 0.0000(1), sign not resolved', s.summary[0]);
+  t.check('28 with α and γ present the birefringence is γ − α, to five decimals because the oil and sensor errors cancel',
+    s.summary[1].startsWith('Grain 2, 589 nm: α 1.6512(2) · γ 1.6601(2) · β 1.6555(2) · birefringence γ − α 0.00890(2)'), s.summary[1]);
+  t.check('28 with α, β and γ it gives 2V and the optic sign: "2V 88.3(2)°, positive"', s.summary[1].endsWith(' · 2V 88.3(2)°, positive'), s.summary[1]);
   t.check('28 otherwise it is the larger minus the smaller', /birefringence n1 − n2 0\.01000\(2\)$/.test(s.summary[2]), s.summary[2]);
   t.check('28 a grain with a single match adds no summary line', s.summary.length === 3 && s.rows === 12, s.summary);
   t.check('17 CSV cells: text starting with = + - @ tab or CR gets a leading apostrophe; commas and quotes are quoted',
     JSON.stringify(s.cells) === JSON.stringify(["'=1+1", "'+1", "'-1", "'@a", "'\tx", "\"'\rx\"", 'plain', '"a,b"', '"say ""x"""', '', '', '5', 'man']), s.cells);
   const row = s.csv.find(l => l.startsWith('11,'));
-  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.000680,"said ""hi"", twice",stage`, row);
+  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.000680,"said ""hi"", twice",stage,,`, row);
   t.check('17 the saved file is that text, named autooptics_matches_…csv', s.saved && /^autooptics_matches_\d{8}_\d{6}\.csv$/.test(s.saved.name) && s.saved.text === s.csv.join('\n'), s.saved && s.saved.name);
   t.check('7 the first click on "Clear matches" only arms it, even right after loading', s.afterOne.left === 12 && s.afterOne.label === 'Click again to clear', s.afterOne);
   t.check('7 left alone for 4 s it goes back to "Clear matches"', s.lapsed.left === 12 && s.lapsed.label === 'Clear matches', s.lapsed);
@@ -768,7 +776,7 @@ test('simulator', async t => {
     out.again = { label: __kit.text('simBreak'), banner: __kit.shown('banner'), blk: D.latest && D.latest.blk !== null, readings: D.samples.length < 50 };
     return out;
   });
-  t.check('E the pretend stage starts from either Try button and says it is a simulation', s.started.status === 'Simulation, no hardware' && /\bsim\b/.test(s.started.pill) && s.started.tools && s.started.connect === 'Stop simulation', s.started);
+  t.check('E the simulator starts from either Try button and says it is a simulation', s.started.status === 'Simulation, no hardware' && /\bsim\b/.test(s.started.pill) && s.started.tools && s.started.connect === 'Stop simulation', s.started);
   t.check('E a simulated hold reaches its setpoint and reads "Holding 23.00 °C"', Math.abs(s.hold.blk - 23) < 0.05 && s.hold.tile === 'Holding 23.00 °C' && s.hold.head === 'On' && s.hold.oil < s.hold.blk, s.hold);
   t.check('15 simulator refuses Kp above 100: "Kp must be between 0 and 100."', s.kp[0] === 'Kp must be between 0 and 100.' && s.kp[1] === '0.5', s.kp);
   t.check('15 simulator refuses Ki above 10: "Ki must be between 0 and 10."', s.ki[0] === 'Ki must be between 0 and 10.' && s.ki[1] === '0.004', s.ki);
@@ -776,8 +784,8 @@ test('simulator', async t => {
   t.check('26 max power above 100 %: "Max power must be between 0 and 100 %."', s.maxduty[0] === 'Max power must be between 0 and 100 %.' && s.maxduty[1] === '100', s.maxduty);
   t.check('15 simulator refuses the wiring check and a sensor swap while the heater is on', s.diagOn === 'Turn the heater off first, then try again.' && s.swapOn[0] === s.diagOn && s.swapOn[1] === '0', [s.diagOn, s.swapOn]);
   t.check('15 the simulated wiring check reports a2_v, a3_v and vref_push_v like the firmware', s.diagKeys && ['a2_v', 'a3_v', 'vref_push_v'].every(k => s.diagKeys.includes(k)), s.diagKeys);
-  t.check('28 "Break block sensor" / "Mend block sensor"', s.break0.label === 'Mend block sensor' && /block sensor is not reading/.test(s.break0.banner), s.break0);
-  t.check('15 swapping the sensors really swaps them: the broken wire becomes the oil sensor', s.swapped.cfg === 1 && s.swapped.oil > s.swapped.blk && /oil sensor is not reading/.test(s.break1.banner), [s.swapped, s.break1]);
+  t.check('28 "Break block sensor" / "Fix block sensor"', s.break0.label === 'Fix block sensor' && /block sensor isn’t reading/.test(s.break0.banner), s.break0);
+  t.check('15 swapping the sensors really swaps them: the broken wire becomes the oil sensor', s.swapped.cfg === 1 && s.swapped.oil > s.swapped.blk && /oil sensor isn’t reading/.test(s.break1.banner), [s.swapped, s.break1]);
   t.check('15 a new simulation starts mended, with the button reset and an empty plot', s.stopped.status === 'Not connected' && s.stopped.simBtn
     && s.again.label === 'Break block sensor' && !s.again.banner && s.again.blk && s.again.readings, [s.stopped, s.again]);
 });
@@ -808,7 +816,7 @@ test('recording and deleting readings', async t => {
     out.saved = __kit.downloads[0] ? { name: __kit.downloads[0].name, lines: __kit.downloads[0].text.trim().split('\n') } : null;
     out.afterSave = { label: __kit.text('recBtn'), rec: __kit.$('recBtn').disabled, del: __kit.$('clearDataBtn').disabled };
 
-    // Now the real board: the pretend readings go by themselves.
+    // Now the real board: the simulator's readings are cleared.
     __kit.click('connectBtn');
     await __kit.go(3300);
     out.board = { status: __kit.text('statusText'), n: D.samples.length, buf: __kit.text('bufInfo'), x0: D.samples[0].x };
@@ -819,7 +827,7 @@ test('recording and deleting readings', async t => {
     out.del2 = { n: D.samples.length, label: __kit.text('clearDataBtn'), empty: __kit.shown('empty') };
     await __kit.go(3100);
     out.refilled = { n: D.samples.length, x0: D.samples[0].x };
-    // Board readings in memory: starting the pretend stage asks twice.
+    // Board readings in memory: starting the simulator asks twice.
     __kit.click('connectBtn');
     await __kit.go(400);
     __kit.click('simBtn');
@@ -832,14 +840,14 @@ test('recording and deleting readings', async t => {
   t.check('8 recording cannot start with nothing connected', s.recIdle === true, s.recIdle);
   t.check('8 while recording, "Delete readings" is disabled', s.recording.label === 'Stop and save' && /recording, 20 readings/.test(s.recording.info) && s.recording.del && s.recording.delTip === 'Stop the recording first.', s.recording);
   t.check('8 the record button stays usable after the connection ends', s.stopped.status === 'Not connected' && !s.stopped.rec && s.stopped.label === 'Stop and save' && s.stopped.del, s.stopped);
-  t.check('8 starting the pretend stage while recording is refused, with a hint', s.simRefused.status === 'Not connected' && /^Stop the recording first/.test(s.simRefused.hint) && s.simRefused.kept, s.simRefused);
-  t.check('8 connecting the board over a pretend recording is refused too', s.boardRefused.status === 'Not connected' && /^Stop the recording first/.test(s.boardRefused.hint) && s.boardRefused.opens === 0, s.boardRefused);
+  t.check('8 starting the simulator while recording is refused, with a hint', s.simRefused.status === 'Not connected' && /^Stop the recording first/.test(s.simRefused.hint) && s.simRefused.kept, s.simRefused);
+  t.check('8 connecting the board over a simulator recording is refused too', s.boardRefused.status === 'Not connected' && /^Stop the recording first/.test(s.boardRefused.hint) && s.boardRefused.opens === 0, s.boardRefused);
   t.check('8 stopping saves the 20 recorded readings as CSV', s.saved && /^autooptics_\d{8}_\d{6}\.csv$/.test(s.saved.name) && s.saved.lines.length === 21
     && s.saved.lines[0] === 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C' && /,off,0,/.test(s.saved.lines[1]), s.saved && s.saved.lines.slice(0, 2));
-  t.check('8 pretend readings are cleared by themselves when the real board connects', /^Connected/.test(s.board.status) && s.board.n <= 4 && s.board.x0 === 0 && !/pretend/.test(s.board.buf) && /pretend/.test(s.recording.buf), s.board);
+  t.check('8 simulator readings are cleared automatically when the real board connects', /^Connected/.test(s.board.status) && s.board.n <= 4 && s.board.x0 === 0 && !/simulator/.test(s.board.buf) && /simulator/.test(s.recording.buf), s.board);
   t.check('8 "Delete readings" needs two clicks', s.del1.n > 0 && s.del1.label === 'Click again to delete' && s.del2.n === 0 && s.del2.label === 'Delete readings' && s.del2.empty, [s.del1, s.del2]);
   t.check('8 after deleting, new readings start a fresh plot at zero', s.refilled.n >= 2 && s.refilled.x0 === 0, s.refilled);
-  t.check('8 with board readings in memory, the pretend stage asks twice before replacing them', s.sim1.status === 'Not connected' && s.sim1.n > 0
+  t.check('8 with board readings in memory, the simulator asks twice before replacing them', s.sim1.status === 'Not connected' && s.sim1.n > 0
     && s.sim1.label === 'Click again: deletes the board’s readings' && s.sim2.status === 'Simulation, no hardware' && s.sim2.n < 10, [s.sim1, s.sim2]);
 });
 
@@ -879,11 +887,30 @@ test('numbers', async t => {
     document.querySelector('#rangeSeg [data-range="0"]').click();
     out.ticksAll = Array.from(document.querySelectorAll('#tempChart .xtick')).map(x => x.textContent);
     out.csv = D.csvText(D.samples.slice(0, 1)).split('\n');
+    // Index uncertainty. 0.01 °C of noise, coefficient −0.0007: noise 0.000007; sensor 0.26 °C → 0.000182.
+    const e0 = D.indexErr(-0.0007, 0.01, null), e2 = D.indexErr(-0.0007, 0.01, 0.0002), e5 = D.indexErr(-0.0007, 0.01, 0.0005);
+    out.idx = { rand: e0.rand, abs0: e0.abs, abs2: e2.abs, abs5: e5.abs,
+      text: [D.idxText(1.80122, e0.abs), D.idxText(1.80122, e2.abs), D.idxText(1.80122, e5.abs), D.idxText(1.80122, e0.rand), D.idxText(1.80122, null), D.idxText(null, 1)] };
+    const mk = (n, oil, tol, dndt) => ({ n, nRand: 0.00001, nTol: tol, dndt, nRef: oil, tRef: 25 });
+    const a = D.groupStats('γ', [mk(1.66, 1.66, 0.0002, -0.0007)]), b = D.groupStats('α', [mk(1.65, 1.66, 0.0002, -0.0007)]);
+    const c = D.groupStats('α', [mk(1.65, 1.65, 0.0002, -0.0006)]);
+    out.diff = { same: D.diffErr(a, b), other: D.diffErr(a, c) };
+    // Two cases worked by hand from tan²Vz = (1/α² − 1/β²) / (1/β² − 1/γ²):
+    // α 1.635, β 1.651, γ 1.670 gives 2Vz = 86.0° (positive); α 1.560, β 1.594, γ 1.600 gives 2Vz = 135.2° (negative, acute 2V 44.8°).
+    out.twoV = [D.twoVz(1.635, 1.651, 1.670), D.twoVz(1.560, 1.594, 1.600)];
     out.chartH = [__kit.$('tempChart').getBoundingClientRect().height, __kit.$('dutyChart').getBoundingClientRect().height];
     return out;
   }, xs, ys);
   t.check('E withErr: 23.0449 ± 0.02 → "23.04(3)", exact value → "(1)", no error → no bracket, nothing → "–"',
     JSON.stringify(s.withErr) === JSON.stringify(['23.04(3)', '1.50', '–', '25.00(1)', '1.70088(1)', '23.04(10)', '23.04(11)', '–', '-0.00004(10)']), s.withErr);
+  t.check('E index uncertainty: noise alone is 0.000007, but with the sensor it is 0.00018, and more with the ± from the bottle',
+    Math.abs(s.idx.rand - 7e-6) < 1e-12 && Math.abs(s.idx.abs0 - Math.hypot(7e-6, 0.26 * 0.0007)) < 1e-12
+    && Math.abs(s.idx.abs2 - Math.hypot(7e-6, 0.26 * 0.0007, 0.0002)) < 1e-12 && s.idx.abs5 > s.idx.abs2 && s.idx.abs2 > s.idx.abs0, s.idx);
+  t.check('E an index is written to the digit its uncertainty reaches: 1.8012(2), 1.8012(3), 1.8012(6); never 1.80122(1) for the index itself',
+    JSON.stringify(s.idx.text) === JSON.stringify(['1.8012(2)', '1.8012(3)', '1.8012(6)', '1.80122(1)', '1.80122', '–']), s.idx.text);
+  t.check('E a difference in the same oil keeps only the noise; in two different oils both bottles and the coefficients come in',
+    Math.abs(s.diff.same - Math.hypot(1e-5, 1e-5)) < 1e-12 && Math.abs(s.diff.other - Math.hypot(1e-5, 1e-5, 0.0001 * 0.26, 0.0002, 0.0002)) < 1e-12, s.diff);
+  t.check('E 2V from α, β, γ: 86.0° about Z (positive) and 135.2° about Z (negative)', Math.abs(s.twoV[0] - 85.98) < 0.1 && Math.abs(s.twoV[1] - 135.2) < 0.2, s.twoV);
   t.check('E measErr is the scatter about a straight line (matches an independent calculation)', Math.abs(s.err - expected) < 1e-12 && s.err > 0.002 && s.err < 0.004, [s.err, expected]);
   t.check('E measErr needs 20 readings, and ignores a sensor with none', s.tooFew === null && s.blk === null, [s.tooFew, s.blk]);
   t.check('E the trend of that slope is "warming" at about 0.6 °C/min (matches an independent calculation)', s.trend.word === 'warming' && Math.abs(s.trend.rate - slope30 * 60) < 1e-9 && Math.abs(s.trend.rate - 0.6) < 0.02, [s.trend, slope30 * 60]);
@@ -916,12 +943,11 @@ test('layout', async t => {
     const inView = r => r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && r.w > 0;
     const tiles = ['oilTile', 'blkTile', 'heatTile'].map(rect);
     const out = { w: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth, rows: document.querySelectorAll('#matchBody tr').length,
-      top: inView(rect('powerBtn')) && inView(rect('matchBtn')), tiles: tiles.map(r => Math.round(r.top)), tileW: tiles.map(r => Math.round(r.w)),
+      top: inView(rect('powerBtn')), tiles: tiles.map(r => Math.round(r.top)), tileW: tiles.map(r => Math.round(r.w)),
       wide: Array.from(document.querySelectorAll('.card')).filter(c => c.scrollWidth > c.clientWidth + 1 && __kit.shown(c)).length,
       hero: document.querySelector('#oilTile .value').scrollWidth <= __kit.$('oilTile').clientWidth };
     scrollTo(0, document.documentElement.scrollHeight);
     out.scrolled = scrollY > 0;
-    out.bottom = inView(rect('powerBtn')) && inView(rect('matchBtn'));
     scrollTo(0, 0);
     return out;
   });
@@ -932,7 +958,7 @@ test('layout', async t => {
     sizes[w] = await measure();
   }
   for (const w of [1380, 800]) {
-    t.check(`E at ${w}×900 the heater and Match buttons are in the first screen, and still there after scrolling to the bottom`, sizes[w].top && sizes[w].scrolled && sizes[w].bottom, sizes[w]);
+    t.check(`E at ${w}×900 the heater button is in the first screen`, sizes[w].top, sizes[w]);
   }
   for (const w of [1380, 1024, 800]) {
     t.check(`E at ${w} px wide nothing sticks out sideways, with two matches in the table`, sizes[w].overflow <= 0 && sizes[w].rows === 2 && sizes[w].wide === 0 && sizes[w].hero, sizes[w]);
