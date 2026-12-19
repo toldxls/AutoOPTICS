@@ -4,6 +4,8 @@
 import { test, BUILT_IN } from './harness.mjs';
 
 const OIL = { nRef: 1.7, tRef: 25, dndt: -0.00068 };
+const READINGS_HEAD = 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C'
+  + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm';
 const seedOil = `localStorage.setItem('autooptics.oil.v1', ${JSON.stringify(JSON.stringify(OIL))});`;
 
 test('first look', async t => {
@@ -574,10 +576,9 @@ test('matches', async t => {
     out.first = { n: D.matches[0].n, done: __kit.text('matchDone'), flash: __kit.$('matchBtn').classList.contains('flash'), cell: document.querySelector('#matchBody tr td:nth-child(7)').textContent };
     await __kit.go(700);
     out.flashGone = !__kit.$('matchBtn').classList.contains('flash');
-    __kit.type('nRef', '1.7'); __kit.type('tRef', '25'); __kit.type('dndt', '0.00068');
+    __kit.change('nRef', '1.7'); __kit.change('tRef', '25'); __kit.change('dndt', '0.00068');
     out.signWarn = [__kit.shown('dndtWarn'), __kit.text('dndtWarn'), getComputedStyle(__kit.$('dndtWarn')).color !== getComputedStyle(__kit.$('nErr')).color];
-    __kit.type('dndt', '-0.00068');
-    __kit.$('dndt').blur();
+    __kit.change('dndt', '-0.00068');
     out.signOk = __kit.shown('dndtWarn');
     out.fill = [__kit.shown('matchFillBtn'), __kit.text('matchFillBtn')];
     __kit.click('matchFillBtn');
@@ -668,7 +669,7 @@ test('calibrating the oil sensor on gallium', async t => {
   const s = await p.fn(async () => {
     const out = {}, D = AUTOOPTICS.dev, K = __kit.board.knobs;
     const tile = () => __kit.text('oilVal');
-    __kit.type('nRef', '1.7'); __kit.type('tRef', '25'); __kit.type('dndt', '-0.00068'); __kit.$('dndt').blur();
+    __kit.change('nRef', '1.7'); __kit.change('tRef', '25'); __kit.change('dndt', '-0.00068');
     K.fixOil = 29.64;                                     // the sensor reads 0.1246 low at the melt
     await __kit.go(70000);
     out.start = { btn: __kit.$('calGaBtn').disabled, note: __kit.text('calNote'), box: __kit.$('calOil').value, tile: tile(), index: __kit.text('nNow'), open: __kit.$('calBox').open };
@@ -688,7 +689,7 @@ test('calibrating the oil sensor on gallium', async t => {
     await __kit.go(70000);
     out.after = { oil: D.latest.oil, raw: D.latest.oilRaw, tile: __kit.text('oilVal'), index: __kit.text('nNow'), note: __kit.text('calNote'), box: __kit.$('calOil').value };
     out.calErr = [D.calErrAt(29.7646), D.calErrAt(24.7646)];
-    out.csv = D.csvText(D.samples.slice(-1)).split('\n')[1].split(',').pop();
+    out.csv = D.csvText(D.samples.slice(-1)).split('\n')[1].split(',')[14];
     __kit.click('matchBtn'); await __kit.go(100);
     out.match = { corr: D.matches[0].corr, calC: D.matches[0].calC, cell: document.querySelector('#matchBody tr td:nth-child(7)').textContent };
     // Far from the melt: refused.
@@ -713,7 +714,7 @@ test('calibrating the oil sensor on gallium', async t => {
   t.check('B the note says where it came from, and the box shows it', /^Set from gallium on .+\. It is added to every oil reading from the stage\.$/.test(g.after.note) && g.after.box === '0.1246', g.after);
   t.check('B a corrected sensor is taken as good to 0.03 °C at the melt and 0.06 °C five degrees away', Math.abs(g.calErr[0] - 0.03) < 1e-9 && Math.abs(g.calErr[1] - Math.hypot(0.03, 0.05)) < 1e-9, g.calErr);
   t.check('B so the index is quoted to the fifth decimal near the melt, where it was to the fourth before', /^1\.69\d{2}\(\d\)$/.test(s.start.index) && /^1\.69\d{3}\(\d\)$/.test(g.after.index), [s.start.index, g.after.index]);
-  t.check('B readings and matches both record the correction in use', g.csv === '0.1246' && Math.abs(g.match.corr - 0.1246) < 1e-9 && Math.abs(g.match.calC - 0.03) < 0.001 && /^1\.69\d{3}\(\d\)$/.test(g.match.cell), [g.csv, g.match]);
+  t.check('B readings and matches both record the correction in use; the match is to the fourth decimal, as closely as the eye can judge it', g.csv === '0.1246' && Math.abs(g.match.corr - 0.1246) < 1e-9 && Math.abs(g.match.calC - 0.03) < 0.001 && /^1\.69\d{2}\(\d\)$/.test(g.match.cell), [g.csv, g.match]);
   t.check('B far from 29.76 °C it is refused and nothing changes', Math.abs(g.far.corr - 0.1246) < 0.001 && /^The oil sensor reads 24\.\d\d °C, too far from gallium’s 29\.76 °C for this to be the melt, so nothing was changed\.$/.test(g.far.hint), g.far);
   t.check('B a correction can be typed in, within ±2 °C', g.typed.corr === 0.2 && g.typed.how === 'typed' && /^Typed in on /.test(g.typed.note) && g.tooBig.corr === 0.2 && g.tooBig.box === '0.2', [g.typed, g.tooBig]);
   t.check('B typing 0 removes it: readings are raw again and the sensor is back to ±0.26 °C', g.removed.corr === 0 && g.removed.at === null && g.removed.oil === g.removed.raw && g.removed.calErr === 0.26 && /^No correction yet/.test(g.removed.note), g.removed);
@@ -808,19 +809,26 @@ test('match summary and saving', async t => {
     out.afterTwo = { left: D.matches.length, label: __kit.text('matchClearBtn'), disabled: __kit.$('matchClearBtn').disabled, stored: localStorage.getItem('autooptics.matches.v1'), table: __kit.shown('matchWrap') };
     return out;
   });
-  // Each mean carries the sensor's accuracy (0.26 °C × 0.00068 = 0.00018), so it is good to the fourth decimal;
-  // the difference between two directions in the same oil keeps only the scatter.
-  t.check('28 summary line: "Grain 1, 589 nm: ω 1.7009(2), mean of 2 · ε 1.7008(2), mean of 2 · birefringence ε − ω 0.0000(1), sign not resolved"',
-    s.summary[0] === 'Grain 1, 589 nm: ω 1.7009(2), mean of 2 · ε 1.7008(2), mean of 2 · birefringence ε − ω 0.0000(1), sign not resolved', s.summary[0]);
-  t.check('28 with α and γ present the birefringence is γ − α, to five decimals because the oil and sensor errors cancel',
-    s.summary[1].startsWith('Grain 2, 589 nm: α 1.6512(2) · γ 1.6601(2) · β 1.6555(2) · birefringence γ − α 0.00890(2)'), s.summary[1]);
-  t.check('28 with α, β and γ it gives 2V and the optic sign: "2V 88.3(2)°, positive"', s.summary[1].endsWith(' · 2V 88.3(2)°, positive'), s.summary[1]);
-  t.check('28 otherwise it is the larger minus the smaller', /birefringence n1 − n2 0\.01000\(2\)$/.test(s.summary[2]), s.summary[2]);
+  // Each mean carries the sensor's accuracy (0.26 °C × 0.00068 = 0.00018) and how closely a match can be judged
+  // by eye (0.0002 each, so 0.00014 for a mean of two). The difference between two directions in the same oil
+  // loses the sensor's accuracy but keeps the judging: two single matches cannot give a fifth decimal.
+  t.check('28 summary line: "Grain 1, 589 nm: ω 1.7009(3), mean of 2, none while cooling · ε 1.7008(3), mean of 2, none while cooling · birefringence ε − ω 0.0000(3), sign not resolved"',
+    s.summary[0] === 'Grain 1, 589 nm: ω 1.7009(3), mean of 2, none while cooling · ε 1.7008(3), mean of 2, none while cooling · birefringence ε − ω 0.0000(3), sign not resolved', s.summary[0]);
+  t.check('28 with α and γ present the birefringence is γ − α, and from single matches it is good to the fourth decimal only',
+    s.summary[1].startsWith('Grain 2, 589 nm: α 1.6512(3) · γ 1.6601(3) · β 1.6555(3) · birefringence γ − α 0.0089(3)'), s.summary[1]);
+  t.check('28 with α, β and γ it gives 2V, and does not call the sign when 2V is within its uncertainty of 90°: "2V 88(4)°, sign not resolved"', s.summary[1].endsWith(' · 2V 88(4)°, sign not resolved'), s.summary[1]);
+  t.check('28 otherwise it is the larger minus the smaller', /birefringence n1 − n2 0\.0100\(3\)$/.test(s.summary[2]), s.summary[2]);
+  // The same matches with the judging figure set to 0 give what the screen gave before it had one.
+  const p0 = await t.open({ kit: { granted: false }, before: `localStorage.setItem('autooptics.prefs.v1', '{"judge":0}'); localStorage.setItem('autooptics.matches.v1', ${JSON.stringify(JSON.stringify(seeded))});` });
+  const z = await p0.fn(async () => { await __kit.go(1000); return Array.from(document.querySelectorAll('#matchSummary div')).map(d => d.textContent); });
+  t.check('28 with "A match is judged to ±" set to 0 the old figures come back: 0.00890(2), 2V 88.3(2)°, positive',
+    z[0] === 'Grain 1, 589 nm: ω 1.7009(2), mean of 2, none while cooling · ε 1.7008(2), mean of 2, none while cooling · birefringence ε − ω 0.0000(1), sign not resolved'
+    && z[1] === 'Grain 2, 589 nm: α 1.6512(2) · γ 1.6601(2) · β 1.6555(2) · birefringence γ − α 0.00890(2) · 2V 88.3(2)°, positive', z);
   t.check('28 a grain with a single match adds no summary line', s.summary.length === 3 && s.rows === 12, s.summary);
   t.check('17 CSV cells: text starting with = + - @ tab or CR gets a leading apostrophe; commas and quotes are quoted',
     JSON.stringify(s.cells) === JSON.stringify(["'=1+1", "'+1", "'-1", "'@a", "'\tx", "\"'\rx\"", 'plain', '"a,b"', '"say ""x"""', '', '', '5', 'man']), s.cells);
   const row = s.csv.find(l => l.startsWith('11,'));
-  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.000680,"said ""hi"", twice",stage,,,0.0000`, row);
+  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.000680,"said ""hi"", twice",stage,,,0.0000,,0.00020,,,`, row);
   t.check('17 the saved file is that text, named autooptics_matches_…csv', s.saved && /^autooptics_matches_\d{8}_\d{6}\.csv$/.test(s.saved.name) && s.saved.text === s.csv.join('\n'), s.saved && s.saved.name);
   t.check('7 the first click on "Clear matches" only arms it, even right after loading', s.afterOne.left === 12 && s.afterOne.label === 'Click again to clear', s.afterOne);
   t.check('7 left alone for 4 s it goes back to "Clear matches"', s.lapsed.left === 12 && s.lapsed.label === 'Clear matches', s.lapsed);
@@ -957,7 +965,7 @@ test('recording and deleting readings', async t => {
   t.check('8 starting the simulator while recording is refused, with a hint', s.simRefused.status === 'Not connected' && /^Stop the recording first/.test(s.simRefused.hint) && s.simRefused.kept, s.simRefused);
   t.check('8 connecting the board over a simulator recording is refused too', s.boardRefused.status === 'Not connected' && /^Stop the recording first/.test(s.boardRefused.hint) && s.boardRefused.opens === 0, s.boardRefused);
   t.check('8 stopping saves the 20 recorded readings as CSV', s.saved && /^autooptics_\d{8}_\d{6}\.csv$/.test(s.saved.name) && s.saved.lines.length === 21
-    && s.saved.lines[0] === 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C' && /,off,0,/.test(s.saved.lines[1]), s.saved && s.saved.lines.slice(0, 2));
+    && s.saved.lines[0] === READINGS_HEAD && /,off,0,/.test(s.saved.lines[1]), s.saved && s.saved.lines.slice(0, 2));
   t.check('8 simulator readings are cleared automatically when the real board connects', /^Connected/.test(s.board.status) && s.board.n <= 4 && s.board.x0 === 0 && !/simulator/.test(s.board.buf) && /simulator/.test(s.recording.buf), s.board);
   t.check('8 "Delete readings" needs two clicks', s.del1.n > 0 && s.del1.label === 'Click again to delete' && s.del2.n === 0 && s.del2.label === 'Delete readings' && s.del2.empty, [s.del1, s.del2]);
   t.check('8 after deleting, new readings start a fresh plot at zero', s.refilled.n >= 2 && s.refilled.x0 === 0, s.refilled);
@@ -1032,7 +1040,7 @@ test('numbers', async t => {
   t.check('16 axis labels: 5:00 under an hour; 1h05, 0h55, 1h05:30, 10h00 once the axis passes an hour', s.axis.join() === '5:00,1:05,1h05,0h55,1h05:30,10h00', s.axis);
   t.check('16 on the plot, every label switches to the 1h05 form once any tick is past an hour', s.ticks5.length >= 3 && s.ticks5.every(x => /^1h\d\d$/.test(x))
     && s.ticksAll.length >= 3 && s.ticksAll.every(x => /^\dh\d\d$/.test(x)) && s.ticksAll.some(x => x.startsWith('0h')), [s.ticks5, s.ticksAll]);
-  t.check('22 CSV column names are unchanged (still "duty")', s.csv[0] === 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C', s.csv[0]);
+  t.check('22 CSV column names are unchanged (still "duty"), with the new ones after them', s.csv[0] === READINGS_HEAD, s.csv[0]);
   t.check('23 the heater-power plot is about 90 px tall', s.chartH[0] === 320 && s.chartH[1] === 90, s.chartH);
 });
 
@@ -1138,4 +1146,286 @@ test('tooltips', async t => {
   t.check('32 every button, field, menu, link, tile and plot heading has a hover tip while disconnected', s.idle.length === 0, s.idle);
   t.check('32 and while running, with a match in the table and a fault showing', s.running.length === 0 && s.count > 60, s.running);
   t.check('32 every tip is a finished sentence', s.sentences.length === 0, s.sentences);
+});
+
+test('how sure a match is', async t => {
+  const mk = (id, grain, dir, n, extra) => Object.assign({ id, time: `2026-01-02T03:04:${String(id).padStart(2, '0')}.000Z`, grain, dir, wave: '589', note: '',
+    oil: 24.5, oilErr: 0.01, blk: 25, sp: 25, n, nErr: 0.00027, nRand: 0.0000068, nTol: null, nJudge: 0.0002, calC: 0.26,
+    approach: 'warming', rate: 0.05, nRef: 1.7, tRef: 25, dndt: -0.00068, x: 10, plot: 'old' }, extra || {});
+  const cool = { approach: 'cooling', rate: -0.05 };
+  const seeded = [
+    mk(1, '1', 'ω', 1.7010), mk(2, '1', 'ω', 1.7010), mk(3, '1', 'ω', 1.7010), mk(4, '1', 'ω', 1.7006, cool),
+    mk(5, '1', 'ε', 1.7100), mk(6, '1', 'ε', 1.7096, cool),
+    mk(7, '2', 'ω', 1.7010), mk(8, '2', 'ω', 1.7010),
+    mk(9, '2', 'ω', 1.8000, { sim: true }), mk(10, '2', 'ω', 1.8000, { sim: true }),
+    mk(11, '3', 'n', 1.7300, { wave: '486' }), mk(12, '3', 'n', 1.7302, { wave: '486' }),      // saved by an older version: an index it should not have
+  ];
+  const p = await t.open({ kit: { granted: true }, before: seedOil + `localStorage.setItem('autooptics.matches.v1', ${JSON.stringify(JSON.stringify(seeded))});` });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    await __kit.go(25000);
+    out.summary = Array.from(document.querySelectorAll('#matchSummary div')).map(d => d.textContent);
+    const g = D.groupStats('ω', D.matches.filter(m => m.grain === '1' && m.dir === 'ω'));
+    out.balanced = { mean: g.mean, rand: g.rand, missing: g.missing };
+    // Four matches, two each way, halve what one match can claim.
+    const four = D.groupStats('ω', [1.7010, 1.7010, 1.7006, 1.7006].map((n, i) => ({ n, nRand: 0, nJudge: 0.0002, approach: i < 2 ? 'warming' : 'cooling' })));
+    out.four = four.rand;
+    // Matches that disagree by more than the eye should allow: the scatter is believed, not the figure.
+    const wild = D.groupStats('ω', [1.7000, 1.7020, 1.7040].map(n => ({ n, nRand: 0, nJudge: 0.0002, approach: 'steady' })));
+    out.wild = wild.rand;
+
+    // A new match carries the judging figure, and what made it.
+    __kit.click('matchBtn'); await __kit.go(100);
+    const m1 = D.matches[D.matches.length - 1];
+    out.fresh = { n: m1.n, nErr: m1.nErr, nRand: m1.nRand, nJudge: m1.nJudge, wRef: m1.wRef, fw: m1.fw, scr: m1.scr };
+
+    // Light of another colour than the oil's index is for.
+    __kit.change('mWave', '486');
+    out.hint486 = __kit.text('matchHint');
+    __kit.click('matchBtn'); await __kit.go(100);
+    const m2 = D.matches[D.matches.length - 1];
+    out.other = { n: m2.n, wave: m2.wave, oil: m2.oil, done: __kit.text('matchDone'), fill: __kit.shown('matchFillBtn') };
+    __kit.change('wRef', '486');                         // the oil's numbers for 486 nm typed in later
+    out.fillNow = [__kit.shown('matchFillBtn'), __kit.text('matchFillBtn')];
+    __kit.change('wRef', '589'); __kit.change('mWave', '589.3');
+    out.hint5893 = __kit.text('matchHint');
+    __kit.change('mWave', '589');
+
+    // A number still being typed is not used.
+    const before = D.samples.length;
+    __kit.type('nRef', '1.');
+    await __kit.go(3000);
+    out.typing = { oil: D.oil.nRef, stored: JSON.parse(localStorage.getItem('autooptics.oil.v1')).nRef, n: D.latest.n, more: D.samples.length > before };
+    __kit.change('nRef', '1.705');
+    await __kit.go(2000);
+    out.typed = { oil: D.oil.nRef, n: D.latest.n, was: D.samples[before].meta.nRef, now: D.latest.meta.nRef };
+    const rows = D.csvText([D.samples[before], D.latest]).split('\n');
+    out.csv = [rows[0] === undefined ? '' : rows[0].split(',').slice(15).join(','), rows[1].split(',').slice(15).join(','), rows[2].split(',').slice(15).join(',')];
+
+    // Numbers that cannot be right.
+    const state = () => ({ warn: __kit.shown('dndtWarn') ? __kit.text('dndtWarn') : '', now: __kit.text('nNow'), tile: __kit.shown('oilIdxRow'), why: __kit.text('nErr'), hint: __kit.text('matchHint') });
+    __kit.change('dndt', '-0.0068'); out.slip = state();
+    __kit.change('dndt', '-6.8'); out.units = state();
+    __kit.change('dndt', '-0.00068'); out.right = state();
+    __kit.change('nRef', '17'); out.index = state();
+    __kit.change('nRef', '1.705');
+    __kit.change('nTol', '2'); out.tol = state();
+    __kit.change('nTol', '0.0002');
+
+    // The figure is a preference.
+    document.querySelector('#viewSeg [data-view=prefs]').click();
+    out.pref = { value: __kit.$('prefJudge').value, tip: __kit.$('prefJudge').closest('.field').title };
+    __kit.change('prefJudge', '0.0005');
+    document.querySelector('#viewSeg [data-view=stage]').click();
+    __kit.click('matchBtn'); await __kit.go(100);
+    const m3 = D.matches[D.matches.length - 1];
+    out.looser = { nJudge: m3.nJudge, nErr: m3.nErr, kept: m1.nJudge, saved: D.prefs.judge };
+    return out;
+  });
+  t.check('G three warming matches and one cooling are balanced: the mean is 1.7008, not 1.7009', Math.abs(s.balanced.mean - 1.7008) < 1e-9 && s.balanced.missing === '', s.balanced);
+  t.check('G "Grain 1, 589 nm: ω 1.7008(3), mean of 4 · ε 1.7098(3), mean of 2 · birefringence ε − ω 0.0090(2), positive"',
+    s.summary[0] === 'Grain 1, 589 nm: ω 1.7008(3), mean of 4 · ε 1.7098(3), mean of 2 · birefringence ε − ω 0.0090(2), positive', s.summary[0]);
+  t.check('G a mean from one side only says so: "…mean of 2, none while cooling"', s.summary[1] === 'Grain 2, 589 nm: ω 1.7010(3), mean of 2, none while cooling', s.summary[1]);
+  t.check('G simulator matches are kept out of it, on a line of their own marked "(simulated)"', s.summary[2] === 'Grain 2, 589 nm (simulated): ω 1.8000(3), mean of 2, none while cooling', s.summary[2]);
+  t.check('G matches in light the oil’s index is not for are left out of the optical values', s.summary.length === 3, s.summary);
+  t.check('G two matches each way halve what one can claim (0.0002 → 0.0001)', Math.abs(s.four - 0.0001) < 1e-9, s.four);
+  t.check('G matches that scatter more than that are believed over the figure', Math.abs(s.wild - 0.002 / Math.sqrt(3)) < 1e-9, s.wild);
+  t.check('G a new match records how closely it was judged, and its index is never quoted closer than that',
+    s.fresh.nJudge === 0.0002 && s.fresh.nErr > 0.0002 && s.fresh.nRand < 0.0001 && s.fresh.wRef === 589 && s.fresh.fw === '0.9.9-test' && s.fresh.scr === BUILT_IN, s.fresh);
+  t.check('G at 486 nm with an oil index for 589 nm the hint says only the temperature will be saved',
+    s.hint486 === 'Press M the moment the grain’s outline disappears. The oil’s index is for 589 nm light, not 486 nm, so only the temperature will be saved.', s.hint486);
+  t.check('G and that is what is saved: no index', s.other.n === null && s.other.wave === '486' && typeof s.other.oil === 'number' && /^Match \d+ saved: \d\d\.\d\d\(\d+\) °C$/.test(s.other.done) && !s.other.fill, s.other);
+  t.check('G once the oil’s numbers for 486 nm are in, that match can be worked out', s.fillNow[0] && s.fillNow[1] === 'Work out the index for 1 earlier match', s.fillNow);
+  t.check('G 589.3 counts as the same light as 589', s.hint5893 === 'Press M the moment the grain’s outline disappears.', s.hint5893);
+  t.check('G a number still being typed is not used: readings keep the index from the last finished one', s.typing.oil === 1.7 && s.typing.stored === 1.7 && s.typing.more && Math.abs(s.typing.n - 1.7) < 0.01, s.typing);
+  t.check('G finishing the box takes it up, and each reading keeps the numbers it was worked out with', s.typed.oil === 1.705 && Math.abs(s.typed.n - 1.705) < 0.01 && s.typed.was === 1.7 && s.typed.now === 1.705, s.typed);
+  t.check('G the readings file says how each row was made: gains, cutoff, versions and the oil’s numbers',
+    s.csv[0] === 'kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm'
+    && s.csv[1] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589` && s.csv[2] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.705,25,-0.00068,589`, s.csv);
+  t.check('G a slipped decimal point in the change per °C is caught, and no index is shown',
+    s.slip.warn === 'Check the change per °C: oils change by about 0.0003 to 0.001. For −6.8 × 10⁻⁴, type −0.00068.' && s.slip.now === '–' && !s.slip.tile
+    && s.slip.why === 'No index is worked out until the number above is put right.'
+    && s.slip.hint === 'Press M the moment the grain’s outline disappears. One of the oil’s numbers needs checking, so only the temperature will be saved.', s.slip);
+  t.check('G so is the coefficient typed without its 10⁻⁴', s.units.warn === s.slip.warn && s.units.now === '–', s.units);
+  t.check('G put right, the index comes back', s.right.warn === '' && /^1\.70\d{2}\(\d\)$/.test(s.right.now) && s.right.tile, s.right);
+  t.check('G an impossible index and an impossible ± are caught too', s.index.warn === 'Check the index: immersion oils are between about 1.3 and 2.3.' && s.index.now === '–'
+    && s.tol.warn === 'Check the ± from the bottle. It’s usually 0.0002 to 0.0005.' && s.tol.now === '–', [s.index, s.tol]);
+  t.check('G "A match is judged to ±" is under Preferences, 0.0002 to begin with, with a tip', s.pref.value === '0.0002' && s.pref.tip === 'How closely you can judge a match by eye, as a difference in index.', s.pref);
+  t.check('G changing it applies to matches from then on, not to earlier ones', s.looser.nJudge === 0.0005 && s.looser.nErr > 0.0005 && s.looser.kept === 0.0002 && s.looser.saved === 0.0005, s.looser);
+});
+
+test('loading matches back from a file', async t => {
+  const mk = (id, sec, grain, dir, n, extra) => Object.assign({ id, time: `2026-01-02T03:04:${sec}.000Z`, grain, dir, wave: '589', note: '',
+    oil: 24.5123, oilErr: 0.0123, blk: 25.01, sp: 25, n, nErr: 0.00027, nRand: 0.0000084, nTol: 0.0002, nJudge: 0.0003, calC: 0.031, corr: 0.12,
+    approach: 'cooling', rate: -0.05, nRef: 1.7, tRef: 25, wRef: 589, dndt: -0.00068, fw: '0.3.1', scr: '0.6.0', x: 10, plot: 'old' }, extra || {});
+  const seeded = [
+    mk(3, '05', '1', 'ω', 1.700331), mk(4, '06', '=1+1', '-a', 1.7004, { note: 'said "hi", twice' }),
+    mk(9, '07', '2', 'n', null, { wave: '486', sim: true, approach: 'steady', rate: 0 }),
+  ];
+  const p = await t.open({ kit: { granted: false }, before: `localStorage.setItem('autooptics.matches.v1', ${JSON.stringify(JSON.stringify(seeded))});` });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    await __kit.go(500);
+    const csv = D.matchesCsv();
+    out.head = csv.split('\n')[0].split(',').slice(-5).join(',');
+    out.button = [__kit.shown('matchLoadBtn'), __kit.text('matchLoadBtn'), __kit.$('matchLoadBtn').disabled, __kit.$('matchLoadBtn').title];
+    const before = JSON.parse(JSON.stringify(D.matches));
+    __kit.click('matchClearBtn'); __kit.click('matchClearBtn');
+    out.cleared = D.matches.length;
+
+    // Through the file chooser, as a person would.
+    const give = (text, name) => {
+      const dt = new DataTransfer(); dt.items.add(new File([text], name, { type: 'text/csv' }));
+      __kit.$('matchFile').files = dt.files;
+      __kit.$('matchFile').dispatchEvent(new Event('change', { bubbles: true }));
+      return __kit.settle(80);
+    };
+    await give(csv, 'my matches.csv');
+    out.loaded = { n: D.matches.length, hint: __kit.text('hint'), rows: document.querySelectorAll('#matchBody tr').length, stored: JSON.parse(localStorage.getItem('autooptics.matches.v1')).length };
+    const close = (a, b, tol) => (a === null || a === undefined) ? (b === null || b === undefined) : Math.abs(a - b) <= tol;
+    out.same = before.map((m, i) => { const g = D.matches[i];
+      return g && g.id === m.id && g.time === m.time && g.grain === m.grain && g.dir === m.dir && g.wave === m.wave && g.note === m.note && g.approach === m.approach && !!g.sim === !!m.sim
+        && close(g.oil, m.oil, 1e-4) && close(g.oilErr, m.oilErr, 1e-4) && close(g.n, m.n, 1e-6) && close(g.nErr, m.nErr, 1e-6) && close(g.nRand, m.nRand, 1e-6)
+        && close(g.nTol, m.nTol, 1e-5) && close(g.nJudge, m.nJudge, 1e-5) && close(g.calC, m.calC, 1e-4) && close(g.corr, m.corr, 1e-4) && close(g.wRef, m.wRef, 0.1)
+        && close(g.nRef, m.nRef, 1e-5) && close(g.dndt, m.dndt, 1e-6) && g.fw === m.fw && g.scr === m.scr; });
+    out.next = (() => { const before = D.matches.length; return before; })();
+
+    await give(csv, 'my matches.csv');
+    out.again = { n: D.matches.length, hint: __kit.text('hint') };
+
+    // One of them deleted here, then the file loaded: only that one comes back, with its old number.
+    document.querySelector('#matchBody tr:last-child button').click();          // the oldest, match 3
+    out.minus = D.matches.map(m => m.id);
+    await give(csv, 'my matches.csv');
+    out.back = { ids: D.matches.map(m => m.id), hint: __kit.text('hint') };
+
+    // A file saved by an older version: fewer columns, no judging figure.
+    const old = 'number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance,oil_correction_C\r\n'
+      + '4,2025-11-30T10:00:00.000Z,7,γ,589,24.0000,0.0100,1.660000,0.000180,warming,0.050,25.0000,25.000,1.65000,25.00,-0.000680,"a, b",stage,0.000007,,0.0000\r\n';
+    await give(old, 'old.csv');
+    const o = D.matches[0];
+    out.old = { n: D.matches.length, first: o.grain, id: o.id, nJudge: o.nJudge, nErr: o.nErr, note: o.note, hint: __kit.text('hint') };
+
+    await give('iso_time,elapsed_s,board_s,oil_C\n2026-01-01T00:00:00.000Z,1,1,22\n', 'readings.csv');
+    out.wrong = { n: D.matches.length, hint: __kit.text('hint') };
+    out.parse = D.parseCsv('a,"b,""c""\nd",\r\n\r\n1,,3\n');
+    return out;
+  });
+  t.check('H the matches file has what it takes to load it back: its last columns are sensor_accuracy_C … screen', s.head === 'sensor_accuracy_C,match_judgement,oil_label_light_nm,firmware,screen', s.head);
+  t.check('H "Load matches from a file" is always there, with a tip', s.button[0] && s.button[1] === 'Load matches from a file' && !s.button[2]
+    && s.button[3] === 'Add the matches from a matches file saved earlier. Ones already here are skipped.', s.button);
+  t.check('H after clearing, loading the saved file brings all three back: "Loaded 3 matches from my matches.csv."',
+    s.cleared === 0 && s.loaded.n === 3 && s.loaded.rows === 3 && s.loaded.stored === 3 && s.loaded.hint.startsWith('Loaded 3 matches from my matches.csv.'), [s.cleared, s.loaded]);
+  t.check('H every field comes back as it was saved, numbers, text with commas and quotes, and "=1+1" without its apostrophe', s.same.length === 3 && s.same.every(Boolean), s.same);
+  t.check('H the file also says which sensor correction they were made with, and the screen passes that on',
+    /They were made with an oil sensor correction of \+0\.12 °C\. None is set here now: if it’s the same sensor, type it in under Calibrate the oil sensor\.$/.test(s.loaded.hint), s.loaded.hint);
+  t.check('H loading the same file again adds nothing: "All 3 of those matches are already here."', s.again.n === 3 && s.again.hint === 'All 3 of those matches are already here.', s.again);
+  t.check('H only a missing one is added, and it keeps its number', JSON.stringify(s.minus) === '[4,9]' && JSON.stringify(s.back.ids) === '[3,4,9]'
+    && s.back.hint.startsWith('Loaded 1 match from my matches.csv. The other 2 were already here.'), [s.minus, s.back]);
+  t.check('H a file from an older version loads; its match gets the judging figure in use, a free number, and its place in time',
+    s.old.n === 4 && s.old.first === '7' && s.old.id === 10 && s.old.nJudge === 0.0002 && Math.abs(s.old.nErr - Math.hypot(0.00018, 0.0002)) < 1e-9 && s.old.note === 'a, b', s.old);
+  t.check('H a readings file is turned away: "That isn’t a matches file saved by this screen, so nothing was loaded."',
+    s.wrong.n === 4 && s.wrong.hint === 'That isn’t a matches file saved by this screen, so nothing was loaded.', s.wrong);
+  t.check('H the file reader copes with quotes, commas and line breaks inside a cell, and with blank lines', JSON.stringify(s.parse) === JSON.stringify([['a', 'b,"c"\nd', ''], ['1', '', '3']]), s.parse);
+});
+
+test('readings are kept when the screen is closed', async t => {
+  const rowsStored = `new Promise(done => { const r = indexedDB.open('autooptics.readings'); r.onsuccess = () => { const g = r.result.transaction('chunks').objectStore('chunks').getAll();
+    g.onsuccess = () => { r.result.close(); done(g.result.reduce((a, c) => a + c.rows.length, 0)); }; }; })`;
+  // Served from this computer, as the Mac launcher does. KEPT_FROM_FILE=1 opens it from a file instead, as on Windows.
+  const p = await t.open({ viaServer: !process.env.KEPT_FROM_FILE, kit: { granted: true, journal: true }, before: seedOil });
+  const a = await p.fn(async rowsStored => {
+    const out = {}, D = AUTOOPTICS.dev;
+    await __kit.go(12500);
+    __kit.click('recBtn');
+    await __kit.go(13200);
+    __kit.click('matchBtn');
+    await __kit.go(300);
+    await __kit.settle(250);
+    const last = D.samples[D.samples.length - 1];
+    out.n = D.samples.length; out.kept = D.kept; out.buf = __kit.text('bufInfo'); out.lastX = last.x; out.lastQ = last.q;
+    out.recQ = +localStorage.getItem('autooptics.rec.v1');
+    out.rings = document.querySelectorAll('#tempChart circle[r="6"]').length;
+    out.stored = await eval(rowsStored);                 // what is on disk now, with the window still open
+    __kit.setDateOffset(120000);                         // the next start is two minutes later
+    return out;
+  }, rowsStored);
+  await p.load();
+  const b = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    out.n0 = D.samples.length; out.kept = D.kept; out.log = __kit.logText(); out.rec = [__kit.text('recBtn'), __kit.text('recInfo')];
+    out.from = D.samples.length ? D.samples[0].q : null;
+    await __kit.go(6200);
+    const old = D.samples[out.n0 - 1], fresh = D.samples[out.n0], last = D.samples[D.samples.length - 1];
+    out.n1 = D.samples.length; out.status = __kit.text('statusText'); out.buf = __kit.text('bufInfo');
+    out.join = { gap: fresh.x - old.x, segs: [old.seg, fresh.seg], q: [old.q, fresh.q], inOrder: D.samples.every((s, i) => i === 0 || (s.q === D.samples[i - 1].q + 1 && s.x > D.samples[i - 1].x)) };
+    out.rings = document.querySelectorAll('#tempChart circle[r="6"]').length;
+    document.querySelector('#rangeSeg [data-range="0"]').click();
+    out.ringsAll = document.querySelectorAll('#tempChart circle[r="6"]').length;
+    const recQ = +localStorage.getItem('autooptics.rec.v1');
+    out.want = D.samples.filter(s => s.q >= recQ).length;
+    __kit.click('recBtn');
+    await __kit.settle(80);
+    const lines = __kit.downloads[0].text.trim().split('\n');
+    out.saved = { rows: lines.length - 1, first: +lines[1].split(',')[1], last: +lines[lines.length - 1].split(',')[1], oldX: old.x, recKey: localStorage.getItem('autooptics.rec.v1'), tail: lines[1].split(',').slice(15).join(',') };
+    __kit.click('clearDataBtn'); __kit.click('clearDataBtn');
+    out.deleted = D.samples.length;
+    await __kit.settle(250);
+    return out;
+  });
+  await p.load();
+  const c = await p.fn(async rowsStored => {
+    const out = {}, D = AUTOOPTICS.dev;
+    out.n0 = D.samples.length; out.rec = __kit.text('recBtn'); out.stored = await eval(rowsStored);
+    // Simulator readings are not kept.
+    __kit.click('connectBtn'); await __kit.go(400);
+    __kit.click('simBtn'); __kit.click('simBtn'); await __kit.go(200);
+    D.link.step(45);
+    await __kit.settle(250);
+    out.sim = { n: D.samples.length, status: __kit.text('statusText'), buf: __kit.text('bufInfo'), stored: await eval(rowsStored) };
+    return out;
+  }, rowsStored);
+  await p.load();
+  const d = await p.fn(async rowsStored => {
+    const out = {}, D = AUTOOPTICS.dev;
+    out.n0 = D.samples.length;
+    await __kit.go(25300);
+    await __kit.settle(250);
+    out.n = D.samples.length; out.stored = await eval(rowsStored);
+    __kit.setDateOffset(120000 + 25 * 3600e3);           // the next start is more than a day later; readings are kept for 24 hours
+    return out;
+  }, rowsStored);
+  await p.load();
+  const e = await p.fn(async rowsStored => {
+    const D = AUTOOPTICS.dev, n0 = D.samples.length;
+    await __kit.settle(250);
+    return { n0, stored: await eval(rowsStored), kept: D.kept };
+  }, rowsStored);
+
+  t.check('I closing the window with a kept recording running does not ask first', p.dialogs.length === 0, p.dialogs);
+  t.check('I readings from the stage are written to this computer as they arrive, every one', a.kept.on && a.n >= 25 && a.stored === a.n, a);
+  t.check('I the Capture box says so: "… readings kept on this computer, not yet saved to a file."', a.buf === `${a.n} readings kept on this computer, not yet saved to a file.`, a.buf);
+  t.check('I after closing and opening again they are all back, before anything new arrives', b.n0 === a.n && b.from === 1, [a.n, a.stored, b.n0]);
+  t.check('I the log says so, and that the recording is still running', b.log.some(l => l === `${b.n0} readings from last time are still here, and the recording is still running`), b.log);
+  t.check('I the recording carries on: "Stop and save" with its count', b.rec[0] === 'Stop and save' && new RegExp(`recording, ${b.n0 - (a.recQ - 1)} readings`).test(b.rec[1]), [b.rec, a.recQ]);
+  t.check('I the board reconnects and new readings follow the old ones after a gap the length of the time away', /^Connected/.test(b.status) && b.n1 > b.n0
+    && b.join.inOrder && b.join.q[1] === b.join.q[0] + 1 && b.join.segs[1] === b.join.segs[0] + 1 && b.join.gap > 60 && b.join.gap < 200, [b.status, b.n0, b.n1, b.join]);
+  t.check('I a match keeps its ring on the plot after the restart', a.rings === 1 && b.ringsAll === 1, [a.rings, b.rings, b.ringsAll]);
+  t.check('I "Stop and save" saves the whole recording, from before the restart to after it', b.saved.rows === b.want && b.saved.rows > 15 && b.saved.first < b.saved.oldX && b.saved.last > b.saved.oldX && b.saved.recKey === null, [b.want, b.saved]);
+  t.check('I each saved row says how it was made', b.saved.tail === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589`, b.saved.tail);
+  t.check('I "Delete readings" deletes the kept ones too: nothing comes back at the next start', b.deleted === 0 && c.n0 === 0 && c.stored === 0 && c.rec === 'Start recording', [b.deleted, c]);
+  t.check('I simulator readings are not kept', c.sim.n >= 45 && c.sim.status === 'Simulation, no hardware' && /in memory \(simulator\)/.test(c.sim.buf) && c.sim.stored === 0 && d.n0 === 0, [c.sim, d.n0]);
+  t.check('I readings older than "Readings kept" are dropped at the next start, from the plot and from the disk', d.n >= 25 && d.stored === d.n && e.n0 === 0 && e.stored === 0 && e.kept.on, [d, e]);
+});
+
+test('leaving while a recording would be lost', async t => {
+  const p = await t.open({ kit: { granted: false } });
+  await p.fn(async () => {
+    __kit.click('simBtn'); await __kit.go(200);
+    AUTOOPTICS.dev.link.step(20);
+    __kit.click('recBtn');
+    AUTOOPTICS.dev.link.step(5);
+  });
+  await p.load();                                       // the browser asks; the test answers "leave"
+  t.check('I a simulator recording is only in memory, so closing the window asks first', p.dialogs.length === 1 && p.dialogs[0] === 'beforeunload', p.dialogs);
 });

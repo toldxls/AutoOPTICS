@@ -188,7 +188,13 @@ export async function runAll() {
         const page = wrapPage(await chrome.newPage({ width: o.width || 1380, height: o.height || 900, dark: !!o.dark, before }));
         page.site = site; page.url = url;
         pages.push(page);
-        await page.open(url);
+        // Load (or load again) and, where the test uses the kept readings, wait
+        // in real time until the screen has read them back.
+        page.load = async () => {
+          await page.open(url);
+          if (o.kit && o.kit.journal) await page.until('window.AUTOOPTICS && AUTOOPTICS.dev && AUTOOPTICS.dev.kept.loaded');
+        };
+        await page.load();
         return page;
       },
     };

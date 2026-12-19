@@ -48,25 +48,35 @@ grain's index.
 5. Click **Match**, or press M, the moment the grain's outline disappears. The
    screen records the oil's temperature and index at that instant. Then lower
    the setpoint, let the oil cool back through the match, and click again.
-   Matches taken while heating and while cooling are averaged, which cancels
-   most of the lag between the oil and its sensor.
+   Matches taken while heating and while cooling are averaged, each side
+   counting equally however many there are of it, which cancels most of the
+   lag between the oil and its sensor. If a direction only has matches from
+   one side, the screen says so.
 6. Rotate the stage 90° to the other extinction position, change the
    direction, and do the same again. The table lists every match, and
    **Optical values** underneath gives each direction's mean index and the
    birefringence between the two. You can save the lot as a CSV.
 
 Match in yellow light at 589 nm, the wavelength the bottle's index is quoted
-for. See "The light" below for why it matters and which filter to use.
+for. See "The light" below for why it matters and which filter to use. If the
+wavelength you type for a match isn't the one the oil's index is for, the
+screen saves the temperature and no index, because the oil's index in another
+colour can be a few hundredths away.
 
 An index is shown like `1.8012(3)`: the value, then its uncertainty in the last
-digit. That bracket combines three things: the oil sensor's accuracy (a 1 % NTC
-is good to ±0.26 °C, which is about ±0.0002 of index), the tolerance printed on
-the bottle, and the noise on the reading. So an index is good to the fourth
-decimal, not the fifth. The difference between two matches made in the same oil
-is another matter: the sensor and bottle errors are the same for both and
-cancel, leaving only the noise, so a birefringence can still be good to the
-fifth decimal. How well you judge the match by eye isn't in the bracket at all;
-it shows up as scatter between repeated matches.
+digit. For the oil, that bracket combines three things: the oil sensor's
+accuracy (a 1 % NTC is good to ±0.26 °C, which is about ±0.0002 of index), the
+tolerance printed on the bottle, and the noise on the reading. A match adds a
+fourth: how closely you can tell by eye that the outline has gone, taken as
+±0.0002 unless you change it under Preferences. So an index is good to the
+fourth decimal, not the fifth.
+
+The difference between two matches made in the same oil is another matter. The
+sensor and bottle errors are the same for both and cancel, but the judging by
+eye does not, so a birefringence from one match each way is still a
+fourth-decimal number. Repeating the matches is what tightens it: four matches
+of a direction halve its share. If repeated matches scatter by more than the
+judging figure allows, the scatter is what the screen believes.
 
 ## The light
 
@@ -320,7 +330,12 @@ tells you in plain words what looks wrong.
   10 s whenever the board restarts.
 - **Capture.** Start recording, and when you stop and save you get a CSV with
   time, both temperatures and resistances, setpoint, heater power (the `duty`
-  column), mode, fault, oil index and the two measurement errors.
+  column), mode, fault, oil index and the two measurement errors. The last ten
+  columns say how each row was made: Kp, Ki, the power limit and the cutoff on
+  the board, the firmware and screen versions, and the oil's numbers the index
+  was worked out with. They're on every row because any of them can change
+  part-way through a file. A recording carries on if the screen is closed and
+  opened again, with a gap for the time it was away.
 - **Temperature error.** Temperatures are shown as `23.04(2)`: the value, then
   its standard error (one sigma) in units of the last digit. The error is the
   standard deviation of the last minute of readings about their own
@@ -331,13 +346,16 @@ tells you in plain words what looks wrong.
   during a hold. This is reading noise only; it doesn't include sensor
   calibration, and the NTC's 1 % tolerance puts the absolute scale within
   about ±0.3 °C. For a minute after a sudden change it reads high.
-- **Oil index.** Type in the index, the temperature it's quoted at, the change
-  per °C and the ± tolerance from the bottle, and the screen shows the oil's
-  index at its present temperature, along with the oil temperature you'd need
-  for a target index. The index is written like `1.8012(3)`. Its bracket
-  combines the sensor's accuracy (±0.26 °C, about ±0.0002 of index), the ± on
-  the bottle and the reading noise, which is why it has four decimals and not
-  five.
+- **Oil index.** Type in the index, the temperature and the wavelength it's
+  quoted at, the change per °C and the ± tolerance from the bottle, and the
+  screen shows the oil's index at its present temperature, along with the oil
+  temperature you'd need for a target index. The index is written like
+  `1.8012(3)`. Its bracket combines the sensor's accuracy (±0.26 °C, about
+  ±0.0002 of index), the ± on the bottle and the reading noise, which is why
+  it has four decimals and not five. A number is taken up when you finish its
+  box (Enter, or clicking away), not while you're still typing it. Numbers no
+  immersion oil could have, such as a change per °C with a slipped decimal
+  point, get a warning, and no index is shown until they're put right.
 - **Measurements.** While you watch the grain, click **Match** (or press M)
   the moment its outline disappears. The oil temperature and index at that
   instant go into the table with the grain, direction, wavelength and note you
@@ -345,20 +363,29 @@ tells you in plain words what looks wrong.
   **Optical values** works out what follows from the matches: the mean index
   for each direction, the birefringence between two directions (with the optic
   sign for ε − ω), and 2V with the optic sign once α, β and γ are all there. A
-  difference between two matches in the same oil keeps only the reading noise,
-  because the sensor and bottle errors cancel. Matches survive a restart and
-  save to their own CSV, where `index_err` is the combined uncertainty and the
-  last two columns, `index_noise` and `oil_label_tolerance`, give the parts.
+  difference between two matches in the same oil keeps the reading noise and
+  the judging by eye, because the sensor and bottle errors cancel. Matches
+  from the simulator are worked out on a line of their own and never mixed
+  with real ones. Matches survive a restart and save to their own CSV, where
+  `index_err` is the combined uncertainty and `index_noise`,
+  `oil_label_tolerance`, `sensor_accuracy_C` and `match_judgement` give the
+  parts. **Load matches from a file** reads such a CSV back in and skips the
+  matches that are already there, so a saved file is a real backup: the
+  browser's own storage is emptied if its site data is ever cleared.
 - **Heater current and watts** on the Heater tile are estimates, worked out
   from the power setting (the fraction of each second the heater is on), the
   supply's current limit and the heater resistance, both of which you set
   under Preferences. Nothing measures them: the MOSFET driver is only a switch.
 - **Preferences** (tab at the top). Light or dark theme, what the plot shows at
-  start, how many hours of readings are kept in memory, the heater estimate,
-  and updates.
-- **Memory.** Every reading since connecting is held in memory for the plot and
-  for saving, about 25 MB per day. Readings older than the chosen span (24
-  hours by default) are dropped, so the screen can be left running.
+  start, how many hours of readings are kept, how closely a match is judged by
+  eye, the heater estimate, and updates.
+- **Kept readings.** Every reading from the stage is held for the plot and for
+  saving, about 25 MB per day, and written to the browser's storage on this
+  computer as it arrives. Closing the screen, a restart or a crash therefore
+  loses nothing but the last second or so: the readings are back the next time
+  the screen opens. Readings older than the chosen span (24 hours by default)
+  are dropped, so the screen can be left running. Simulator readings are not
+  kept. **Delete readings** removes the stored ones too.
 
 ### Updates
 

@@ -77,13 +77,13 @@ export async function launch() {
   // was tried first; on Linux those sometimes lose their storage across a
   // reload, which is exactly what the update tests depend on.) So that tests
   // cannot see each other, each new tab empties the storage the first time it
-  // loads a page; tests run one at a time.
-  const FRESH = `try { if (!sessionStorage.getItem('__fresh')) { localStorage.clear(); sessionStorage.setItem('__fresh', '1'); } } catch (e) {}\n`;
+  // loads a page (the kept readings in the browser's database included); tests run one at a time.
+  const FRESH = `try { if (!sessionStorage.getItem('__fresh')) { localStorage.clear(); sessionStorage.setItem('__fresh', '1'); indexedDB.deleteDatabase('autooptics.readings'); } } catch (e) {}\n`;
   async function newPage({ width = 1380, height = 900, dark = false, before = '', clean = true } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
-    const errors = [];
+    const errors = [], dialogs = [];
     const onMessage = m => {
       if (m.sessionId !== sessionId) return;
       if (m.method === 'Runtime.exceptionThrown') {
@@ -91,6 +91,10 @@ export async function launch() {
         errors.push((d.exception && (d.exception.description || d.exception.value)) || d.text);
       } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
         errors.push('console.error: ' + m.params.args.map(a => a.value !== undefined ? a.value : a.description).join(' '));
+      } else if (m.method === 'Page.javascriptDialogOpening') {
+        // "Leave this page?" and the like would otherwise hold the page, and the test, for ever.
+        dialogs.push(m.params.type);
+        call('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
       }
     };
     listeners.add(onMessage);
@@ -101,7 +105,7 @@ export async function launch() {
     if (clean || before) await call('Page.addScriptToEvaluateOnNewDocument', { source: (clean ? FRESH : '') + before });
 
     const page = {
-      errors, call,
+      errors, dialogs, call,
       // Run an expression in the page and return its value; promises are awaited.
       async run(expression) {
         const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });

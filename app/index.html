@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.5.0';
+  var BUILT_IN = '0.6.0';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -276,7 +276,7 @@
   .field { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
   .field label { flex: 1; min-width: 96px; }
   .field .unit { color: var(--text2); width: 30px; white-space: nowrap; }
-  #nRef, #dndt, #nTol, #nTarget, #calOil { width: 128px; }
+  #nRef, #dndt, #nTol, #nTarget, #calOil, #prefJudge { width: 128px; }
   #calGaBtn { width: 100%; }
   input[type=range] { flex: 1; min-width: 120px; accent-color: var(--duty); }
   details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
@@ -451,6 +451,8 @@
       <div class="caprow" style="margin-top:10px">
         <button id="matchSaveBtn" disabled>Save matches as CSV</button>
         <button id="matchClearBtn" disabled>Clear matches</button>
+        <button id="matchLoadBtn">Load matches from a file</button>
+        <input id="matchFile" type="file" accept=".csv,text/csv" hidden>
         <button id="matchFillBtn" hidden></button>
       </div>
     </section>
@@ -501,9 +503,10 @@
         <h2>Oil index</h2>
         <div class="field" style="margin-top:0"><label for="nRef">Index on the bottle</label><input id="nRef" type="number" step="0.0001" placeholder="e.g. 1.7000"></div>
         <div class="field"><label for="tRef">measured at</label><input id="tRef" type="number" step="0.1" value="25"><span class="unit small">°C</span></div>
+        <div class="field"><label for="wRef">in light of</label><input id="wRef" type="number" step="1" value="589"><span class="unit small">nm</span></div>
         <div class="field"><label for="dndt">Change per °C</label><input id="dndt" type="number" step="0.00001" placeholder="e.g. −0.00068"><span class="unit small">/°C</span></div>
         <div class="field"><label for="nTol">± on the bottle</label><input id="nTol" type="number" step="0.0001" min="0" placeholder="e.g. 0.0002"></div>
-        <div class="warn small" id="dndtWarn" style="margin-top:6px" hidden>Check the sign: index falls as oil warms, so this should be negative, e.g. −0.00068.</div>
+        <div class="warn small" id="dndtWarn" style="margin-top:6px" role="status" aria-live="polite" hidden></div>
         <hr>
         <div class="muted small">Index of the oil now</div>
         <div class="big num" id="nNow">–</div>
@@ -556,9 +559,9 @@
           <select id="prefTheme"><option value="system">Match the computer</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
         <div class="field"><label for="prefRange">Plot shows at start</label>
           <select id="prefRange"><option value="300">Last 5 minutes</option><option value="1800">Last 30 minutes</option><option value="7200">Last 2 hours</option><option value="0">Everything</option></select></div>
-        <div class="field"><label for="prefKeep">Readings kept in memory</label>
+        <div class="field"><label for="prefKeep">Readings kept</label>
           <select id="prefKeep"><option value="6">Last 6 hours</option><option value="24">Last 24 hours</option><option value="72">Last 3 days</option><option value="168">Last 7 days</option></select></div>
-        <div class="muted small" style="margin-top:10px">Readings are held in memory for the plot and for saving, about 25 MB per day. Older ones are dropped, so a recording can’t run longer than this.</div>
+        <div class="muted small" style="margin-top:10px">Readings from the stage are kept on this computer for the plot and for saving, about 25 MB per day. They’re still there after the screen has been closed and opened again. Older ones are dropped, so a recording can’t run longer than this.</div>
       </section>
 
       <section class="card">
@@ -575,6 +578,12 @@
         <div class="field" style="margin-top:0"><label for="prefSupplyA">Supply current when on</label><input id="prefSupplyA" type="number" step="0.05" min="0" max="10"><span class="unit small">A</span></div>
         <div class="field"><label for="prefHeaterR">Heater resistance</label><input id="prefHeaterR" type="number" step="0.01" min="0" max="100"><span class="unit small">Ω</span></div>
         <div class="muted small" style="margin-top:10px">Nothing measures the heater current. The amps and watts on the Heater tile are worked out from the power setting and these two numbers. Set the current to your supply’s limit.</div>
+      </section>
+
+      <section class="card">
+        <h2>Matches</h2>
+        <div class="field" style="margin-top:0"><label for="prefJudge">A match is judged to ±</label><input id="prefJudge" type="number" step="0.0001" min="0" max="0.01"></div>
+        <div class="muted small" style="margin-top:10px">How closely you can tell, by eye, that the grain’s outline has gone, as a difference in index. It’s part of the uncertainty of every match from now on. About 0.0002 is fair for a slow ramp in single-colour light; white light is several times worse.</div>
       </section>
 
       <section class="card">
@@ -621,9 +630,11 @@ const PENDING_KEY = 'autooptics.update.pending';
 const BAD_KEY = 'autooptics.update.bad';
 const APPLIED_KEY = 'autooptics.update.applied';     // sessionStorage: version a restart was meant to bring in
 const OIL_KEY = 'autooptics.oil.v1';
-const PREF_DEFAULTS = { theme: 'system', range: 300, update: 'auto', supplyA: 0.5, heaterR: 1.27, keepHours: 24 };
+const PREF_DEFAULTS = { theme: 'system', range: 300, update: 'auto', supplyA: 0.5, heaterR: 1.27, keepHours: 24, judge: 0.0002 };
 const HOSTED = APP.hosted;
 const BUILTIN_ONLY = /[?&]builtin\b/.test(location.search);
+// index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 °C.
+const demo = new URLSearchParams(location.search).get('demo');
 // Where new versions come from: the page and its signature at the release's tag.
 const SOURCE = {
   api: 'https://api.github.com/repos/toldxls/AutoOPTICS/releases/latest',
@@ -642,7 +653,7 @@ const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'].concat(SENSE_WIRE ? [
 const NEED_BOARD = 'Connect to the board first.';
 
 // ---- state ------------------------------------------------------------------
-const samples = [];          // {x, seg, wall, t, oil, blk, ro, rb, sp, duty, mode, fault, live, trip, n, eo, eb}
+const samples = [];          // {q, x, seg, wall, t, oil, oilRaw, corr, blk, ro, rb, sp, duty, mode, fault, live, trip, n, eo, eb, meta}
 let samplesFrom = null;      // 'board' or 'sim': readings from the two are never mixed
 let link = null;             // {send(line), close(), sim, port}
 let cfg = null;              // latest config from the board
@@ -667,6 +678,8 @@ let sliderHeld = false, sliderSetMs = -Infinity;
 let holding = false;
 let tripTemp = null;         // hottest reading seen while the over-temperature fault was up
 let lastErrText = '', lastErrMs = -Infinity;
+let nextQ = 1;               // every reading gets a number of its own, in order, that survives a restart
+let gotReadings = false;     // a reading has arrived since this window opened
 
 // ---- formatting -------------------------------------------------------------
 const fix = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '–' : v.toFixed(d);
@@ -959,9 +972,10 @@ function onTelemetry(m) {
   lastT = t;
   const mode = m.mode === 'pi' || m.mode === 'man' ? m.mode : 'off';
   const oilRaw = num(m.oil), corr = onStage() ? cal.oil : 0;
-  const s = { x: t + xBase, seg: segment, wall, t, oil: oilRaw === null ? null : oilRaw + corr, oilRaw, corr, blk: num(m.blk), ro: num(m.ro), rb: num(m.rb),
+  const s = { q: nextQ++, x: t + xBase, seg: segment, wall, t, oil: oilRaw === null ? null : oilRaw + corr, oilRaw, corr, blk: num(m.blk), ro: num(m.ro), rb: num(m.rb),
               sp: num(m.sp), duty: num(m.duty) || 0, mode, fault: m.fault | 0, live: m.live | 0, trip: m.trip | 0 };
   s.n = indexAt(s.oil, oilSettings());
+  s.meta = runMeta();
   if (latest && latest.mode !== s.mode) log(`Heater: ${MODE_TEXT[s.mode]}`);
   if (s.trip && (!latest || latest.trip !== s.trip)) for (const line of faultSentences(s.trip)) log(line);
   if (s.fault & 4) {
@@ -973,6 +987,8 @@ function onTelemetry(m) {
   s.eo = measErr('oil');
   s.eb = measErr('blk');
   latest = s;
+  gotReadings = true;
+  if (!link.sim) keepAdd(s);
   trimSamples();
   if (heaterPending && (heaterPending.want === 'on') === (s.mode !== 'off')) heaterPending = null;
   if (modePending && modePending.mode === s.mode) modePending = null;
@@ -992,6 +1008,7 @@ function trimSamples() {
   if (samples.length <= keep + 300) return;      // trim in batches, not every second
   const drop = samples.length - keep;
   samples.splice(0, drop);
+  if (samplesFrom === 'board') keepTrim(samples[0].q);
   hoverIdx = null;
   if (recStart !== null) {
     if (recStart < drop && !warnedTrim) {
@@ -1001,6 +1018,124 @@ function trimSamples() {
     recStart = Math.max(0, recStart - drop);
   }
 }
+
+// How a reading was made: the heater settings on the board, the versions, and
+// the oil's numbers its index was worked out with. One object is shared by
+// every reading until one of them changes, so it costs a reading nothing.
+let metaNow = null, metaCfg = null, metaOil = null;
+function runMeta() {
+  if (!metaNow || metaCfg !== cfg || metaOil !== oil) {
+    metaCfg = cfg; metaOil = oil;
+    const c = cfg || {};
+    metaNow = Object.freeze({ kp: num(c.kp), ki: num(c.ki), maxduty: num(c.maxduty), tmax: num(c.tmax),
+                              fw: c.fw === undefined || c.fw === null ? '' : String(c.fw), scr: APP.version,
+                              nRef: oil.nRef, tRef: oil.tRef, dndt: oil.dndt, wRef: oil.wRef });
+  }
+  return metaNow;
+}
+
+// ---- readings kept on this computer ---------------------------------------------
+// Readings from the stage are written to the browser's own database as they
+// arrive and read back when the screen next starts. A crash, a restart or a
+// closed window then costs at most the last second or so, and a recording that
+// was running carries on. They are stored in batches of ten so that a week of
+// them is tens of thousands of records to read back, not hundreds of
+// thousands; the batch being filled is written again with each new reading,
+// because a write begun as the window closes is not reliably finished (tried:
+// it was not). Readings from the simulator are not kept, and nothing is kept
+// in a ?demo window. If the database cannot be used the screen works as it did
+// before, from memory alone.
+const KEEP_DB = 'autooptics.readings', KEEP_STORE = 'chunks', KEEP_CHUNK = 10;
+const REC_KEY = 'autooptics.rec.v1', PLOT_KEY = 'autooptics.plot.v1';
+const keep = { db: null, waiting: [] };
+let keptLoaded = false;      // the readings kept from last time are in, or there were none
+function keepFail(e) {
+  if (!keep.db) return;
+  try { keep.db.close(); } catch (e2) { /* already closed */ }
+  keep.db = null; keep.waiting = [];
+  log(`Couldn’t write readings to this computer’s storage, so from now on they’re only in memory. Save what you need as a CSV. (${e && e.message ? e.message : e})`);
+  flashHint('Readings can’t be kept on this computer just now. Save what you need as a CSV.');
+}
+function keepWrite(fn) {
+  if (!keep.db) return;
+  try {
+    const tx = keep.db.transaction(KEEP_STORE, 'readwrite');
+    tx.onabort = () => keepFail(tx.error);
+    fn(tx.objectStore(KEEP_STORE));
+  } catch (e) { keepFail(e); }
+}
+function keepAdd(s) {
+  if (!keep.db) return;
+  const rows = keep.waiting;
+  rows.push(s);
+  if (rows.length >= KEEP_CHUNK) keep.waiting = [];     // this batch is full: the next reading starts a new one
+  keepWrite(st => st.put({ k: rows[0].q, rows }));
+}
+// Forget everything before reading number q. A stored batch starts at its key
+// and holds at most KEEP_CHUNK readings, so only batches that end before q go.
+function keepTrim(q) { keepWrite(st => st.delete(IDBKeyRange.upperBound(q - KEEP_CHUNK))); }
+function keepClear() { keep.waiting = []; keepWrite(st => st.clear()); }
+function restoreKept(chunks) {
+  const cutoff = Date.now() - Math.max(60, (+prefs.keepHours || 24) * 3600) * 1000;
+  let lastX = -Infinity;
+  for (const c of chunks) {
+    for (const s of (c && Array.isArray(c.rows) ? c.rows : [])) {
+      if (!s || typeof s.q !== 'number' || typeof s.x !== 'number' || typeof s.t !== 'number' || !s.wall || typeof s.wall.getTime !== 'function') continue;
+      if (s.wall.getTime() < cutoff || s.x <= lastX) continue;
+      lastX = s.x;
+      samples.push(s);
+    }
+  }
+  if (!samples.length) {
+    if (chunks.length) keepClear();
+    store.set(PLOT_KEY, plotTag);
+    store.del(REC_KEY);
+    return;
+  }
+  const last = samples[samples.length - 1];
+  samplesFrom = 'board';
+  segment = last.seg | 0; newSegment = true; lastT = null;
+  nextQ = last.q + 1;
+  keepTrim(samples[0].q);
+  plotTag = store.get(PLOT_KEY) || plotTag;
+  store.set(PLOT_KEY, plotTag);
+  // A recording that was running when the window closed is still running.
+  const recQ = parseInt(store.get(REC_KEY), 10);
+  if (recQ > 0) {
+    recStart = samples.findIndex(s => s.q >= recQ);
+    if (recStart < 0) recStart = samples.length;
+  }
+  log(`${samples.length} readings from last time are still here` + (recStart !== null ? ', and the recording is still running' : ''));
+}
+const keptReady = (async () => {
+  if (demo !== null || !window.indexedDB) return;
+  let db = null, gaveUp = false;
+  try {
+    db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(KEEP_DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(KEEP_STORE, { keyPath: 'k' });
+      req.onsuccess = () => { if (gaveUp) req.result.close(); else resolve(req.result); };
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error('the database is in use elsewhere'));
+      setTimeout(() => { gaveUp = true; reject(new Error('the database did not answer')); }, 4000);
+    });
+    const chunks = await new Promise((resolve, reject) => {
+      const req = db.transaction(KEEP_STORE).objectStore(KEEP_STORE).getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.onversionchange = () => { try { db.close(); } catch (e) { /* already closed */ } if (keep.db === db) keep.db = null; };
+    keep.db = db;
+    restoreKept(chunks);
+  } catch (e) {
+    try { if (db) db.close(); } catch (e2) { /* already closed */ }
+    keep.db = null;
+    log(`Readings can’t be kept on this computer, so they’re in memory only (${e && e.message ? e.message : e})`);
+  }
+})().then(() => { keptLoaded = true; renderAll(); });
+// Ask the browser not to clear this page's storage by itself when the disk
+// runs short. It holds the matches and the sensor correction as well.
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* not offered here */ }
 
 function setConnected(newLink) {
   if (link) { const old = link; link = null; try { old.close(); } catch (e) { /* already closed */ } }
@@ -1104,6 +1239,7 @@ async function connectTo(port, auto) {
   }
   opening = true;
   try {
+    await keptReady;                                 // readings kept from last time go in first
     const opened = await openSerial(port);
     if (link) { await opened.close(); return; }      // something else connected while this was opening
     setConnected(opened);
@@ -1327,6 +1463,7 @@ for (const id of ['simBtn', 'simBtn2']) {
   twoStep($(id), 'Click again: deletes the board’s readings', {
     allow: () => {
       if (link) return false;
+      if (!keptLoaded) { flashHint('One moment: the readings kept from last time are still loading.'); return false; }
       if (recStart !== null) { flashHint('Stop the recording first; the simulator starts with an empty plot.'); return false; }
       return true;
     },
@@ -1406,10 +1543,22 @@ $('rangeSeg').onclick = e => {
 // ---- capture ----------------------------------------------------------------
 function csvText(rows) {
   const n = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : v.toFixed(d);
-  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C'];
+  // The last ten columns say how each reading was made: the heater settings
+  // on the board, the firmware and screen versions, and the oil's numbers the
+  // index was worked out with. They are written on every row because any of
+  // them can change part-way through a file.
+  const g = v => (v === null || v === undefined || !isFinite(v)) ? '' : String(+(+v).toPrecision(7));
+  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C'
+    + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm'];
+  let meta = null, tail = '';
   for (const s of rows) {
+    if (s.meta !== meta || !meta) {
+      meta = s.meta || {};
+      tail = [g(meta.kp), g(meta.ki), g(meta.maxduty), g(meta.tmax), csvCell(meta.fw), csvCell(meta.scr),
+              g(meta.nRef), g(meta.tRef), g(meta.dndt), g(meta.wRef)].join(',');
+    }
     out.push([s.wall.toISOString(), s.x.toFixed(3), s.t.toFixed(3), n(s.oil, 4), n(s.blk, 4), n(s.ro, 1), n(s.rb, 1),
-              n(s.sp, 3), n(s.duty, 4), csvCell(s.mode), s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4), n(s.corr || 0, 4)].join(','));
+              n(s.sp, 3), n(s.duty, 4), csvCell(s.mode), s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4), n(s.corr || 0, 4), tail].join(','));
   }
   return out.join('\n') + '\n';
 }
@@ -1443,18 +1592,28 @@ $('recBtn').onclick = () => {
     if (!link) return;
     recStart = samples.length;
     warnedTrim = false;
+    // Remembered, so the recording carries on if the window is closed and opened again.
+    if (!link.sim && keep.db) store.set(REC_KEY, String(nextQ));
     log('Recording started');
   } else {
     const rows = samples.slice(recStart);
     recStart = null;
+    store.del(REC_KEY);
     saveCsv(rows);
   }
   renderCapture();
 };
 $('saveAllBtn').onclick = () => saveCsv(samples.slice());
-let plotEpoch = 0;                // bumps when the plot is emptied, so old markers are not redrawn
+// Names the plot the readings are on. A match remembers it, so its ring is
+// drawn only on the plot it was made on: a new name each time the plot is
+// emptied, and the same one after a restart that brought the readings back.
+const newPlotTag = () => `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+let plotTag = newPlotTag();
 function clearData() {
-  plotEpoch++;
+  plotTag = newPlotTag();
+  if (keep.db) store.set(PLOT_KEY, plotTag);
+  keepClear();
+  store.del(REC_KEY);
   samples.length = 0; samplesFrom = null;
   xBase = 0; lastT = null; newSegment = true; recStart = null; hoverIdx = null;
 }
@@ -1462,7 +1621,12 @@ twoStep($('clearDataBtn'), 'Click again to delete', {
   allow: () => recStart === null && samples.length > 0,
   action: () => { clearData(); renderAll(); log('Readings deleted'); },
 });
-window.addEventListener('beforeunload', e => { if (recStart !== null) { e.preventDefault(); e.returnValue = ''; } });
+// Closing the window asks first only when that would lose a recording: one of
+// the simulator, or one the browser's database is not holding on to. A kept
+// recording is still there, and still running, when the screen is opened again.
+window.addEventListener('beforeunload', e => {
+  if (recStart !== null && !(samplesFrom === 'board' && keep.db)) { e.preventDefault(); e.returnValue = ''; }
+});
 
 function renderCapture() {
   const rec = recStart !== null;
@@ -1474,9 +1638,9 @@ function renderCapture() {
   $('saveAllBtn').disabled = samples.length === 0;
   $('clearDataBtn').disabled = samples.length === 0 || rec;
   $('clearDataBtn').title = rec ? 'Stop the recording first.' : 'Delete every reading in memory and empty the plots. Asks you to click twice.';
-  setText($('bufInfo'), samples.length
-    ? `${samples.length} readings in memory${samplesFrom === 'sim' ? ' (simulator)' : ''}, not yet saved to a file.`
-    : '');
+  setText($('bufInfo'), !samples.length ? ''
+    : samplesFrom === 'board' && keep.db ? `${samples.length} readings kept on this computer, not yet saved to a file.`
+    : `${samples.length} readings in memory${samplesFrom === 'sim' ? ' (simulator)' : ''}, not yet saved to a file.`);
 }
 
 // ---- readouts ---------------------------------------------------------------
@@ -1607,22 +1771,55 @@ function calibrateOnGallium() {
 }
 
 // ---- oil index ----------------------------------------------------------------
-function oilSettings() {
+// The oil's numbers as last finished in their boxes (Enter, or clicking away).
+// A number still being typed is not used: readings arriving meanwhile would
+// otherwise be given an index worked out from half of it. Each set is a new
+// object, never changed afterwards, so a reading can simply point at the set
+// it was worked out with.
+const OIL_FIELDS = ['nRef', 'tRef', 'wRef', 'dndt', 'nTol', 'nTarget'];
+function readOilBoxes() {
   const read = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; };
   const tol = read('nTol');
-  return { nRef: read('nRef'), tRef: read('tRef'), dndt: read('dndt'), nTarget: read('nTarget'), nTol: tol === null ? null : Math.abs(tol) };
+  return Object.freeze({ nRef: read('nRef'), tRef: read('tRef'), wRef: read('wRef'), dndt: read('dndt'), nTarget: read('nTarget'),
+                         nTol: tol === null ? null : Math.abs(tol) });
 }
+let oil = readOilBoxes();
+function oilSettings() { return oil; }
+// What is wrong with the oil's numbers, in words, or '' if they are believable.
+// Every index on the screen scales with these, and a slipped decimal point in
+// the change per °C still gives an index that looks reasonable.
+function oilProblem(o) {
+  if (o.nRef !== null && (o.nRef < 1.2 || o.nRef > 2.5)) return 'Check the index: immersion oils are between about 1.3 and 2.3.';
+  if (o.tRef !== null && (o.tRef < 0 || o.tRef > 60)) return 'Check the temperature the bottle’s index is given at. It’s usually 25 °C.';
+  if (o.wRef !== null && (o.wRef < 300 || o.wRef > 1100)) return 'Check the wavelength the bottle’s index is given for. It’s usually 589 nm.';
+  if (o.dndt !== null && (Math.abs(o.dndt) < 0.00005 || Math.abs(o.dndt) > 0.003)) {
+    return 'Check the change per °C: oils change by about 0.0003 to 0.001. For −6.8 × 10⁻⁴, type −0.00068.';
+  }
+  if (o.nTol !== null && o.nTol > 0.01) return 'Check the ± from the bottle. It’s usually 0.0002 to 0.0005.';
+  return '';
+}
+// The oil's index is for one colour of light. A match made in another colour
+// cannot be given an index from it: these oils change by a few hundredths
+// across the visible range. No wavelength typed for the match means "the same".
+const OIL_LIGHT_NM = 589, SAME_LIGHT_NM = 3;
+function lightMatches(wave, wRef) {
+  const w = parseFloat(wave);
+  return !isFinite(w) || Math.abs(w - (typeof wRef === 'number' ? wRef : OIL_LIGHT_NM)) <= SAME_LIGHT_NM;
+}
+// How closely a match can be judged by eye, as a difference in index (Preferences).
+function judgeNow() { const v = +prefs.judge; return isFinite(v) && v >= 0 ? v : PREF_DEFAULTS.judge; }
 // Uncertainty of an index worked out from an oil temperature. Two figures:
 //   rand  reading noise only. This is what matters for the difference between
 //         two matches in the same oil, where everything else cancels.
 //   abs   what the index itself is good to: noise, the sensor's accuracy and
-//         the tolerance printed on the bottle, combined.
-// Judging the match by eye is not in either; it shows as scatter between
-// repeated matches, which the means below pick up.
-function indexErr(dndt, tErr, tol, calC) {
+//         the tolerance printed on the bottle, combined. For a match, also how
+//         closely the match can be judged by eye.
+// judge, given for a match only, is how closely the eye can tell the outline
+// has gone. It belongs to the grain's index, not to the oil's.
+function indexErr(dndt, tErr, tol, calC, judge) {
   const k = Math.abs(dndt);
   const rand = tErr === null || tErr === undefined || !isFinite(tErr) ? null : k * tErr;
-  return { rand, abs: Math.hypot(rand || 0, k * (typeof calC === 'number' ? calC : SENSOR_CAL_C), tol || 0) };
+  return { rand, abs: Math.hypot(rand || 0, k * (typeof calC === 'number' ? calC : SENSOR_CAL_C), tol || 0, judge || 0) };
 }
 // An index with its uncertainty, to as many decimals (five at most) as leave
 // one digit in the brackets: 1.7012(3), or 0.00890(2) for a small one.
@@ -1634,7 +1831,7 @@ function idxText(v, err) {
   }
   return withErr(v, err, 1);
 }
-const oilKnown = o => o.nRef !== null && o.tRef !== null && o.dndt !== null;
+const oilKnown = o => o.nRef !== null && o.tRef !== null && o.dndt !== null && !oilProblem(o);
 function indexAt(tC, o) {
   if (tC === null || tC === undefined || !oilKnown(o)) return null;
   return o.nRef + o.dndt * (tC - o.tRef);
@@ -1647,13 +1844,16 @@ function renderIndex() {
   putErr($('nNow'), text);
   putErr($('oilIdx'), text);
   $('oilIdxRow').hidden = n === null;
-  $('dndtWarn').hidden = !(o.dndt !== null && o.dndt > 0);
-  setText($('nErr'), !oilKnown(o) ? 'Type the index and the change per °C from the bottle.'
+  const wrong = oilProblem(o) || (o.dndt !== null && o.dndt > 0 ? 'Check the sign: index falls as oil warms, so this should be negative, e.g. −0.00068.' : '');
+  setText($('dndtWarn'), wrong);
+  $('dndtWarn').hidden = !wrong;
+  setText($('nErr'), oilProblem(o) ? 'No index is worked out until the number above is put right.'
+    : !oilKnown(o) ? 'Type the index and the change per °C from the bottle.'
     : n === null ? 'Waiting for an oil temperature.'
     : o.nTol === null ? 'Brackets = uncertainty in the last digit. Type the ± from the bottle to include it.'
     : 'Brackets = uncertainty in the last digit.');
   let out = '';
-  if (o.nTarget !== null && o.nRef !== null && o.tRef !== null && o.dndt) {
+  if (o.nTarget !== null && oilKnown(o) && o.dndt) {
     const need = o.tRef + (o.nTarget - o.nRef) / o.dndt;
     out = `The oil must be at ${need.toFixed(2)} °C`;
     if (t !== null) {
@@ -1666,18 +1866,20 @@ function renderIndex() {
   }
   setText($('nTargetOut'), out);
 }
-for (const id of ['nRef', 'tRef', 'dndt', 'nTol', 'nTarget']) {
-  $(id).addEventListener('input', () => {
-    writeJson(OIL_KEY, oilSettings());
-    renderIndex();
-    renderMatches();
-  });
-}
 {
   const saved = readJson(OIL_KEY);
   if (saved && typeof saved === 'object') {
-    for (const id of ['nRef', 'tRef', 'dndt', 'nTol', 'nTarget']) if (typeof saved[id] === 'number' && isFinite(saved[id])) $(id).value = saved[id];
+    for (const id of OIL_FIELDS) if (typeof saved[id] === 'number' && isFinite(saved[id])) $(id).value = saved[id];
   }
+  oil = readOilBoxes();
+}
+for (const id of OIL_FIELDS) {
+  $(id).addEventListener('change', () => {
+    oil = readOilBoxes();
+    writeJson(OIL_KEY, oil);
+    renderIndex();
+    renderMatches();
+  });
 }
 
 function isStale() { return !!link && lastRxMs > 0 && performance.now() - lastRxMs > 3000; }
@@ -2068,8 +2270,7 @@ if ('serial' in navigator && APP.hostOk) {
 // and the grain then have the same index, so the oil's index at that instant is
 // the measurement. Each match keeps the oil's numbers it was worked out with.
 const MATCH_KEY = 'autooptics.matches.v1', MATCH_SEQ_KEY = 'autooptics.matches.seq';
-const PAGE_ID = Date.now();
-const plotKey = () => `${PAGE_ID}:${plotEpoch}`;
+const plotKey = () => plotTag;
 let matches = [];
 {
   const saved = readJson(MATCH_KEY);
@@ -2081,6 +2282,15 @@ let matches = [];
     m.nTol = null;
     m.nErr = typeof m.dndt === 'number' ? indexErr(m.dndt, typeof m.oilErr === 'number' ? m.oilErr : null, null).abs : m.nRand;
   }
+  for (const m of matches) upgradeMatch(m);
+}
+// Matches saved before 0.6.0 (and matches loaded from an older file) carry no
+// figure for how closely they were judged by eye. They were judged by eye all
+// the same, so they get the figure in use now.
+function upgradeMatch(m) {
+  if (typeof m.nJudge === 'number') return;
+  m.nJudge = judgeNow();
+  if (typeof m.nErr === 'number') m.nErr = Math.hypot(m.nErr, m.nJudge);
 }
 // Numbers are handed out from a counter that is saved too, so deleting the
 // newest match does not give its number to the next one.
@@ -2095,17 +2305,20 @@ let doneTimer = 0;
 function recordMatch() {
   if (!matchReady()) return;
   const s = latest;
-  const o = oilSettings(), n = indexAt(s.oil, o), tr = trend('oil');
-  const calC = calErrAt(s.oil);
-  const e = n === null ? { rand: null, abs: null } : indexErr(o.dndt, s.eo, o.nTol, calC);
+  const o = oilSettings(), tr = trend('oil'), wave = $('mWave').value.trim();
+  // In light of another colour than the oil's index is for, only the temperature is kept.
+  const n = lightMatches(wave, o.wRef) ? indexAt(s.oil, o) : null;
+  const calC = calErrAt(s.oil), judge = judgeNow();
+  const e = n === null ? { rand: null, abs: null } : indexErr(o.dndt, s.eo, o.nTol, calC, judge);
   const m = {
     id: ++matchSeq,
     time: new Date().toISOString(),
-    grain: $('mGrain').value.trim(), dir: $('mDir').value.trim(), wave: $('mWave').value.trim(), note: $('mNote').value.trim(),
+    grain: $('mGrain').value.trim(), dir: $('mDir').value.trim(), wave, note: $('mNote').value.trim(),
     oil: s.oil, oilErr: s.eo, blk: s.blk, sp: s.mode === 'pi' ? s.sp : null,
-    n, nErr: e.abs, nRand: e.rand,
+    n, nErr: e.abs, nRand: e.rand, nJudge: judge,
     approach: tr.word, rate: tr.rate,
-    nRef: o.nRef, tRef: o.tRef, dndt: o.dndt, nTol: n === null ? null : o.nTol, calC, corr: s.corr || 0,
+    nRef: o.nRef, tRef: o.tRef, wRef: o.wRef, dndt: o.dndt, nTol: n === null ? null : o.nTol, calC, corr: s.corr || 0,
+    fw: cfg ? String(cfg.fw) : '', scr: APP.version,
     x: s.x, plot: plotKey(), sim: !!link.sim,
   };
   matches.push(m);
@@ -2134,25 +2347,52 @@ function matchCell(m, key, cls) {
   td.appendChild(input);
   return td;
 }
-// Per grain and direction: the mean of its matches, so a warming and a cooling
-// approach average out the lag between sensor and grain. Then what follows
-// from two or three directions: birefringence, optic sign and 2V.
+// Per grain and direction: the mean of its matches. Then what follows from two
+// or three directions: birefringence, optic sign and 2V.
+//
+// The sensor is not at the grain, so a match made while the oil is warming
+// reads a little to one side of the truth and one made while cooling a little
+// to the other. When a direction has both, the two sides are given equal say
+// whatever their numbers (three warming and one cooling would otherwise lean
+// warm); matches made at a steady temperature count one each. When it has only
+// one side, nothing cancels the lag and the summary says so.
 //
 // Each mean carries two uncertainties (see indexErr). The mean itself is shown
 // with the full one. A difference between two directions uses only what does
-// not cancel: the noise, plus the bottles' tolerances if the two were matched
-// in different oils, plus the sensor's accuracy times the difference between
-// the two oils' coefficients.
+// not cancel: the random part, plus the bottles' tolerances if the two were
+// matched in different oils, plus the sensor's accuracy times the difference
+// between the two oils' coefficients.
+//
+// The random part is the larger of two estimates: what reading noise and
+// judging by eye should give for this many matches, and what the scatter of
+// the matches about their own side's mean actually shows. A single match, or
+// two that happen to agree, therefore never claim more than the eye can tell.
 function groupStats(dir, list) {
-  const k = list.length, mean = list.reduce((a, m) => a + m.n, 0) / k;
-  const noise = Math.min(...list.map(m => typeof m.nRand === 'number' ? m.nRand : Infinity));
-  let rand = isFinite(noise) ? noise : 0;
-  if (k >= 2) rand = Math.max(rand, Math.sqrt(list.reduce((a, m) => a + (m.n - mean) ** 2, 0) / (k - 1) / k));
+  const k = list.length;
+  const up = list.filter(m => m.approach === 'warming'), down = list.filter(m => m.approach === 'cooling');
+  const moving = up.length + down.length, balanced = up.length > 0 && down.length > 0;
+  const sideOf = m => m.approach === 'warming' ? up : m.approach === 'cooling' ? down : null;
+  const weight = m => { const side = balanced ? sideOf(m) : null; return side ? moving / (2 * side.length * k) : 1 / k; };
+  let mean = 0, w2 = 0, expected = 0;
+  for (const m of list) {
+    const w = weight(m);
+    mean += w * m.n; w2 += w * w;
+    expected += w * w * ((num(m.nRand) || 0) ** 2 + (num(m.nJudge) || 0) ** 2);
+  }
+  const sides = balanced ? [up, down, list.filter(m => !sideOf(m))].filter(side => side.length) : [list];
+  let ss = 0;
+  for (const side of sides) {
+    const mu = side.reduce((a, m) => a + m.n, 0) / side.length;
+    for (const m of side) ss += (m.n - mu) ** 2;
+  }
+  const free = k - sides.length;
+  const rand = Math.sqrt(Math.max(expected, free > 0 ? ss / free * w2 : 0));
   const dndt = list.reduce((a, m) => a + (typeof m.dndt === 'number' ? m.dndt : 0), 0) / k;
   const tol = Math.max(...list.map(m => typeof m.nTol === 'number' ? m.nTol : 0));
   const oils = new Set(list.map(m => `${m.nRef}/${m.tRef}/${m.dndt}`));
   const calC = Math.max(...list.map(m => typeof m.calC === 'number' ? m.calC : SENSOR_CAL_C));
   return { dir: dir || 'n', mean, k, rand, dndt, tol, calC, oil: oils.size === 1 ? [...oils][0] : null,
+           missing: balanced || !moving ? '' : up.length ? 'cooling' : 'warming',
            abs: Math.hypot(rand, Math.abs(dndt) * calC, tol) };
 }
 function diffErr(a, b) {
@@ -2189,19 +2429,20 @@ function renderMatchSummary() {
   const lines = [];
   const groups = new Map();
   for (const m of matches) {
-    if (m.n === null || m.n === undefined) continue;
-    const key = `${m.grain}\u0000${m.wave}`;
+    if (m.n === null || m.n === undefined || !lightMatches(m.wave, m.wRef)) continue;
+    // Matches from the simulator are kept apart: they are not measurements.
+    const key = `${m.grain}\u0000${m.wave}\u0000${m.sim ? 'sim' : ''}`;
     if (!groups.has(key)) groups.set(key, new Map());
     const dirs = groups.get(key);
     if (!dirs.has(m.dir)) dirs.set(m.dir, []);
     dirs.get(m.dir).push(m);
   }
   for (const [key, dirs] of groups) {
-    const [grain, wave] = key.split('\u0000');
+    const [grain, wave, sim] = key.split('\u0000');
     const means = [...dirs].map(([dir, list]) => groupStats(dir, list));
     if (means.length < 2 && means[0].k < 2) continue;      // nothing to add to the table row
-    const parts = means.map(g => `${g.dir} ${idxText(g.mean, g.abs)}` + (g.k > 1 ? `, mean of ${g.k}` : ''));
-    let line = `Grain ${grain || '–'}${wave ? `, ${wave} nm` : ''}: ${parts.join(' · ')}`;
+    const parts = means.map(g => `${g.dir} ${idxText(g.mean, g.abs)}` + (g.k > 1 ? `, mean of ${g.k}` + (g.missing ? `, none while ${g.missing}` : '') : ''));
+    let line = `Grain ${grain || '–'}${wave ? `, ${wave} nm` : ''}${sim ? ' (simulated)' : ''}: ${parts.join(' · ')}`;
     if (means.length >= 2) {
       // ε − ω and γ − α by convention (their sign is the optic sign); otherwise larger minus smaller.
       const by = name => means.find(x => x.dir === name);
@@ -2240,7 +2481,9 @@ function renderMatchHint() {
     : !link ? NEED_BOARD
     : isStale() ? 'Waiting for a fresh reading.'
     : !matchReady() ? 'Waiting for an oil temperature.'
+    : oilProblem(o) ? 'Press M the moment the grain’s outline disappears. One of the oil’s numbers needs checking, so only the temperature will be saved.'
     : !oilKnown(o) ? 'Press M the moment the grain’s outline disappears. No oil index is typed in yet, so only the temperature will be saved.'
+    : !lightMatches($('mWave').value, o.wRef) ? `Press M the moment the grain’s outline disappears. The oil’s index is for ${o.wRef === null ? OIL_LIGHT_NM : o.wRef} nm light, not ${$('mWave').value.trim()} nm, so only the temperature will be saved.`
     : 'Press M the moment the grain’s outline disappears.');
 }
 function renderMatches(force) {
@@ -2254,7 +2497,7 @@ function renderMatches(force) {
   $('matchSaveBtn').disabled = $('matchClearBtn').disabled = matches.length === 0;
   // Matches saved before the oil's numbers were typed in can be worked out now.
   const o = oilSettings();
-  const missing = matches.filter(m => (m.n === null || m.n === undefined) && num(m.oil) !== null);
+  const missing = matches.filter(m => (m.n === null || m.n === undefined) && num(m.oil) !== null && lightMatches(m.wave, o.wRef));
   $('matchFillBtn').hidden = !(oilKnown(o) && missing.length);
   setText($('matchFillBtn'), `Work out the index for ${missing.length} earlier ${missing.length === 1 ? 'match' : 'matches'}`);
 
@@ -2292,14 +2535,104 @@ function renderMatches(force) {
 }
 function matchesCsv() {
   const f = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : (+v).toFixed(d);
-  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance,oil_correction_C'];
+  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance,oil_correction_C,sensor_accuracy_C,match_judgement,oil_label_light_nm,firmware,screen'];
   for (const m of matches) {
     out.push([m.id, csvCell(m.time), csvCell(m.grain), csvCell(m.dir), csvCell(m.wave), f(m.oil, 4), f(m.oilErr, 4), f(m.n, 6), f(m.nErr, 6),
               csvCell(m.approach), f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), f(m.dndt, 6), csvCell(m.note),
-              m.sim ? 'simulator' : 'stage', f(m.nRand, 6), f(m.nTol, 5), f(m.corr || 0, 4)].join(','));
+              m.sim ? 'simulator' : 'stage', f(m.nRand, 6), f(m.nTol, 5), f(m.corr || 0, 4), f(m.calC, 4), f(m.nJudge, 5), f(m.wRef, 1),
+              csvCell(m.fw), csvCell(m.scr)].join(','));
   }
   return out.join('\n') + '\n';
 }
+// A matches file saved earlier can be loaded back, so the matches do not live
+// only in this browser's storage. Columns are found by name: files saved by
+// older versions, with fewer columns, load too.
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  text = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (c === '"' && cell === '') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      rows.push(row); row = [];
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.length > 1 || r[0] !== '');
+}
+// The matches in a file's text, or null if it is not a matches file.
+function matchesFromCsv(text) {
+  const rows = parseCsv(text), head = rows.shift() || [];
+  if (['iso_time', 'direction', 'oil_C', 'index'].some(name => head.indexOf(name) < 0)) return null;
+  const list = [];
+  for (const r of rows) {
+    const raw = name => { const i = head.indexOf(name); return i < 0 || r[i] === undefined ? '' : r[i]; };
+    // csvCell puts an apostrophe in front of text a spreadsheet would run as a formula; take it off again.
+    const txt = name => raw(name).replace(/^'(?=[=+\-@\t\r])/, '').trim();
+    const val = name => { const t = raw(name).trim(), v = t === '' ? NaN : Number(t); return isFinite(v) ? v : null; };
+    const time = new Date(raw('iso_time').trim());
+    if (isNaN(time.getTime()) || val('oil_C') === null) continue;
+    const m = {
+      id: val('number'), time: time.toISOString(),
+      grain: txt('grain'), dir: txt('direction'), wave: txt('light_nm'), note: txt('note'),
+      oil: val('oil_C'), oilErr: val('oil_err_C'), blk: val('block_C'), sp: val('setpoint_C'),
+      n: val('index'), nErr: val('index_err'), nRand: val('index_noise'),
+      approach: txt('approach'), rate: val('rate_C_per_min'),
+      nRef: val('oil_label_index'), tRef: val('oil_label_temp_C'), wRef: val('oil_label_light_nm'), dndt: val('oil_dndt_per_C'),
+      nTol: val('oil_label_tolerance'), corr: val('oil_correction_C') || 0,
+      fw: txt('firmware'), scr: txt('screen'), sim: raw('source').trim() === 'simulator',
+    };
+    if (val('sensor_accuracy_C') !== null) m.calC = val('sensor_accuracy_C');
+    if (val('match_judgement') !== null) m.nJudge = val('match_judgement');
+    upgradeMatch(m);
+    list.push(m);
+  }
+  return list;
+}
+function loadMatchesText(text, name) {
+  const list = matchesFromCsv(text);
+  if (!list) { flashHint('That isn’t a matches file saved by this screen, so nothing was loaded.'); return; }
+  const have = new Set(matches.map(m => m.time)), used = new Set(matches.map(m => m.id));
+  let added = 0;
+  for (const m of list) {
+    if (have.has(m.time)) continue;
+    have.add(m.time);
+    // Keep the number it had if that number is free here.
+    if (m.id === null || m.id !== Math.floor(m.id) || m.id < 1 || used.has(m.id)) m.id = Math.max(matchSeq, ...used) + 1;
+    used.add(m.id);
+    matchSeq = Math.max(matchSeq, m.id);
+    matches.push(m);
+    added++;
+  }
+  matches.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : a.id - b.id);
+  saveMatches();
+  renderMatches(true);
+  const count = n => `${n} ${n === 1 ? 'match' : 'matches'}`;
+  let said = !list.length ? 'That file has no matches in it.'
+    : !added ? (list.length === 1 ? 'That match is already here.' : `All ${list.length} of those matches are already here.`)
+    : `Loaded ${count(added)} from ${name}.` + (added < list.length ? ` The other ${list.length - added} ${list.length - added === 1 ? 'was' : 'were'} already here.` : '');
+  // The file also says which sensor correction its matches were made with.
+  const corr = list.filter(m => !m.sim && m.corr).map(m => m.corr).pop();
+  if (added && corr && !cal.at) said += ` They were made with an oil sensor correction of ${signed(corr)} °C. None is set here now: if it’s the same sensor, type it in under Calibrate the oil sensor.`;
+  log(said);
+  flashHint(said);
+}
+$('matchLoadBtn').onclick = () => $('matchFile').click();
+$('matchFile').onchange = async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';                          // so the same file can be chosen again
+  if (!file) return;
+  try { loadMatchesText(await file.text(), file.name); }
+  catch (err) { flashHint('Couldn’t read that file.'); log(`Couldn’t read ${file.name} (${err && err.message ? err.message : err})`); }
+};
 $('matchBtn').onclick = recordMatch;
 $('calGaBtn').onclick = calibrateOnGallium;
 $('calOil').addEventListener('change', e => {
@@ -2336,11 +2669,11 @@ $('matchFillBtn').onclick = () => {
   const o = oilSettings();
   if (!oilKnown(o)) return;
   for (const m of matches) {
-    if ((m.n !== null && m.n !== undefined) || num(m.oil) === null) continue;
+    if ((m.n !== null && m.n !== undefined) || num(m.oil) === null || !lightMatches(m.wave, o.wRef)) continue;
     m.n = indexAt(m.oil, o);
-    const e = indexErr(o.dndt, num(m.oilErr), o.nTol, m.calC);
+    const e = indexErr(o.dndt, num(m.oilErr), o.nTol, m.calC, m.nJudge);
     m.nErr = e.abs; m.nRand = e.rand;
-    m.nRef = o.nRef; m.tRef = o.tRef; m.dndt = o.dndt; m.nTol = o.nTol;
+    m.nRef = o.nRef; m.tRef = o.tRef; m.wRef = o.wRef; m.dndt = o.dndt; m.nTol = o.nTol;
   }
   saveMatches();
   renderMatches(true);
@@ -2365,6 +2698,7 @@ function applyPrefs() {
   $('prefUpdate').value = prefs.update;
   if (document.activeElement !== $('prefSupplyA')) $('prefSupplyA').value = prefs.supplyA;
   if (document.activeElement !== $('prefHeaterR')) $('prefHeaterR').value = prefs.heaterR;
+  if (document.activeElement !== $('prefJudge')) $('prefJudge').value = judgeNow();
 }
 function setPref(key, value) {
   prefs[key] = value;
@@ -2379,6 +2713,11 @@ $('prefKeep').onchange = e => setPref('keepHours', +e.target.value);
 $('prefUpdate').onchange = e => { setPref('update', e.target.value); checkForUpdate(false, false); };
 $('prefSupplyA').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('supplyA', v); };
 $('prefHeaterR').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('heaterR', v); };
+$('prefJudge').onchange = e => {
+  const v = parseFloat(e.target.value);
+  if (isFinite(v) && v >= 0 && v <= 0.01) setPref('judge', v);
+  else { flashHint('That has to be a number between 0 and 0.01.'); applyPrefs(); }
+};
 $('prefsResetBtn').onclick = () => {
   prefs = Object.assign({}, PREF_DEFAULTS);
   writeJson(PREFS_KEY, prefs);
@@ -2499,7 +2838,7 @@ function showUpdateDialog(found) {
 // A restart by itself is only for the first moments after opening, before
 // anything is going on: never once readings are coming in.
 function quietStart() {
-  return performance.now() - startedAtMs < 10000 && samples.length === 0 && !(link && link.sim) && !busyReason() && !BUILTIN_ONLY;
+  return performance.now() - startedAtMs < 10000 && !gotReadings && !(link && link.sim) && !busyReason() && !BUILTIN_ONLY;
 }
 // manual: the person pressed Check now. atStart: the check made as the screen opens.
 async function checkForUpdate(manual, atStart) {
@@ -2601,15 +2940,16 @@ const TIPS = [
   ['#saveAllBtn', 'Save every reading in memory to a CSV file.'],
   ['#mGrain', 'A name or number for the grain you are looking at.'],
   ['#mDir', 'Which vibration direction this is, for example n, ω, ε, α, β or γ.'],
-  ['#mWave', 'Wavelength of the light in use. 589 is sodium yellow.'],
+  ['#mWave', 'Wavelength of the light in use. 589 is sodium yellow. It has to be the one the oil’s index is for.'],
   ['#mNote', 'Anything you want to remember about the next match.'],
   ['#matchHint', 'A match is the moment the grain’s outline disappears: the oil and the grain then have the same index.'],
   ['#matchTable', 'Your matches, newest first. Grain, direction, wavelength and note can be changed.'],
-  ['#matchSummary', 'Worked out from the matches: the mean index for each direction, the birefringence between two directions, and 2V and optic sign when α, β and γ are all there.'],
+  ['#matchSummary', 'Worked out from the matches: the mean index for each direction, the birefringence between two directions, and 2V and optic sign when α, β and γ are all there. Warming and cooling matches count equally.'],
   ['#matchSaveBtn', 'Save all matches to a CSV file.'],
   ['#matchClearBtn', 'Delete all matches. Asks you to click twice.'],
   ['#matchFillBtn', 'Use the oil numbers typed in now to work out the index for matches saved without one.'],
-  ['#bufInfo', 'Readings held in memory. They’re lost if the window closes, so save what you need.'],
+  ['#bufInfo', 'Readings from the stage stay on this computer after the screen is closed. Simulator readings don’t.'],
+  ['#matchLoadBtn, #matchFile', 'Add the matches from a matches file saved earlier. Ones already here are skipped.'],
   ['#modeSeg [data-mode=pi]', 'Heat until the block reaches the setpoint, then hold it there.'],
   ['#modeSeg [data-mode=man]', 'Run the heater at a fixed power. Nothing controls the temperature.'],
   ['#spInput', 'The block temperature to hold. Press Enter to send it.', 'row'],
@@ -2619,8 +2959,10 @@ const TIPS = [
   ['#dutyLabel', 'Heater power used in Manual.', 'row'],
   ['#nRef', 'Refractive index printed on the oil bottle.', 'row'],
   ['#tRef', 'Temperature the bottle’s index is given at. Usually 25 °C.', 'row'],
+  ['#wRef', 'Wavelength of light the bottle’s index is given for. Usually 589 nm.', 'row'],
   ['#dndt', 'How much the index changes per °C. Printed on the bottle; normally negative.', 'row'],
   ['#nNow', 'Bottle index + change per °C × (oil temperature − bottle temperature). The uncertainty combines the sensor’s accuracy (±0.26 °C), the ± on the bottle and reading noise.'],
+  ['#dndtWarn', 'One of the oil’s numbers doesn’t look right.'],
   ['#nErr', 'The number in brackets is how uncertain the last digit is.'],
   ['#nTol', 'The tolerance printed on the bottle, such as ±0.0002. It is included in the index uncertainty.', 'row'],
   ['#nTarget', 'The index you want. Shows the oil temperature needed to reach it.', 'row'],
@@ -2638,12 +2980,13 @@ const TIPS = [
   ['#log', 'Notes from the board and from this screen. Newest first.'],
   ['#prefTheme', 'Light or dark colours.', 'row'],
   ['#prefRange', 'How much time the plots show when the screen opens.', 'row'],
-  ['#prefKeep', 'How long readings stay in memory. Older ones are dropped.', 'row'],
+  ['#prefKeep', 'How long readings are kept. Older ones are dropped.', 'row'],
   ['#prefUpdate', 'Install new versions automatically, or ask first.', 'row'],
   ['#checkBtn', 'Look for a new version now.'],
   ['#versionText', 'The version of the screen you are running.'],
   ['#prefSupplyA', 'Your power supply’s current limit. Used only for the heater estimate.', 'row'],
   ['#prefHeaterR', 'Resistance of the heater wire. Used only for the heater estimate.', 'row'],
+  ['#prefJudge', 'How closely you can judge a match by eye, as a difference in index.', 'row'],
   ['#prefsResetBtn', 'Put the settings on this page back to their defaults.'],
   ['#dlgInstall', 'Get the new version and restart the screen.'],
   ['#dlgLater', 'Keep using this version for now.'],
@@ -2700,10 +3043,10 @@ if (HOSTED) {
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
             get prefs() { return prefs; }, get link() { return link; }, get matches() { return matches; },
             csvText, csvCell, measErr, withErr, trend, sigma, axisTime, checkForUpdate, matchesCsv, renderAll,
-            indexErr, idxText, groupStats, diffErr, twoVz, calErrAt, get cal() { return cal; } };
+            indexErr, idxText, groupStats, diffErr, twoVz, calErrAt, get cal() { return cal; },
+            get oil() { return oil; }, oilProblem, lightMatches, parseCsv, matchesFromCsv, loadMatchesText,
+            get kept() { return { loaded: keptLoaded, on: !!keep.db }; } };
 
-// index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 °C.
-const demo = new URLSearchParams(location.search).get('demo');
 if (demo !== null) {
   $('simSpeed').value = '60';
   startSimulation();

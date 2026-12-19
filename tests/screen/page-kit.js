@@ -3,12 +3,17 @@
 //     a test says so), so nothing depends on how fast the machine is;
 //   - a pretend Web Serial port with a pretend board behind it that speaks the
 //     firmware's line protocol and records every line the screen sends;
-//   - a record of files the screen tried to save.
+//   - a record of files the screen tried to save;
+//   - no database for kept readings, unless the test asks for one.
 // Options come from window.__kitOptions (set by the runner just before this).
 (function () {
   'use strict';
   if (window.__kit) return;
   const opt = Object.assign({ granted: true, vid: 0x0483, pid: 0x5740 }, window.__kitOptions || {});
+  // The screen keeps readings in the browser's database, which answers in real
+  // time and not on the tests' clock. Unless a test asks for it (journal: true)
+  // the database is taken away, and the screen works from memory alone.
+  if (!opt.journal) { try { Object.defineProperty(window, 'indexedDB', { value: undefined, configurable: true }); } catch (e) { /* leave it */ } }
 
   // ---- clock ------------------------------------------------------------------
   const real = { setTimeout: window.setTimeout.bind(window), Date: window.Date };
