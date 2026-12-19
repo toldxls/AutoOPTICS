@@ -129,7 +129,19 @@ function wrapPage(page) {
     let last = null;
     for (;;) {
       try { if (await page.run(expression)) return true; } catch (e) { last = e; }
-      if (Date.now() > end) throw new Error(`timed out waiting for: ${expression}${last ? ' (' + last.message + ')' : ''}`);
+      if (Date.now() > end) {
+        // Say what the page was doing, so a failure on another machine can be read from its log.
+        let seen = '';
+        try {
+          seen = await page.run(`JSON.stringify({ href: location.href, ready: document.readyState, clock: Math.round(performance.now()),
+            version: window.AUTOOPTICS && AUTOOPTICS.version, started: window.AUTOOPTICS && AUTOOPTICS.started,
+            update: (document.getElementById('updateStatus') || {}).textContent,
+            stored: Object.keys(localStorage).filter(k => k.includes('update')).map(k => k + '=' + String(localStorage.getItem(k)).slice(0, 60)),
+            session: Object.keys(sessionStorage).map(k => k + '=' + String(sessionStorage.getItem(k)).slice(0, 60)),
+            log: (window.__kit && __kit.logText ? __kit.logText() : '').split('\\n').slice(-6) })`);
+        } catch (e) { seen = 'the page did not answer: ' + e.message; }
+        throw new Error(`timed out waiting for: ${expression}${last ? ' (' + last.message + ')' : ''}\n          page: ${seen}`);
+      }
       await new Promise(r => setTimeout(r, 40));
     }
   };
