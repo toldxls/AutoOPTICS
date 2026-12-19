@@ -1,8 +1,20 @@
 // Runs the real sketch on the Mac against a simulated ADS122C04 and a lumped
 // thermal plant, and checks the safety behaviour. See run.sh.
+//
+//   host_test [group] [seed]
+//
+// Each group is a fresh boot of the firmware (a new process), which is the only
+// honest way to test what happens at start-up:
+//   main       everything that can share one boot
+//   bootfault  a sensor already open when the board starts
+//   bootnoadc  no ADC on the bus when the board starts
+//   wdt        started by the watchdog; heating at once with a dead block reading
+//   wrap       millis() rolling over
+//   sweep      random sessions on a healthy stage: must never trip (seed = argv[2])
 #include "Arduino.h"
 #include "Wire.h"
 #include "IWatchdog.h"
+#include <random>
 
 uint32_t g_ms = 0;
 bool g_heaterPin = false;
@@ -12,35 +24,80 @@ IWatchdogSim IWatchdog;
 
 #include "../autooptics/autooptics.ino"
 
-// ---- plant: the pre-build calculated figures, not the measured ones ----------
+// ---- plant -----------------------------------------------------------------
 enum { BLK = 0, OIL = 1 };              // A0 = block, A1 = oil, as built
-static const double AMBIENT = 22.0;
-static const double HEAT_CAP = 8.5;      // J/K
-static const double LOSS = 0.018;        // W/K  (55 mW holds +3 C)
-static const double P_FULL = 0.315;      // W    (0.5 A through 1.26 ohm)
-static const double COUPLING = 0.35;     // oil rise / block rise
-static double tBlock = AMBIENT, tOil = AMBIENT;
+struct Plant {
+  double ambient;    // C
+  double heatCap;    // J/K
+  double loss;       // W/K
+  double pFull;      // W at 100 % duty
+  double coupling;   // oil rise / block rise
+  double oilTau;     // s
+  double lag;        // s, heater wire -> block (dead time); 0 = none
+};
+// The pre-build calculated figures: 55 mW holds +3 C, +17.5 C at full power.
+static const Plant CALC = {22.0, 8.5, 0.018, 0.315, 0.35, 20.0, 0.0};
+// The stage as measured at 0.5 A: tau 380 s, +3.5 C at full power, ~10 s dead time.
+static const Plant MEAS = {22.0, 34.0, 34.0 / 380.0, 3.5 * 34.0 / 380.0, 0.6, 20.0, 10.0};
+
+static Plant plant = CALC;
+static double tBlock = 22.0, tOil = 22.0;
+static double pEff = 0.0;                // heater power that has reached the block
+static double tLoose = 22.0;             // what a bead hanging in the air reads
+static bool blkLoose = false;            // block bead has come out of the block
+static bool supplyOn = true;             // heater supply switched on
+static double ambientRate = 0.0;         // room drift, C per second
+static double sensorOffset[2] = {0.0, 0.0};
 static bool plantFrozen = false;         // true: the test sets temperatures by hand
 static bool autoPing = true;
+static bool echo = false;                // feed the board's output straight back to it
+static size_t echoPos = 0;
+static uint32_t nextPingMs = 2000;
 static uint64_t onMs = 0, totalMs = 0;
 
-static void step() {
-  g_ms += 1;
-  if (autoPing && g_ms % 2000 == 0) for (char c : std::string("ping\n")) Serial.in.push_back(c);
-  loop();
-  if (!plantFrozen) {
-    double p = g_heaterPin ? P_FULL : 0.0;
-    tBlock += (p - LOSS * (tBlock - AMBIENT)) / HEAT_CAP * 0.001;
-    tOil += ((AMBIENT + COUPLING * (tBlock - AMBIENT)) - tOil) / 20.0 * 0.001;
+static void push(const char *s) { for (const char *p = s; *p; p++) Serial.in.push_back(*p); }
+static void send(const char *line) { push(line); Serial.in.push_back('\n'); }
+
+static void advancePlant(uint32_t ms) {
+  for (uint32_t i = 0; i < ms; i++) {
+    if (!plantFrozen) {
+      double p = (g_heaterPin && supplyOn) ? plant.pFull : 0.0;
+      if (plant.lag > 0.0) pEff += (p - pEff) / plant.lag * 0.001; else pEff = p;
+      plant.ambient += ambientRate * 0.001;
+      tBlock += (pEff - plant.loss * (tBlock - plant.ambient)) / plant.heatCap * 0.001;
+      tOil += ((plant.ambient + plant.coupling * (tBlock - plant.ambient)) - tOil) / plant.oilTau * 0.001;
+      tLoose += (plant.ambient - tLoose) / 15.0 * 0.001;
+    }
+    totalMs++;
+    if (g_heaterPin) onMs++;
   }
-  Wire.tempC[BLK] = tBlock;
-  Wire.tempC[OIL] = tOil;
-  totalMs++;
-  if (g_heaterPin) onMs++;
+  if (!blkLoose) tLoose = tBlock;
+  Wire.tempC[BLK] = (blkLoose ? tLoose : tBlock) + sensorOffset[BLK];
+  Wire.tempC[OIL] = tOil + sensorOffset[OIL];
 }
-static void run(double seconds) { for (long i = 0; i < (long)(seconds * 1000); i++) step(); }
-static void send(const char *line) { for (const char *p = line; *p; p++) Serial.in.push_back(*p); Serial.in.push_back('\n'); }
+
+static void step() {
+  uint32_t before = g_ms;
+  g_ms += 1;
+  if (autoPing && (int32_t)(g_ms - nextPingMs) >= 0) { send("ping"); nextPingMs = g_ms + 2000; }
+  loop();
+  if (echo) {
+    if (echoPos > Serial.out.size()) echoPos = 0;
+    for (; echoPos < Serial.out.size(); echoPos++) Serial.in.push_back(Serial.out[echoPos]);
+  }
+  advancePlant(g_ms - before);           // the loop itself may have taken time (slow I2C)
+}
+// Runs for this much simulated time (a step is 1 ms unless the loop itself took longer).
+static void run(double seconds) {
+  uint32_t end = g_ms + (uint32_t)(seconds * 1000 + 0.5);
+  while ((int32_t)(end - g_ms) > 0) step();
+}
+// The screen says one last thing and goes quiet.
+static void stopPinging() { send("ping"); step(); autoPing = false; }
 static double onFraction(double seconds) { onMs = totalMs = 0; run(seconds); return (double)onMs / totalMs; }
+// The main loop does not get to run for this long (as if blocked in USB or I2C).
+// The injected time is not held against the firmware in the watchdog-gap check.
+static void stall(uint32_t ms) { advancePlant(ms); g_ms += ms; IWatchdog.lastReload += ms; }
 
 // ---- reading the board's output --------------------------------------------
 static std::string lastLineWith(const char *needle) {
@@ -55,6 +112,11 @@ static std::string lastLineWith(const char *needle) {
   }
   return found;
 }
+static size_t countOf(const char *needle) {
+  size_t n = 0, pos = 0;
+  while ((pos = Serial.out.find(needle, pos)) != std::string::npos) { n++; pos++; }
+  return n;
+}
 static double field(const std::string &line, const char *key) {
   std::string k = std::string("\"") + key + "\":";
   size_t p = line.find(k);
@@ -62,29 +124,64 @@ static double field(const std::string &line, const char *key) {
   const char *s = line.c_str() + p + k.size();
   return strncmp(s, "null", 4) == 0 ? NAN : atof(s);
 }
+static bool isNull(const std::string &line, const char *key) {
+  return line.find(std::string("\"") + key + "\":null") != std::string::npos;
+}
 static std::string telem() { return lastLineWith("\"oil\""); }
+static int trip() { return (int)field(telem(), "trip"); }
+static int live() { return (int)field(telem(), "live"); }
+static double dutyNow() { return field(telem(), "duty"); }
+static bool modeIs(const char *m) { return telem().find(std::string("\"mode\":\"") + m + "\"") != std::string::npos; }
+static size_t telemCount() { return countOf("\"oil\""); }
+// Every telemetry line since the output was last cleared reports `key` either
+// as null or within tol of expect: never a wrong number.
+static bool neverWrong(const char *key, double expect, double tol) {
+  size_t pos = 0;
+  while (pos < Serial.out.size()) {
+    size_t end = Serial.out.find("\r\n", pos);
+    if (end == std::string::npos) break;
+    std::string line = Serial.out.substr(pos, end - pos);
+    pos = end + 2;
+    if (line.find("\"oil\"") == std::string::npos || isNull(line, key)) continue;
+    if (!(fabs(field(line, key) - expect) <= tol)) { printf("        wrong: %s\n", line.c_str()); return false; }
+  }
+  return true;
+}
 
-static int failures = 0;
+static int failures = 0, checks = 0;
 static void check(bool ok, const char *what) {
   printf("  %s  %s\n", ok ? "ok  " : "FAIL", what);
+  checks++;
   if (!ok) failures++;
 }
 static void section(const char *name) { printf("%s\n", name); Serial.out.clear(); }
-static void reset() {
+static void reset(const Plant &p = CALC) {
   send("off"); send("clear"); send("link 10"); send("maxduty 1"); send("tmax 40"); send("sp 25");
   send("kp 0.5"); send("ki 0.004");
   Wire.present = true;
   Wire.open[0] = Wire.open[1] = Wire.shorted[0] = Wire.shorted[1] = false;
-  plantFrozen = false; autoPing = true;
-  tBlock = tOil = AMBIENT;
+  Wire.glitchSamples[0] = Wire.glitchSamples[1] = 0;
+  Wire.latencyUs = 0; Wire.failEvery = 0; Wire.failCostMs = 0; Wire.stuck = false;
+  Wire.excitation = 3.3; Wire.refFloating = false;
+  plant = p;
+  plantFrozen = false; autoPing = true; echo = false; blkLoose = false; supplyOn = true;
+  ambientRate = 0.0; sensorOffset[0] = sensorOffset[1] = 0.0;
+  tBlock = tOil = tLoose = plant.ambient; pEff = 0.0;
   run(3);
 }
+static int finish() {
+  printf(failures ? "\n%d checks, %d FAILED\n" : "\n%d checks, all passed\n", checks, failures);
+  return failures ? 1 : 0;
+}
 
-int main() {
+// ============================================================================
+static int groupMain() {
   setup();
 
   section("boot and sensing");
-  run(5);
+  send("mode man"); send("duty 1"); run(0.5);
+  check(!g_heaterPin && Serial.out.find("no measurement yet") != std::string::npos, "heating refused before the first measurement");
+  run(4.5);
   std::string t = telem();
   check(!t.empty(), "telemetry arrives");
   check(fabs(field(t, "oil") - 22.0) < 0.002 && fabs(field(t, "blk") - 22.0) < 0.002, "both channels read the simulated 22.000 C");
@@ -93,11 +190,13 @@ int main() {
   check(Wire.reg[1] == 0x02 && (Wire.reg[0] & 0x0F) == 0x05, "ADC left at external ref, gain 4, PGA bypassed");
   check(onFraction(5) == 0.0, "heater stays off while idle");
   {
-    size_t n = 0, pos = 0;
     Serial.out.clear(); run(60);
-    while ((pos = Serial.out.find("\"oil\"", pos)) != std::string::npos) { n++; pos++; }
-    check(n == 60, "exactly one telemetry line per second");
+    check(telemCount() == 60, "exactly one telemetry line per second");
   }
+  send("get"); run(0.1);
+  t = lastLineWith("\"cfg\"");
+  check(t.find("\"fw\":\"0.3.0\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
+  check(Wire.begins == 1, "the I2C peripheral is started once");
 
   section("channel swap");
   tOil = 23.0; plantFrozen = true; run(3);
@@ -111,10 +210,11 @@ int main() {
   run(2400);
   double lo = 1e9, hi = -1e9;
   for (int i = 0; i < 600; i++) { run(1); double b = field(telem(), "blk"); lo = fmin(lo, b); hi = fmax(hi, b); }
-  printf("        block over the last 10 min: %.4f .. %.4f C, duty %.3f\n", lo, hi, field(telem(), "duty"));
+  printf("        block over the last 10 min: %.4f .. %.4f C, duty %.3f\n", lo, hi, dutyNow());
   check(lo > 24.95 && hi < 25.05, "block holds within +/-0.05 C of setpoint");
-  check(fabs(field(telem(), "duty") - 3 * LOSS / P_FULL) < 0.02, "steady duty matches the plant's loss");
+  check(fabs(dutyNow() - 3 * CALC.loss / CALC.pFull) < 0.02, "steady duty matches the plant's loss");
   check(hi - lo < 0.02, "no oscillation");
+  check(trip() == 0, "and nothing tripped on the way");
 
   section("duty clamp");
   reset();
@@ -136,6 +236,34 @@ int main() {
   check(onFraction(5) == 0.0, "duty is ignored outside manual mode");
   reset();
 
+  section("changing mode does not make the output jump");
+  plantFrozen = true; tBlock = 24.0;
+  send("mode pi"); run(2.5);
+  check(fabs(dutyNow() - 0.51) < 0.012, "off -> hold starts from the proportional term alone (kp x error)");
+  send("off"); send("mode man"); send("duty 0.2"); run(3);
+  send("mode pi"); run(2.5);
+  printf("        manual 0.2 -> hold, 1 C below setpoint, kp 0.5: duty %.3f\n", dutyNow());
+  check(fabs(dutyNow() - 0.51) < 0.012, "manual -> hold with a 1 C error gives kp x error, not that plus the old duty");
+  send("off"); tBlock = 25.0; run(2);
+  send("mode man"); send("duty 0.4"); run(3);
+  send("mode pi"); run(2.5);
+  check(fabs(dutyNow() - 0.4) < 0.002, "manual -> hold at the setpoint keeps the same duty");
+  check(fabs(onFraction(20) - 0.4) < 0.005, "and the heater carries on at it");
+  send("off"); tBlock = 25.2; run(2);
+  send("mode man"); send("duty 0.4"); run(3);
+  send("mode pi"); run(1.5);
+  check(dutyNow() > 0.28 && dutyNow() < 0.31, "manual -> hold above the setpoint steps down, never up");
+  double before = dutyNow();
+  send("mode man"); run(2.5);
+  check(fabs(dutyNow() - before) < 0.002 && modeIs("man"), "hold -> manual carries the present duty over");
+  send("off"); send("kp 4"); tBlock = 24.95; run(2);
+  send("mode man"); send("duty 0.3"); run(3);
+  send("mode pi"); run(2.5);
+  printf("        manual 0.3 -> hold, 0.05 C below setpoint, kp 4: duty %.3f\n", dutyNow());
+  check(fabs(dutyNow() - 0.3) < 0.01, "with a stiff gain and a small error the duty still does not move");
+  check(trip() == 0, "no fault from any of that");
+  reset();
+
   section("open block sensor while holding");
   send("mode pi"); send("sp 30"); run(10);
   check(onFraction(3) > 0.9, "heater is driving hard before the fault");
@@ -144,56 +272,362 @@ int main() {
   check(!g_heaterPin && onFraction(30) == 0.0, "heater off within 2 s of the lead opening, and stays off");
   t = telem();
   check(((int)field(t, "fault") & FAULT_BLOCK) && ((int)field(t, "trip") & FAULT_BLOCK), "block-sensor fault reported and latched");
-  check(std::isnan(field(t, "blk")), "open sensor reports null, not a cold temperature");
+  check(isNull(t, "blk") && isNull(t, "rb"), "open sensor reports null for temperature and resistance, not a cold number");
   send("mode pi"); run(3);
-  check(telem().find("\"mode\":\"off\"") != std::string::npos, "cannot re-enable while the fault is present");
+  check(modeIs("off"), "cannot re-enable while the fault is present");
   Wire.open[BLK] = false; run(3);
   check(field(telem(), "trip") == FAULT_BLOCK && onFraction(5) == 0.0, "stays tripped after the sensor comes back");
   send("mode pi"); run(3);
-  check(telem().find("\"mode\":\"off\"") != std::string::npos, "still refuses until cleared");
+  check(modeIs("off"), "still refuses until cleared");
   send("clear"); send("mode pi"); run(3);
-  check(telem().find("\"mode\":\"pi\"") != std::string::npos, "runs again after clear");
+  check(modeIs("pi"), "runs again after clear");
   reset();
 
   section("open oil sensor, shorted sensor");
   send("mode man"); send("duty 1"); run(4);
   Wire.open[OIL] = true; run(2.1);
-  check(!g_heaterPin && ((int)field(telem(), "trip") & FAULT_OIL), "open oil sensor also shuts the heater off");
+  check(!g_heaterPin && (trip() & FAULT_OIL), "open oil sensor also shuts the heater off");
   reset();
   send("mode man"); send("duty 1"); run(4);
   Wire.shorted[BLK] = true; run(2.1);
-  check(!g_heaterPin && ((int)field(telem(), "trip") & FAULT_BLOCK), "shorted block sensor shuts the heater off");
+  check(!g_heaterPin && (trip() & FAULT_BLOCK), "shorted block sensor shuts the heater off");
+  reset();
+
+  section("one bad sample");
+  send("mode man"); send("duty 0.5"); run(4);
+  Serial.out.clear(); Wire.glitchSamples[BLK] = 1; run(2.1);
+  check(!g_heaterPin && (trip() & FAULT_BLOCK), "a single open-circuit sample in a burst shuts the heater off");
+  check(countOf("\"blk\":null") == 1, "that cycle's reading is null, not an average with the bad sample in it");
+  run(3);
+  check(live() == 0 && trip() == FAULT_BLOCK && fabs(field(telem(), "blk") - tBlock) < 0.01, "the next reading is good again but the trip stays");
+  reset();
+
+  section("readings out of range without saturating the ADC");
+  plantFrozen = true; tBlock = 2.0; run(3);
+  t = telem();
+  check((live() & FAULT_BLOCK) && trip() == 0, "block at 2 C is a sensor fault (no trip: the heater was off)");
+  check(isNull(t, "blk") && isNull(t, "rb") && fabs(field(t, "oil") - 22.0) < 0.002, "and is sent as null; the good channel still reads");
+  tBlock = 95.0; run(3);
+  t = telem();
+  check(live() == (FAULT_BLOCK | FAULT_OVERTEMP) && isNull(t, "blk"), "block at 95 C is a sensor fault and an over-temperature, and is sent as null");
+  send("mode man"); run(1.5);
+  check(modeIs("off"), "heating refused while that is present");
+  tBlock = 22.0; run(3);
+  send("mode man"); send("duty 1"); run(3);
+  tOil = 3.0; run(2.1);
+  t = telem();
+  check(!g_heaterPin && (trip() & FAULT_OIL) && isNull(t, "oil") && isNull(t, "ro"), "oil at 3 C while heating trips, and oil / ro go null");
   reset();
 
   section("over-temperature cutoff");
   send("mode man"); send("duty 1"); run(4);
   plantFrozen = true; tBlock = 40.5; run(2.1);
-  check(!g_heaterPin && ((int)field(telem(), "trip") & FAULT_OVERTEMP), "block above cutoff trips");
+  check(!g_heaterPin && (trip() & FAULT_OVERTEMP), "block above cutoff trips");
   reset();
   send("mode man"); send("duty 1"); run(4);
   plantFrozen = true; tOil = 40.5; run(2.1);
-  check(!g_heaterPin && ((int)field(telem(), "trip") & FAULT_OVERTEMP), "oil above cutoff trips too");
+  check(!g_heaterPin && (trip() & FAULT_OVERTEMP), "oil above cutoff trips too");
   reset();
 
   section("ADC drops off the bus");
   send("mode man"); send("duty 1"); run(4);
   Wire.present = false; run(2.1);
-  check(!g_heaterPin && ((int)field(telem(), "trip") & FAULT_ADC), "heater off and ADC fault latched");
+  check(!g_heaterPin && (trip() & FAULT_ADC), "heater off and ADC fault latched");
+  check(isNull(telem(), "blk") && isNull(telem(), "oil"), "no reading is sent as null, not as the last value");
   int resetsBefore = Wire.resets;
   Wire.present = true; run(3);
   check(Wire.resets > resetsBefore && fabs(field(telem(), "blk") - tBlock) < 0.01, "ADC is re-initialised and reads again");
   check(onFraction(5) == 0.0, "heater stays off until cleared");
   reset();
 
+  section("I2C bus that is slow, flaky or stuck");
+  Wire.latencyUs = 400; Serial.out.clear(); run(20);
+  check(telemCount() == 20 && field(telem(), "fault") == 0 && fabs(field(telem(), "blk") - 22.0) < 0.002, "0.4 ms per transaction (a real 100 kHz bus): still one clean reading a second");
+  send("mode man"); send("duty 0.5"); run(3);
+  Wire.latencyUs = 3000; run(5);
+  check(!g_heaterPin && (trip() & FAULT_ADC), "a bus too slow to finish a burst in its cycle is an ADC fault, not a blind loop");
+  reset();
+  send("mode man"); send("duty 1"); run(4);
+  Wire.failEvery = 2; Wire.failCostMs = 25; run(3);
+  check(!g_heaterPin && (trip() & FAULT_ADC), "every second transaction failing: heater off, ADC fault latched");
+  check(onFraction(20) == 0.0, "and it stays off while the bus keeps failing");
+  Wire.failEvery = 7; run(10);
+  check((live() & FAULT_ADC) || fabs(field(telem(), "blk") - tBlock) < 0.01, "one transaction in seven failing: a fault or a correct reading, never a wrong one");
+  Wire.failEvery = 0; Wire.failCostMs = 0; run(5);
+  check(live() == 0 && (trip() & FAULT_ADC) && fabs(field(telem(), "blk") - tBlock) < 0.01, "reads again once the bus is healthy; the trip stays until cleared");
+  reset();
+  {
+    int beginsBefore = Wire.begins;
+    Wire.stuck = true; run(2.5);
+    check((live() & FAULT_ADC) && Wire.begins == beginsBefore, "a stuck bus is first just an ADC fault");
+    run(4);
+    check(Wire.begins == beginsBefore + 1 && Wire.ends >= 1, "after three failed cycles the I2C peripheral is restarted");
+    run(2);
+    check(live() == 0 && fabs(field(telem(), "blk") - 22.0) < 0.002, "and the ADC reads again without a power cycle");
+  }
+  reset();
+
+  section("ADC configuration changes behind the firmware's back");
+  plantFrozen = true; tBlock = 24.0; tOil = 23.0;
+  send("mode man"); send("duty 0.3"); run(4);
+  Serial.out.clear();
+  for (int i = 0; i < 12; i++) { run(0.9 + 0.037 * i); Wire.reg[1] = 0x00; }  // REG1 back to its reset value: internal reference
+  run(2);
+  check(neverWrong("blk", 24.0, 0.005) && neverWrong("oil", 23.0, 0.005), "REG1 reverting mid-run never produces a wrong temperature");
+  check(trip() == 0 && modeIs("man") && Wire.reg[1] == 0x02, "and the run carries on, with REG1 put back");
+  Serial.out.clear();
+  for (int i = 0; i < 8; i++) { run(1.3 + 0.11 * i); Wire.powerGlitch(); }      // the whole chip resets, mid-conversion or not
+  run(1);
+  check(neverWrong("blk", 24.0, 0.005) && neverWrong("oil", 23.0, 0.005), "the chip resetting never produces a wrong temperature either");
+  printf("        after 8 chip resets: trip %d (8 = the lost conversion was reported as an ADC fault)\n", trip());
+  run(3);
+  check(live() == 0 && fabs(field(telem(), "blk") - 24.0) < 0.005 && Wire.reg[1] == 0x02, "and it measures correctly again afterwards");
+  reset();
+
   section("screen stops talking");
   send("mode man"); send("duty 1"); run(4);
-  autoPing = false;
-  check(onFraction(9) == 1.0, "keeps heating inside the link timeout");
-  run(2);
-  check(!g_heaterPin && ((int)field(telem(), "trip") & FAULT_LINK), "heater off once the link timeout passes");
+  stopPinging();
+  check(onFraction(9.5) == 1.0, "keeps heating inside the link timeout");
+  run(1.5);
+  check(!g_heaterPin && (trip() & FAULT_LINK), "heater off once the link timeout passes");
   reset();
   autoPing = false; run(30);
-  check(field(telem(), "trip") == 0, "no link fault is raised while the heater is off");
+  check(trip() == 0, "no link fault is raised while the heater is off");
+  reset();
+
+  section("things that are not the screen do not keep the heater alive");
+  send("mode man"); send("duty 1"); run(4);
+  stopPinging(); echo = true; Serial.out.clear();
+  check(onFraction(9.5) == 1.0, "board's own output echoed back: still heating inside the timeout");
+  run(1.5);
+  check(!g_heaterPin && (trip() & FAULT_LINK), "but the echo does not hold the link up");
+  run(20);
+  check(countOf("\"msg\"") == 0 && telemCount() <= 33, "and the board never answers its own echo");
+  reset();
+  struct { const char *line; const char *what; } junk[] = {
+    {"zzz", "unknown commands"},
+    {"{\"t\":1.0,\"oil\":22.0}", "lines of JSON"},
+    {"SP 25", "commands in the wrong case"},
+    {"pings", "near-misses"},
+    {"25", "bare numbers"},
+    {"a line that is much too long to be a command, sent over and over by something else on the port", "over-long lines"},
+    {"   ", "blank lines"},
+  };
+  for (auto &j : junk) {
+    send("mode man"); send("duty 1"); run(4);
+    stopPinging();
+    for (int i = 0; i < 8; i++) { run(1.5); send(j.line); }   // 12 s of it, every 1.5 s
+    char what[96]; snprintf(what, sizeof what, "%s do not hold the link up", j.what);
+    check(!g_heaterPin && (trip() & FAULT_LINK), what);
+    reset();
+  }
+  send("mode man"); send("duty 1"); run(4);
+  autoPing = false;
+  for (int i = 0; i < 12; i++) { run(5); send("ping"); }
+  check(g_heaterPin && trip() == 0, "a ping every 5 s does");
+  reset();
+  send("mode man"); send("duty 1"); run(4);
+  autoPing = false;
+  for (int i = 0; i < 12; i++) { run(5); send("sp 999"); }
+  check(g_heaterPin && trip() == 0, "so does a known command that is refused: the screen is plainly there");
+  reset();
+  send("mode man"); send("duty 1"); run(4);
+  autoPing = false; Serial.out.clear();
+  for (int i = 0; i < 400; i++) { run(0.03); send("{\"msg\":\"refused: line too long\"}"); }
+  check(countOf("\"msg\"") == 0, "lines starting with { get no reply at all");
+  reset();
+
+  section("link timeout range");
+  send("link 0"); send("get"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "link") == 10, "link 0 (off) is refused");
+  send("link 2"); send("link 3601"); send("link -5"); send("get"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "link") == 10, "below 3 s and above 3600 s refused");
+  send("link 3600"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "link") == 3600, "3600 s accepted");
+  send("link 3"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "link") == 3, "3 s accepted");
+  send("mode man"); send("duty 1"); run(3);
+  stopPinging();
+  check(onFraction(2.8) == 1.0, "with link 3, still heating 2.8 s after the last word from the screen");
+  run(0.5);
+  check(!g_heaterPin && (tripFault & FAULT_LINK), "and off by 3.3 s");
+  run(1);
+  check(trip() == FAULT_LINK, "reported in the next telemetry line");
+  reset();
+
+  section("a flood of input");
+  send("mode man"); send("duty 0.5"); run(4);
+  stopPinging(); Serial.out.clear();
+  {
+    bool capped = true;
+    uint32_t t0 = g_ms;
+    uint32_t offAt = 0;
+    for (int i = 0; i < 14000; i++) {
+      while (Serial.in.size() < 4096) push("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n");
+      size_t n = Serial.in.size();
+      step();
+      if (n - Serial.in.size() > 128) capped = false;
+      if (!offAt && (tripFault & FAULT_LINK)) offAt = g_ms - t0;
+    }
+    Serial.in.clear();
+    check(capped, "at most 128 bytes are taken per pass of the loop");
+    printf("        link timeout fired %.1f s into the flood\n", offAt / 1000.0);
+    check(!g_heaterPin && offAt > 9900 && offAt < 10200, "the link timeout still fires on time");
+    check(telemCount() == 14, "and measurement carries on at one line a second");
+  }
+  reset();
+
+  section("main loop held up");
+  send("mode man"); send("duty 0.5"); run(5.3);
+  Serial.out.clear();
+  stall(1500); run(5);
+  check(trip() == 0 && live() == 0 && modeIs("man"), "a 1.5 s stall with a healthy ADC is not an ADC fault");
+  check(telemCount() >= 4 && fabs(field(telem(), "blk") - tBlock) < 0.01, "measurement picks up again straight away");
+  {
+    bool clean = true;
+    for (int i = 0; i < 24; i++) { run(3.07); stall(i % 3 == 0 ? 300 : (i % 3 == 1 ? 700 : 2600)); if (trip() || live()) clean = false; }
+    run(3);
+    check(clean && trip() == 0 && modeIs("man"), "stalls of 0.3, 0.7 and 2.6 s at every phase of the cycle: no fault");
+    check(countOf("loop held up") >= 1, "a burst spoiled by a stall is repeated, and says so");
+    check(fabs(onFraction(20) - 0.5) < 0.01, "and the heater is back on its duty afterwards");
+  }
+  for (int i = 0; i < 20; i++) { run(0.1); stall(600); }
+  run(1.2);
+  check(!g_heaterPin && (trip() & FAULT_ADC), "but a loop that never lets a burst finish is a fault within a few cycles");
+  reset();
+
+  section("block not responding to heat (fault 32)");
+  run(130);                                 // idle and steady: the unheated reference is taken
+  plantFrozen = true;                       // from here the block reading stays flat, whatever the heater does
+  send("sp 25"); send("mode pi");
+  check(onFraction(295) > 0.99, "full power for the first 295 s: nothing is judged before 300 s");
+  Serial.out.clear(); run(8);
+  check(!g_heaterPin && trip() == FAULT_NO_RESPONSE, "a flat block reading at full power trips fault 32 at 300 s");
+  check(Serial.out.find("block is not warming") != std::string::npos, "with a message saying what to look at");
+  check(live() == 0, "it is a trip only: nothing is 'present' once the heater is off");
+  send("mode pi"); run(3);
+  check(modeIs("off") && onFraction(20) == 0.0, "latched: no heating until cleared");
+  send("clear"); send("mode pi"); run(3);
+  check(modeIs("pi"), "clear allows another try");
+  reset();
+  plantFrozen = true;
+  send("mode man"); send("duty 1");
+  check(onFraction(240) > 0.99 && trip() == 0, "a 4 minute Manual step at 100 % cannot trip it, even with a flat reading");
+  send("off"); run(5); send("mode man"); send("duty 1"); run(240);
+  check(trip() == 0 && g_heaterPin, "nor can a second one straight after: the count starts again");
+  reset();
+  plantFrozen = true;
+  send("mode man"); send("duty 0.9"); run(900);
+  check(trip() == 0 && modeIs("man"), "Manual below the clamp is not judged at all");
+  reset();
+  plantFrozen = true;
+  send("maxduty 0.3"); send("sp 35"); send("mode pi"); run(900);
+  check(trip() == 0 && modeIs("pi"), "a clamp below 50 % is not judged (too little power to expect a clear rise)");
+  reset();
+  plantFrozen = true;
+  send("maxduty 0.6"); send("sp 35"); send("mode pi"); run(310);
+  check(!g_heaterPin && trip() == FAULT_NO_RESPONSE, "a 60 % clamp with a flat reading does trip");
+  reset();
+  supplyOn = false;
+  send("sp 25"); send("mode pi"); run(310);
+  check(trip() == FAULT_NO_RESPONSE, "heater supply switched off: trips too (the block really is not warming)");
+  reset();
+  send("sp 30"); send("mode pi"); run(1200);
+  printf("        calculated stage, 20 min toward 30 C: block %.2f C, duty %.2f\n", field(telem(), "blk"), dutyNow());
+  check(trip() == 0 && modeIs("pi"), "a block that does warm is left alone");
+  reset();
+
+  section("oil reading hotter than the block (fault 32)");
+  plantFrozen = true; tBlock = 22.0; tOil = 24.5;
+  run(200);
+  check(trip() == 0, "ignored while the heater is off");
+  send("mode man"); send("duty 0.2"); run(55);
+  check(trip() == 0 && modeIs("man"), "oil 2.5 C above block while heating: nothing for the first 55 s");
+  Serial.out.clear(); run(10);
+  check(!g_heaterPin && trip() == FAULT_NO_RESPONSE, "then fault 32");
+  check(Serial.out.find("oil reads hotter than the block") != std::string::npos, "with its own message");
+  reset();
+  plantFrozen = true; tBlock = 22.0; tOil = 23.8;
+  send("mode man"); send("duty 0.2"); run(900);
+  check(trip() == 0 && modeIs("man"), "oil 1.8 C above block for 15 min: inside the margin, no trip");
+  for (int i = 0; i < 6; i++) { tOil = 30.0; run(45); tOil = 23.0; run(15); }
+  check(trip() == 0 && modeIs("man"), "45 s excursions (a hand near the bead) do not add up to a trip");
+  reset();
+
+  section("measured stage: a healthy block is never tripped");
+  reset(MEAS); run(130);
+  send("sp 25"); send("mode pi"); run(3600);
+  printf("        default gains, +3 C: block %.3f C, duty %.3f after 1 h\n", field(telem(), "blk"), dutyNow());
+  check(trip() == 0 && modeIs("pi") && fabs(field(telem(), "blk") - 25.0) < 0.3, "hold at +3 C (86 % duty) with the default gains");
+  reset(MEAS); run(130);
+  send("kp 4"); send("ki 0.016"); send("sp 25"); send("mode pi"); run(3600);
+  printf("        kp 4 / ki 0.016, +3 C: block %.3f C, duty %.3f after 1 h\n", field(telem(), "blk"), dutyNow());
+  check(trip() == 0 && modeIs("pi") && fabs(field(telem(), "blk") - 25.0) < 0.05, "the same with the suggested gains");
+  reset(MEAS); run(130);
+  send("sp 30"); send("mode pi"); run(7200);
+  printf("        setpoint out of reach: block %.3f C at duty %.2f after 2 h\n", field(telem(), "blk"), dutyNow());
+  check(trip() == 0 && modeIs("pi") && dutyNow() == 1.0, "setpoint out of reach: 2 h at full power, block at its ceiling and creeping");
+  send("off"); run(10); send("mode pi"); run(3600);
+  check(trip() == 0 && modeIs("pi"), "switched off and on again while hot: another hour at the ceiling");
+  ambientRate = -1.0 / 1800.0; run(1800); ambientRate = 0.0; run(600);
+  check(trip() == 0 && modeIs("pi"), "room cooling 1 C in half an hour while at the ceiling");
+  reset(MEAS); run(130);
+  send("mode man"); send("duty 1"); run(120); send("off"); run(60);
+  send("mode man"); send("duty 1"); run(3600);
+  check(trip() == 0 && modeIs("man"), "a short Manual step, then Manual at 100 % for an hour");
+  {
+    Plant weak = MEAS; weak.pFull *= 0.5;
+    reset(weak); run(130);
+    send("sp 30"); send("mode pi"); run(3600);
+    bool half = trip() == 0 && modeIs("pi");
+    weak = MEAS; weak.pFull *= 0.25;
+    reset(weak); run(130);
+    send("sp 30"); send("mode pi"); run(3600);
+    check(half && trip() == 0 && modeIs("pi"), "supply turned down to a half and to a quarter of the measured power");
+  }
+  reset(MEAS); run(130);
+  send("maxduty 0.6"); send("sp 30"); send("mode pi"); run(3600);
+  check(trip() == 0 && modeIs("pi"), "clamp at 60 %, setpoint out of reach");
+  {
+    Plant lid = MEAS; lid.coupling = 0.95;
+    reset(lid); sensorOffset[OIL] = 0.5; run(130);
+    send("sp 30"); send("mode pi"); run(3600);
+    check(trip() == 0 && modeIs("pi"), "oil nearly as hot as the block (lid on) and reading 0.5 C high");
+  }
+
+  section("measured stage: a block sensor that is not in the block is caught");
+  reset(MEAS); run(130);
+  blkLoose = true;
+  send("sp 25"); send("mode pi");
+  {
+    int s = 0;
+    for (; s < 900 && trip() == 0; s++) run(1);
+    printf("        never in the block, 0.5 A: tripped after %d s, real block at +%.2f C\n", s, tBlock - plant.ambient);
+    check(trip() == FAULT_NO_RESPONSE && s <= 310 && tBlock - plant.ambient < 2.2, "bead never in the block: off within 310 s, real block under +2.2 C");
+  }
+  reset(MEAS); run(130);
+  send("sp 24"); send("mode pi"); run(1800);
+  blkLoose = true;
+  {
+    int s = 0;
+    double peak = 0;
+    for (; s < 1200 && trip() == 0; s++) { run(1); peak = fmax(peak, tBlock - plant.ambient); }
+    printf("        falls out during a +2 C hold: tripped after %d s, real block peaked at +%.2f C\n", s, peak);
+    check(trip() == FAULT_NO_RESPONSE && s <= 420, "bead falling out during a hold: off within 7 min");
+  }
+  for (double power : {4.0, 16.0}) {
+    Plant hot = MEAS; hot.pFull *= power;
+    reset(hot); run(130);
+    blkLoose = true;
+    send("sp 25"); send("mode pi");
+    int s = 0;
+    for (; s < 900 && trip() == 0; s++) run(1);
+    printf("        never in the block, %.0fx the power (+%.0f C ceiling): tripped after %d s, real block at +%.1f C\n",
+           power, 3.5 * power, s, tBlock - plant.ambient);
+    char what[96]; snprintf(what, sizeof what, "supply turned up %.0fx: caught by the oil check well before 300 s", power);
+    check(trip() == FAULT_NO_RESPONSE && s < 250 && Serial.out.find("oil reads hotter") != std::string::npos, what);
+    Serial.out.clear();
+  }
   reset();
 
   section("wiring diagnostics");
@@ -232,13 +666,22 @@ int main() {
   check(fabs(field(lastLineWith("\"probe\""), "code") / 8388608.0 * 2.048 - 0.3335) < 0.002, "probe returns the raw code for the requested setup");
   check(Wire.reg[1] == 0x02 && field(telem(), "fault") == 0, "normal sensing resumes after a probe");
   Serial.out.clear(); send("probe 81 00 00 00"); send("probe D1 00 00 00"); run(3);
-  {
-    size_t n = 0, pos = 0;
-    while ((pos = Serial.out.find("\"probe\"", pos)) != std::string::npos) { n++; pos++; }
-    check(n == 2 && fabs(field(lastLineWith("\"probe\":2"), "code") / 8388608.0 * 2.048 * 4 - 3.3) < 0.005, "queued probes run in order, one answer each");
-  }
+  check(countOf("\"probe\"") == 2 && fabs(field(lastLineWith("\"probe\":2"), "code") / 8388608.0 * 2.048 * 4 - 3.3) < 0.005, "queued probes run in order, one answer each");
   Serial.out.clear(); send("probe 91 00"); send("probe 91 00 00 zz"); send("probe 91 00 00 00 00"); run(3);
   check(lastLineWith("\"probe\"").empty(), "malformed probes refused");
+  reset();
+
+  section("diag, probe and dfu only with the heater off");
+  for (const char *m : {"mode pi", "mode man"}) {
+    send("sp 30"); send(m); send("duty 0.5"); run(3); Serial.out.clear();
+    send("diag"); send("probe 91 00 00 00"); send("dfu"); run(3);
+    char what[96]; snprintf(what, sizeof what, "all three refused in '%s', and nothing ran", m);
+    check(countOf("refused: turn the heater off first") == 3 && countOf("\"diag\"") == 0 && countOf("\"probe\"") == 0
+          && countOf("entering bootloader") == 0 && !modeIs("off"), what);
+    reset();
+  }
+  Serial.out.clear(); send("dfu"); run(0.2);
+  check(countOf("entering bootloader") == 1, "dfu is accepted with the heater off");
   reset();
 
   section("command validation");
@@ -253,13 +696,168 @@ int main() {
   send("mode man"); send("duty 1.5"); run(3);
   check(onFraction(5) == 0.0, "duty above 1 refused");
   send("off");
+  Serial.out.clear();
   send("this line is far too long to be a command and must be thrown away whole, not run as its tail: mode man");
   run(3);
-  check(telem().find("\"mode\":\"off\"") != std::string::npos, "over-long line discarded");
+  check(modeIs("off") && countOf("line too long") == 1, "over-long line discarded, with one reply");
+  Serial.out.clear();
+  send("{\"this\":\"is far too long as well, but it starts with a brace so it is the board's own output\",\"mode\":\"man\"}");
+  send("bogus"); run(1.5);
+  check(countOf("line too long") == 0 && countOf("unknown command") == 1, "an over-long line starting with { gets no reply; an unknown command gets one");
 
   printf("worst gap between watchdog reloads: %u ms\n", IWatchdog.worstGap);
   check(IWatchdog.worstGap < 500, "main loop never stalls for long (watchdog is 4 s)");
+  return finish();
+}
 
-  printf(failures ? "\n%d CHECK(S) FAILED\n" : "\nall checks passed\n", failures);
-  return failures ? 1 : 0;
+// ---- a sensor already open when the board starts ---------------------------
+static int groupBootFault() {
+  Wire.open[BLK] = true;
+  setup();
+  section("block sensor open at boot");
+  onMs = totalMs = 0;
+  send("mode man"); send("duty 1"); run(3);
+  send("mode pi"); run(3);
+  send("mode man"); send("duty 1"); run(3);
+  std::string t = telem();
+  check(onMs == 0, "the heater never comes on, whatever is asked");
+  check(modeIs("off") && live() == FAULT_BLOCK && trip() == 0 && isNull(t, "blk"), "fault shown as present (not as a trip: nothing was running), reading null");
+  check(countOf("no measurement yet") == 1 && countOf("fault active") == 2, "each request is refused with the reason");
+  Wire.open[BLK] = false; run(3);
+  send("mode man"); send("duty 0.5"); run(3);
+  check(modeIs("man") && fabs(onFraction(10) - 0.5) < 0.01, "once the sensor is connected it runs, with nothing to clear");
+  return finish();
+}
+
+static int groupBootNoAdc() {
+  Wire.present = false;
+  setup();
+  section("no ADC on the bus at boot");
+  onMs = totalMs = 0;
+  send("mode man"); send("duty 1"); run(5);
+  send("mode man"); send("duty 1"); run(3);
+  check(onMs == 0 && modeIs("off") && live() == FAULT_ADC, "heater stays off, ADC fault shown");
+  check(telemCount() >= 7 && isNull(telem(), "blk") && isNull(telem(), "oil"), "telemetry still arrives, readings null");
+  check(IWatchdog.worstGap < 500, "and the loop keeps turning");
+  Wire.present = true; run(4);
+  send("mode man"); send("duty 0.5"); run(3);
+  check(live() == 0 && modeIs("man") && fabs(field(telem(), "blk") - tBlock) < 0.01, "plugging the ADC in brings it up without a restart");
+  return finish();
+}
+
+// ---- restarted by the watchdog ---------------------------------------------
+static int groupWdt() {
+  IWatchdog.wasReset = true;
+  setup();
+  section("restart by the watchdog is reported");
+  run(3);
+  check(modeIs("off") && !g_heaterPin, "comes up with the heater off");
+  send("get"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "wdt") == 1, "cfg carries wdt 1");
+  run(30); Serial.out.clear(); send("get"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "wdt") == 1, "and keeps carrying it, however late the screen connects");
+  send("clear"); send("get"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "wdt") == 0, "until clear");
+
+  section("heating straight after boot with a dead block reading");
+  // No unheated reference has been taken yet (that needs a minute of idle), so
+  // the reading at the moment heating starts is used.
+  plantFrozen = true;
+  send("sp 25"); send("mode pi");
+  check(onFraction(295) > 0.99, "full power for 295 s");
+  run(8);
+  check(!g_heaterPin && trip() == FAULT_NO_RESPONSE, "then fault 32");
+  return finish();
+}
+
+// ---- millis() rolling over --------------------------------------------------
+static int groupWrap() {
+  g_ms = 0xFFFFFFFFu - 40000u;
+  nextPingMs = g_ms + 2000;
+  setup();
+  section("millis() rolls over at 49.7 days");
+  run(5);
+  send("mode man"); send("duty 0.25"); run(3);
+  Serial.out.clear();
+  double f = onFraction(24);                 // to 8 s before the roll-over
+  stopPinging();
+  f = (f * 24 + onFraction(9) * 9) / 33;     // across it
+  check(g_ms < 100000u, "the clock has wrapped");
+  check(fabs(f - 0.25) < 0.01, "heater duty is unaffected across the wrap");
+  check(telemCount() == 33 && trip() == 0 && live() == 0, "one telemetry line a second, no fault");
+  check(countOf("loop held up") == 0, "and it is not mistaken for a stall");
+  check(g_heaterPin || dutyNow() == 0.25, "still running 9 s after the last word from the screen");
+  run(1.5);
+  check(!g_heaterPin && tripFault == FAULT_LINK, "a link timeout that spans the wrap still fires on time");
+  autoPing = true; nextPingMs = g_ms;
+  send("clear"); send("sp 25"); send("mode pi"); run(600);
+  check(trip() == 0 && modeIs("pi") && field(telem(), "blk") > 24.5, "and control carries on afterwards");
+  return finish();
+}
+
+// ---- random sessions on a healthy stage: nothing may trip -------------------
+static int groupSweep(unsigned seed) {
+  std::mt19937 gen(seed);
+  auto U = [&](double a, double b) { return a + (b - a) * (gen() / 4294967296.0); };
+  Plant p;
+  double tau = U(350, 450), ceiling = 3.5 * U(0.5, 2.0);   // supply from 0.35 A to 0.7 A
+  p.ambient = U(19, 26);
+  p.heatCap = 34.0;
+  p.loss = p.heatCap / tau;
+  p.pFull = ceiling * p.loss;
+  p.coupling = U(0.35, 0.9);
+  p.oilTau = U(10, 40);
+  p.lag = U(5, 15);
+  plant = p;
+  tBlock = tOil = tLoose = p.ambient;
+  sensorOffset[BLK] = U(-0.25, 0.25);
+  sensorOffset[OIL] = U(-0.25, 0.25);
+  bool stiff = U(0, 1) < 0.5;
+  advancePlant(0);
+  setup();
+  run(U(2, 200));
+  send(stiff ? "kp 4" : "kp 0.5"); send(stiff ? "ki 0.016" : "ki 0.004");
+  printf("seed %u: tau %.0f s, +%.2f C at full power, coupling %.2f, kp %s\n", seed, tau, ceiling, p.coupling, stiff ? "4" : "0.5");
+  bool clean = true;
+  double hours = 0;
+  for (int a = 0; a < 14 && clean; a++) {
+    char cmd[48], what[96];
+    ambientRate = (plant.ambient > 27.5 ? -1 : plant.ambient < 18.5 ? 1 : U(-1, 1)) * 0.5 / 3600.0;  // up to 0.5 C/h either way
+    double kind = U(0, 1);
+    double secs = U(20, 1500);
+    if (kind < 0.45) {
+      double sp = fmin(39.0, plant.ambient + U(-1.0, 8.0));   // often out of reach
+      if (U(0, 1) < 0.25) { snprintf(cmd, sizeof cmd, "maxduty %.2f", U(0.5, 1.0)); send(cmd); }
+      snprintf(cmd, sizeof cmd, "sp %.2f", sp); send(cmd); send("mode pi");
+      snprintf(what, sizeof what, "hold %.2f C for %.0f s", sp, secs);
+    } else if (kind < 0.8) {
+      double d = U(0, 1) < 0.5 ? 1.0 : U(0, 1);
+      send("mode man"); snprintf(cmd, sizeof cmd, "duty %.2f", d); send(cmd);
+      snprintf(what, sizeof what, "manual %.2f for %.0f s", d, secs);
+    } else {
+      send("off"); send("maxduty 1");
+      snprintf(what, sizeof what, "off for %.0f s", secs);
+    }
+    run(secs);
+    hours += secs / 3600.0;
+    if (trip() != 0 || live() != 0) {
+      clean = false;
+      printf("  TRIPPED during action %d (%s): %s\n", a, what, telem().c_str());
+    }
+  }
+  char what[96]; snprintf(what, sizeof what, "seed %u: %.1f h of random use, nothing tripped", seed, hours);
+  check(clean, what);
+  return finish();
+}
+
+int main(int argc, char **argv) {
+  std::string group = argc > 1 ? argv[1] : "main";
+  if (group == "main") return groupMain();
+  if (group == "bootfault") return groupBootFault();
+  if (group == "bootnoadc") return groupBootNoAdc();
+  if (group == "wdt") return groupWdt();
+  if (group == "wrap") return groupWrap();
+  if (group == "sweep") return groupSweep(argc > 2 ? (unsigned)atoi(argv[2]) : 1);
+  fprintf(stderr, "unknown group %s\n", group.c_str());
+  return 2;
 }
