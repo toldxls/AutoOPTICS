@@ -4,46 +4,100 @@
 <meta charset="utf-8">
 <script>
 // Bootstrap. Keep this first in the file. It applies the chosen theme before
-// anything is drawn and, if a newer build of this page has been downloaded
-// (see "Updates" under Preferences), swaps that build in before the app starts.
+// anything is drawn, and it decides which build of this page runs: the one in
+// this file, or a newer one that was downloaded earlier (see "Updates" under
+// Preferences). A downloaded build is only ever run if its signature checks out
+// against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
+// fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.3.4';
-  function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+  var BUILT_IN = '0.4.0';
+  // Public half of the key that signs releases (tools/sign-update.mjs).
+  var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
+  // Web addresses (host names) this page may be served from and still be
+  // allowed to talk to the stage. None yet. A copy opened from a file, or from
+  // the launcher on this computer, is not affected by the list.
+  var ALLOWED_HOSTS = [];
+  var UPDATE_KEY = 'autooptics.update.v1', PENDING_KEY = 'autooptics.update.pending', BAD_KEY = 'autooptics.update.bad';
+
+  // Browser storage that never throws (it can be full, switched off or blocked).
+  function area(which) {
+    return {
+      get: function (key) { try { return window[which].getItem(key); } catch (e) { return null; } },
+      set: function (key, value) { try { window[which].setItem(key, value); return true; } catch (e) { return false; } },
+      del: function (key) { try { window[which].removeItem(key); } catch (e) { /* nothing to do */ } }
+    };
+  }
+  var store = area('localStorage'), session = area('sessionStorage');
+  function read(key) { try { return JSON.parse(store.get(key)); } catch (e) { return null; } }
   function newer(a, b) {
     a = String(a).replace(/^v/, '').split('.'); b = String(b).replace(/^v/, '').split('.');
     for (var i = 0; i < 3; i++) { var d = (parseInt(a[i], 10) || 0) - (parseInt(b[i], 10) || 0); if (d) return d > 0; }
     return false;
   }
+  function bytes(b64) {
+    var raw = atob(b64), out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  // Resolves true only if sig is a valid signature of exactly this text.
+  function verify(html, sig) {
+    try {
+      return crypto.subtle.importKey('spki', bytes(UPDATE_PUBLIC_KEY), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+        .then(function (key) {
+          return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, bytes(String(sig).trim()), new TextEncoder().encode(html));
+        })
+        .then(function (ok) { return ok === true; }, function () { return false; });
+    } catch (e) { return Promise.resolve(false); }
+  }
+
   var prefs = read('autooptics.prefs.v1') || {};
   if (prefs.theme === 'light' || prefs.theme === 'dark') document.documentElement.setAttribute('data-theme', prefs.theme);
 
   var before = window.AUTOOPTICS;          // present when this is a downloaded build that was just swapped in
-  var app = window.AUTOOPTICS = { version: BUILT_IN, installed: before ? before.installed : BUILT_IN,
-                                  swapping: false, newer: newer };
-  if (before) return;
-  // A copy served from a web address is refreshed simply by loading it, and
-  // browser storage there may be shared with other sites on the same host, so
-  // it must never run a build taken from storage.
-  if (location.protocol === 'https:' || /[?&]builtin\b/.test(location.search)) return;
+  var hosted = location.protocol === 'https:';
+  var app = window.AUTOOPTICS = {
+    version: BUILT_IN, installed: before ? before.installed : BUILT_IN,
+    newer: newer, verify: verify, store: store, session: session,
+    hosted: hosted, hostOk: !hosted || ALLOWED_HOSTS.indexOf(location.hostname) >= 0,
+    start: null, started: false
+  };
 
-  var update = read('autooptics.update.v1');
-  if (!update || !update.html || !newer(update.version, BUILT_IN)) return;
-  if ((prefs.update || 'auto') !== 'auto' && !update.accepted) return;
-  // A build that starts up clears this marker. Finding it still set means the
-  // downloaded build did not get as far as running last time, so drop it and
-  // remember not to fetch that version again automatically.
-  if (localStorage.getItem('autooptics.update.pending') === update.version) {
-    localStorage.removeItem('autooptics.update.v1');
-    localStorage.removeItem('autooptics.update.pending');
-    localStorage.setItem('autooptics.update.bad', update.version);
-    return;
-  }
-  localStorage.setItem('autooptics.update.pending', update.version);
-  app.swapping = true;                     // tells the app script below not to start
-  document.documentElement.style.visibility = 'hidden';
-  document.addEventListener('DOMContentLoaded', function () {
-    document.open(); document.write(update.html); document.close();
-  });
+  // Called by the last script in the file, once the app below has registered
+  // app.start. Either starts this build or replaces the page with a newer one.
+  app.boot = function () {
+    function startHere() {
+      document.documentElement.style.visibility = '';
+      if (typeof app.start === 'function') app.start();
+    }
+    if (before) return startHere();        // this is the downloaded build; it was verified just before the swap
+    // A copy served from a web address is refreshed simply by loading it, and
+    // must never run code taken from storage.
+    if (hosted || /[?&]builtin\b/.test(location.search)) return startHere();
+
+    var update = read(UPDATE_KEY);
+    if (!update || typeof update.html !== 'string' || typeof update.sig !== 'string' ||
+        typeof update.version !== 'string' || !newer(update.version, BUILT_IN)) return startHere();
+    if (prefs.update === 'notify' && !update.accepted) return startHere();
+    // A build that starts up clears this marker. Finding it still there, and
+    // not from a moment ago (a quick second reload, or a second window), means
+    // the downloaded build did not get as far as running: drop it and remember
+    // not to fetch that version again automatically.
+    var mark = String(store.get(PENDING_KEY) || '').split('@');
+    var tried = mark[0] === update.version;
+    if (tried && !(Date.now() - (+mark[1] || 0) < 15000)) {
+      store.del(UPDATE_KEY); store.del(PENDING_KEY); store.set(BAD_KEY, update.version);
+      return startHere();
+    }
+    document.documentElement.style.visibility = 'hidden';
+    verify(update.html, update.sig).then(function (ok) {
+      if (!ok || update.html.indexOf("var BUILT_IN = '" + update.version + "'") < 0) {
+        store.del(UPDATE_KEY); store.del(PENDING_KEY);     // not ours, or damaged: never run it
+        return startHere();
+      }
+      if (!tried) store.set(PENDING_KEY, update.version + '@' + Date.now());
+      document.open(); document.write(update.html); document.close();
+    });
+  };
 })();
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -57,7 +111,8 @@
     --page: #f9f9f9; --surface: #ffffff; --text: #191919; --text2: #666666;
     --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.05);
     --oil: #257de0; --block: #f47230; --duty: #00b894;
-    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+    --good: #0aac23; --warning: #fbb315; --critical: #cf3233;
+    --link: #1f6fcc; --action: #1f6fcc; --warntext: #8a5a00;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme=light]) {
@@ -65,6 +120,7 @@
       --page: #0b0b0b; --surface: #191919; --text: #efefef; --text2: #9c9c9c;
       --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.07);
       --oil: #338ced; --block: #e76624; --duty: #00a888;
+      --link: #5aa5f5; --warntext: #fbb315;
     }
   }
   :root[data-theme=dark] {
@@ -72,20 +128,28 @@
     --page: #0b0b0b; --surface: #191919; --text: #efefef; --text2: #9c9c9c;
     --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.07);
     --oil: #338ced; --block: #e76624; --duty: #00a888;
+    --link: #5aa5f5; --warntext: #fbb315;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--page); color: var(--text);
          font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1280px; margin: 0 auto; padding: 16px 20px 40px; }
-  h1 { font-size: 17px; font-weight: 600; margin: 0; }
+  main { max-width: 1280px; margin: 0 auto; padding: 0 20px 40px; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; white-space: nowrap; }
+  h1 .ver { font-size: 12px; font-weight: 400; color: var(--text2); margin-left: 4px; }
   h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; }
-  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-  header .spacer { flex: 1; }
+  a { color: var(--link); }
+  /* The top bar stays in view, so the heater and Match buttons are always one click away. */
+  header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
+           margin: 0 -20px 14px; padding: 10px 20px; background: var(--page); border-bottom: 1px solid var(--border); }
+  header .group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header .group.actions { flex: 1 0 auto; flex-wrap: nowrap; justify-content: center; }
+  header .group.right { justify-content: flex-end; margin-left: auto; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
   .muted { color: var(--text2); }
   .small { font-size: 12px; }
   .num { font-variant-numeric: tabular-nums; }
+  .warn { color: var(--warntext); }
 
   button, input, select { font: inherit; color: inherit; }
   button { background: var(--surface); border: 1px solid var(--axis); border-radius: 7px;
@@ -96,47 +160,67 @@
   button.primary:hover:not(:disabled) { background: var(--text); opacity: 0.85; }
   button.stop { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 600; }
   button.stop:hover:not(:disabled) { background: var(--critical); opacity: 0.88; }
+  button.match { background: var(--action); border-color: var(--action); color: #fff; font-weight: 600; padding: 6px 20px; }
+  button.match:hover:not(:disabled) { background: var(--action); opacity: 0.88; }
+  button.match.flash { background: var(--good); border-color: var(--good); }
+  #powerBtn { min-width: 132px; font-weight: 600; }
   input[type=number] { width: 92px; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 7px;
                        background: var(--surface); font-variant-numeric: tabular-nums; }
   select { padding: 5px 8px; border: 1px solid var(--axis); border-radius: 7px; background: var(--surface); }
   :focus-visible { outline: 2px solid var(--oil); outline-offset: 2px; }
 
   .pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px;
-          border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; }
+          border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; white-space: nowrap; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--axis); flex: none; }
   .pill.live .dot { background: var(--good); }
   .pill.sim .dot { background: var(--warning); }
   .pill.stale .dot { background: var(--critical); }
+  .pill.stale { border-color: var(--critical); }
 
-  #banner { display: none; align-items: center; gap: 12px; margin-bottom: 14px; padding: 12px 16px;
+  .banner { display: none; align-items: center; gap: 12px; margin-bottom: 14px; padding: 12px 16px;
             border-radius: 10px; border: 1.5px solid var(--critical); background: var(--surface); }
-  #banner.show { display: flex; }
-  #banner .icon { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--critical);
+  .banner.show { display: flex; }
+  .banner .icon { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--critical);
                   color: #fff; font-weight: 700; display: grid; place-items: center; }
-  #banner .body { flex: 1; }
-  #banner strong { display: block; }
-  #hint { display: none; margin-bottom: 14px; }
+  .banner.amber { border-color: var(--warning); }
+  .banner.amber .icon { background: var(--warning); color: #191919; }
+  .banner .body { flex: 1; font-size: 15px; }
+  .banner .body div + div { margin-top: 4px; }
+  #hint { display: none; margin-bottom: 14px; border-left: 4px solid var(--warning); }
   #hint.show { display: block; }
 
-  .tiles { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; margin-bottom: 14px; }
-  .tile { text-align: center; }
+  .matchwrap { position: relative; display: inline-flex; }
+  #matchDone { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 30;
+               white-space: nowrap; background: var(--surface); border: 1px solid var(--good); border-radius: 7px;
+               padding: 5px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); }
+  #matchDone:empty { display: none; }
+
+  .tiles { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; margin-bottom: 14px; transition: opacity 0.2s; }
+  .tiles.old { opacity: 0.4; }
+  .tile { text-align: center; min-width: 0; }
   .tile .label { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--text2); font-size: 12.5px; }
   .key { display: inline-block; width: 14px; height: 0; border-top: 2px solid; border-radius: 2px; flex: none; }
   .key.dashed { border-top: 1.5px dashed var(--text2); }
-  .tile .value { font-size: 28px; font-weight: 600; line-height: 1.15; margin: 4px 0 2px; }
-  .tile.hero .value { font-size: 52px; }
+  .tile .value { font-size: clamp(20px, 2.9vw, 28px); font-weight: 600; line-height: 1.15; margin: 4px 0 2px; white-space: nowrap; }
+  .tile.hero .value { font-size: clamp(26px, 4.6vw, 52px); }
+  .tile.hero .value.second { font-size: clamp(20px, 3.3vw, 38px); margin-top: 0; }
   .tile .unit { font-size: 0.5em; font-weight: 500; color: var(--text2); margin-left: 4px; }
+  .tile .unit.lead { margin: 0 6px 0 0; }
+  .err { font-size: 0.55em; font-weight: 500; color: var(--text2); }
+  .tile .state { font-size: 14px; }
   .tile .sub { color: var(--text2); font-size: 12.5px; }
 
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
-  @media (max-width: 900px) { .layout, .tiles { grid-template-columns: 1fr; } }
-  .side { display: grid; gap: 14px; }
+  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 560px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
+  .side { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 
   .filters { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
   .seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 7px; overflow: hidden; }
   .seg button { border: 0; border-radius: 0; border-left: 1px solid var(--axis); padding: 5px 11px; }
   .seg button:first-child { border-left: 0; }
   .seg button[aria-pressed=true] { background: var(--text); color: var(--surface); }
+  .seg button:focus-visible { outline-offset: -3px; }
   .seg.wide { display: flex; }
   .seg.wide button { flex: 1; padding: 8px 6px; }
 
@@ -147,7 +231,11 @@
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   svg.chart { display: block; width: 100%; outline-offset: 0; touch-action: none; }
   svg.chart text { fill: var(--text2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-  .empty { position: absolute; inset: 60px 0 auto 0; text-align: center; color: var(--text2); pointer-events: none; }
+  .empty { position: absolute; inset: 44px 0 auto 0; display: grid; justify-items: center; gap: 14px; padding: 0 12px; }
+  .steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 9px; max-width: 440px; font-size: 14px; }
+  .steps li { display: flex; gap: 10px; align-items: baseline; }
+  .steps .n { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--wash); font-weight: 600;
+              font-size: 12.5px; display: inline-grid; place-items: center; }
   #tip { position: absolute; display: none; pointer-events: none; z-index: 5; min-width: 150px;
          background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
          box-shadow: 0 4px 16px rgba(0,0,0,0.18); padding: 8px 10px; font-size: 12.5px; }
@@ -158,24 +246,28 @@
 
   .field { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
   .field label { flex: 1; min-width: 96px; }
-  .field .unit { color: var(--text2); width: 30px; }
+  .field .unit { color: var(--text2); width: 30px; white-space: nowrap; }
+  #nRef, #dndt, #nTarget { width: 128px; }
   input[type=range] { flex: 1; min-width: 120px; accent-color: var(--duty); }
   details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
   details[open] summary { margin-bottom: 4px; }
   hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
 
-  .maincol { display: grid; gap: 14px; min-width: 0; }
+  .maincol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
   .matchrow { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
   .matchrow label { display: grid; gap: 3px; font-size: 12px; color: var(--text2); }
-  .matchrow input { width: 96px; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 7px; background: var(--surface); }
-  .matchrow input.wide { width: 190px; }
-  #matchBtn { padding: 8px 22px; font-weight: 600; }
+  .matchrow input { width: 110px; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 7px; background: var(--surface);
+                    color: var(--text); font-size: 14px; }
+  .matchrow input.wide { width: 220px; }
+  #matchHint { margin-top: 8px; font-size: 14px; }
   #matchTable input { width: 100%; min-width: 48px; border: 0; background: transparent; padding: 2px 0; text-align: inherit; }
   #matchTable input:focus { outline: 1px solid var(--oil); }
   #matchTable td, #matchTable th { white-space: nowrap; }
-  #matchTable td.note { white-space: normal; min-width: 120px; }
-  #matchTable button { padding: 0 7px; border: 0; color: var(--text2); }
-  #matchSummary div { margin-top: 4px; }
+  #matchTable td.note { white-space: normal; min-width: 120px; text-align: left; }
+  #matchTable td.note input { text-align: left; }
+  #matchTable button { min-width: 28px; min-height: 28px; padding: 0 7px; border: 0; color: var(--text2); font-size: 16px; }
+  #matchTable .tag { color: var(--text2); font-size: 11px; margin-left: 4px; }
+  #matchSummary div { margin-top: 4px; font-size: 14px; }
   .caprow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   dialog { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
            padding: 18px 20px; width: min(430px, 92vw); box-shadow: 0 12px 40px rgba(0,0,0,0.35); }
@@ -187,10 +279,11 @@
   #updateBar.show { display: flex; }
   #updateBar .body { flex: 1; min-width: 200px; }
   .prefs { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
-  .prefs .field label { min-width: 150px; }
-  .prefs select, .prefs input[type=number] { min-width: 150px; }
+  .prefs .field { flex-wrap: nowrap; }
+  .prefs .field label { min-width: 0; }
+  .prefs select, .prefs input[type=number] { flex: 0 1 190px; min-width: 0; width: 190px; }
+  .prefs .field .unit { flex: none; width: 16px; }
   .big { font-size: 28px; font-weight: 600; line-height: 1.2; margin: 2px 0; }
-  .help { cursor: help; border-bottom: 1px dotted var(--axis); }
   #log { max-height: 150px; overflow: auto; font-size: 12px; color: var(--text2); }
   #log div { padding: 1px 0; }
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
@@ -203,20 +296,30 @@
 <body>
 <main>
   <header>
-    <h1>AutoOPTICS stage</h1>
-    <span id="status" class="pill"><span class="dot"></span><span id="statusText">Not connected</span></span>
-    <div class="seg" id="viewSeg" role="tablist" aria-label="View">
-      <button data-view="stage" role="tab" aria-pressed="true">Stage</button>
-      <button data-view="prefs" role="tab" aria-pressed="false">Preferences</button>
+    <div class="group">
+      <h1>AutoOPTICS stage <span class="ver" id="verTag"></span></h1>
+      <span id="status" class="pill"><span class="dot"></span><span id="statusText" aria-live="polite">Not connected</span></span>
+      <div class="seg" id="viewSeg" role="group" aria-label="View">
+        <button data-view="stage" aria-pressed="true">Stage</button>
+        <button data-view="prefs" aria-pressed="false">Preferences</button>
+      </div>
     </div>
-    <span class="spacer"></span>
-    <span id="simTools" hidden>
-      <label class="small muted">Speed <select id="simSpeed"><option value="1">1×</option><option value="10" selected>10×</option><option value="60">60×</option></select></label>
-      <button id="simBreak" class="small">Open block sensor</button>
-    </span>
-    <button id="installBtn" hidden>Install as an app</button>
-    <button id="simBtn">Try without the board</button>
-    <button id="connectBtn" class="primary">Connect</button>
+    <div class="group actions">
+      <button id="powerBtn" class="primary" disabled>Turn heater on</button>
+      <span class="matchwrap">
+        <button id="matchBtn" class="match" disabled>Match</button>
+        <span id="matchDone" class="num" role="status" aria-live="polite"></span>
+      </span>
+    </div>
+    <div class="group right">
+      <span id="simTools" hidden>
+        <label class="small muted">Speed <select id="simSpeed"><option value="1">1×</option><option value="10" selected>10×</option><option value="60">60×</option></select></label>
+        <button id="simBreak" class="small">Break block sensor</button>
+      </span>
+      <button id="installBtn" hidden>Install as an app</button>
+      <button id="simBtn">Try without the board</button>
+      <button id="connectBtn" class="primary">Connect</button>
+    </div>
   </header>
 
   <div id="viewStage">
@@ -225,29 +328,34 @@
     <a id="updateNotes" class="small" target="_blank" rel="noopener">What changed</a>
     <button id="updateBtn"></button>
   </div>
-  <div id="banner" role="alert">
+  <div id="banner" class="banner" role="alert">
     <span class="icon" aria-hidden="true">!</span>
-    <div class="body"><strong id="bannerTitle"></strong><span id="bannerText" class="muted"></span></div>
-    <button id="clearBtn">Clear fault</button>
+    <div class="body" id="bannerText"></div>
+    <button id="clearBtn">Allow heating again</button>
   </div>
-  <div id="hint" class="card muted"></div>
+  <div id="notice" class="banner" role="status" aria-live="polite">
+    <span class="icon" aria-hidden="true">!</span>
+    <div class="body" id="noticeText"></div>
+  </div>
+  <div id="hint" class="card" role="status" aria-live="polite"></div>
 
-  <section class="tiles">
+  <section class="tiles" id="tiles">
     <div class="card tile hero" id="oilTile">
-      <div class="label"><span class="key" style="border-color:var(--oil)"></span>Oil temperature</div>
-      <div class="value"><span id="oilVal">–</span><span class="unit">°C</span></div>
-      <div class="sub num" id="oilSub">&nbsp;</div>
+      <div class="label"><span class="key" style="border-color:var(--oil)"></span>Oil</div>
+      <div class="value num"><span id="oilVal">–</span><span class="unit">°C</span></div>
+      <div class="value second num" id="oilIdxRow" hidden><span class="unit lead">index</span><span id="oilIdx"></span></div>
+      <div class="state" id="oilSub">&nbsp;</div>
     </div>
     <div class="card tile" id="blkTile">
-      <div class="label"><span class="key" style="border-color:var(--block)"></span>Block temperature</div>
-      <div class="value"><span id="blkVal">–</span><span class="unit">°C</span></div>
-      <div class="sub num" id="blkSub">&nbsp;</div>
+      <div class="label"><span class="key" style="border-color:var(--block)"></span>Block</div>
+      <div class="value num"><span id="blkVal">–</span><span class="unit">°C</span></div>
+      <div class="state" id="blkSub">&nbsp;</div>
       <div class="sub num" id="blkErr">&nbsp;</div>
     </div>
     <div class="card tile" id="heatTile">
       <div class="label"><span class="key" style="border-color:var(--duty)"></span>Heater</div>
-      <div class="value"><span id="dutyVal">–</span><span class="unit">% duty</span></div>
-      <div class="sub" id="modeSub">&nbsp;</div>
+      <div class="value" id="heatVal">–</div>
+      <div class="state num" id="modeSub">&nbsp;</div>
       <div class="sub num" id="heatSub">&nbsp;</div>
     </div>
   </section>
@@ -255,9 +363,9 @@
   <div class="layout">
     <div class="maincol">
     <section class="card">
-      <div class="filters" role="group" aria-label="Time range">
-        <span class="muted small">Show</span>
-        <div class="seg" id="rangeSeg">
+      <div class="filters">
+        <span class="muted small" id="rangeLabel">Show</span>
+        <div class="seg" id="rangeSeg" role="group" aria-labelledby="rangeLabel">
           <button data-range="300" aria-pressed="true">5 min</button>
           <button data-range="1800" aria-pressed="false">30 min</button>
           <button data-range="7200" aria-pressed="false">2 h</button>
@@ -265,7 +373,7 @@
         </div>
       </div>
       <div class="charts" id="charts">
-        <div class="chart-head">
+        <div class="chart-head" id="tempHead">
           <h2>Temperature, °C</h2>
           <div class="legend">
             <span><span class="key" style="border-color:var(--oil)"></span>Oil</span>
@@ -275,41 +383,48 @@
         </div>
         <svg id="tempChart" class="chart" height="320" tabindex="0" role="img"
              aria-label="Oil and block temperature over time. Use the left and right arrow keys to read values."></svg>
-        <div class="chart-head" style="margin-top:10px"><h2>Heater duty, %</h2></div>
-        <svg id="dutyChart" class="chart" height="130" role="img" aria-label="Heater duty over time"></svg>
-        <div class="empty" id="empty">No data yet. Connect to the board to start.</div>
+        <div class="chart-head" id="dutyHead" style="margin-top:10px"><h2>Heater power, %</h2></div>
+        <svg id="dutyChart" class="chart" height="90" role="img" aria-label="Heater power over time"></svg>
+        <div class="empty" id="empty">
+          <ol class="steps">
+            <li><span class="n">1</span><span>Plug in the stage and click Connect.</span></li>
+            <li><span class="n">2</span><span>Type the oil’s index and coefficient from the bottle.</span></li>
+            <li><span class="n">3</span><span>Turn the heater on; press M when the grain’s outline disappears.</span></li>
+          </ol>
+          <button id="simBtn2">Try without the board</button>
+        </div>
         <div id="tip"></div>
       </div>
       <details id="tableDetails" style="margin-top:8px">
-        <summary>Recent samples</summary>
+        <summary>Recent readings</summary>
         <div class="tablewrap"><table>
-          <thead><tr><th>Elapsed</th><th>Oil °C</th><th>Block °C</th><th>Setpoint °C</th><th>Duty %</th><th>Mode</th></tr></thead>
+          <thead><tr><th>Elapsed</th><th>Oil °C</th><th>Block °C</th><th>Setpoint °C</th><th>Power %</th><th>Heater</th></tr></thead>
           <tbody id="tableBody"></tbody>
         </table></div>
       </details>
     </section>
 
     <section class="card" id="matchCard">
-      <h2>Measurements</h2>
+      <h2>Matches</h2>
       <div class="matchrow">
-        <label>Grain<input id="mGrain" placeholder="1" autocomplete="off"></label>
-        <label>Direction<input id="mDir" list="dirList" placeholder="n" autocomplete="off"></label>
-        <label>Light, nm<input id="mWave" value="589" autocomplete="off"></label>
+        <label>Grain<input id="mGrain" placeholder="e.g. 1" autocomplete="off"></label>
+        <label>Direction<input id="mDir" list="dirList" placeholder="e.g. ω" autocomplete="off"></label>
+        <label>Wavelength, nm<input id="mWave" value="589" autocomplete="off"></label>
         <label>Note<input id="mNote" class="wide" autocomplete="off"></label>
-        <button id="matchBtn" class="primary" disabled>Match</button>
-        <span id="matchHint" class="muted small" style="flex:1;min-width:160px"></span>
       </div>
       <datalist id="dirList">
         <option value="n"><option value="n1"><option value="n2"><option value="ω"><option value="ε"><option value="ε′"><option value="α"><option value="β"><option value="γ">
       </datalist>
+      <div id="matchHint" class="muted"></div>
       <div class="tablewrap" id="matchWrap" hidden><table id="matchTable">
-        <thead><tr><th>#</th><th>Time</th><th>Grain</th><th>Direction</th><th>Light, nm</th><th>Oil °C</th><th>Index</th><th>Approach</th><th style="text-align:left">Note</th><th></th></tr></thead>
+        <thead><tr><th>#</th><th>Time</th><th>Grain</th><th>Direction</th><th>Wavelength, nm</th><th>Oil °C</th><th>Index</th><th>Approach</th><th style="text-align:left">Note</th><th></th></tr></thead>
         <tbody id="matchBody"></tbody>
       </table></div>
-      <div id="matchSummary" class="small num" style="margin-top:8px"></div>
+      <div id="matchSummary" class="num" style="margin-top:8px"></div>
       <div class="caprow" style="margin-top:10px">
-        <button id="matchSaveBtn" disabled>Save results as CSV</button>
-        <button id="matchClearBtn" disabled>Clear results</button>
+        <button id="matchSaveBtn" disabled>Save matches as CSV</button>
+        <button id="matchClearBtn" disabled>Clear matches</button>
+        <button id="matchFillBtn" hidden></button>
       </div>
     </section>
 
@@ -318,7 +433,7 @@
       <div class="caprow">
         <button id="recBtn" disabled>Start recording</button>
         <button id="saveAllBtn" disabled>Save everything as CSV</button>
-        <button id="clearDataBtn" disabled>Clear plot</button>
+        <button id="clearDataBtn" disabled>Delete readings</button>
         <span id="recInfo" class="muted small num"></span>
         <span class="spacer" style="flex:1"></span>
         <span class="muted small num" id="bufInfo"></span>
@@ -327,48 +442,46 @@
     </div>
 
     <aside class="side">
-      <section class="card">
-        <h2>Heater control</h2>
-        <button id="powerBtn" class="primary" style="width:100%;padding:10px;font-weight:600" disabled>Turn heater on</button>
-        <div class="seg wide" id="modeSeg" style="margin-top:10px" role="group" aria-label="What the heater does when it is on">
-          <button data-mode="pi" aria-pressed="true" disabled>Hold setpoint</button>
+      <section class="card" id="heaterCard">
+        <h2 id="heaterHead">Heater control</h2>
+        <div class="seg wide" id="modeSeg" role="group" aria-label="What the heater does when it is on">
+          <button data-mode="pi" aria-pressed="true" disabled>Hold temperature</button>
           <button data-mode="man" aria-pressed="false" disabled>Manual</button>
         </div>
-        <hr>
-        <div class="field" style="margin-top:0">
-          <label for="spInput">Block setpoint</label>
-          <button id="spDown" aria-label="Lower setpoint by 0.1" disabled>−</button>
-          <input id="spInput" type="number" step="0.1" min="0" max="59" disabled>
-          <button id="spUp" aria-label="Raise setpoint by 0.1" disabled>+</button>
+        <div id="holdBox">
+          <div class="field">
+            <label for="spInput">Setpoint, °C</label>
+            <button id="spDown" aria-label="Lower the setpoint by 0.1 °C" disabled>−</button>
+            <input id="spInput" type="number" step="0.1" min="0" max="59" disabled>
+            <button id="spUp" aria-label="Raise the setpoint by 0.1 °C" disabled>+</button>
+          </div>
+          <div class="muted small" style="margin-top:8px">The heater holds the block at this temperature. The oil runs a little cooler.</div>
         </div>
-        <div class="field">
-          <span class="muted small" style="flex:1" id="spNote">The loop holds the block; the oil settles below it.</span>
-          <button id="spSet" disabled>Set</button>
+        <div id="manBox" hidden>
+          <div class="field">
+            <label for="dutyRange">Manual power</label>
+            <span class="num" id="dutyLabel">0 %</span>
+          </div>
+          <div class="field" style="margin-top:4px">
+            <input id="dutyRange" type="range" min="0" max="100" step="1" value="0" disabled>
+          </div>
+          <div class="muted small" style="margin-top:8px">The heater runs at this power. Nothing controls the temperature.</div>
         </div>
-        <hr>
-        <div class="field" style="margin-top:0">
-          <label for="dutyRange">Manual duty</label>
-          <span class="num" id="dutyLabel">0 %</span>
-        </div>
-        <div class="field">
-          <input id="dutyRange" type="range" min="0" max="100" step="1" value="0" disabled>
-        </div>
-        <div class="muted small" style="margin-top:6px">Used when Manual is selected, for open-loop step tests.</div>
       </section>
 
       <section class="card">
         <h2>Oil index</h2>
-        <div class="field" style="margin-top:0"><label for="nRef">Index on the label</label><input id="nRef" type="number" step="0.0001" placeholder="1.7000"></div>
-        <div class="field"><label for="tRef">stated at</label><input id="tRef" type="number" step="0.1" value="25"><span class="unit small">°C</span></div>
-        <div class="field"><label for="dndt">Temp. coefficient</label><input id="dndt" type="number" step="0.00001" placeholder="-0.00068"><span class="unit small">/°C</span></div>
+        <div class="field" style="margin-top:0"><label for="nRef">Index on the bottle</label><input id="nRef" type="number" step="0.0001" placeholder="e.g. 1.7000"></div>
+        <div class="field"><label for="tRef">measured at</label><input id="tRef" type="number" step="0.1" value="25"><span class="unit small">°C</span></div>
+        <div class="field"><label for="dndt">Change per °C</label><input id="dndt" type="number" step="0.00001" placeholder="e.g. −0.00068"><span class="unit small">/°C</span></div>
+        <div class="warn small" id="dndtWarn" style="margin-top:6px" hidden>Check the sign: index falls as oil warms, so this should be negative, e.g. −0.00068.</div>
         <hr>
-        <div class="muted small">Index at the oil temperature now</div>
+        <div class="muted small">Index of the oil now</div>
         <div class="big num" id="nNow">–</div>
-        <div class="muted small num" id="nErr">Enter the label index and its temperature coefficient.</div>
+        <div class="muted small" id="nErr">Type the index and the change per °C from the bottle.</div>
         <hr>
-        <div class="field" style="margin-top:0"><label for="nTarget">Target index</label><input id="nTarget" type="number" step="0.0001"></div>
-        <div class="muted small num" id="nTargetOut" style="margin-top:6px"></div>
-        <div class="muted small" style="margin-top:10px">n = label index + coefficient × (oil temperature − stated temperature). The error covers the temperature measurement only, not the oil's own labelled tolerance or the sensor's calibration.</div>
+        <div class="field" style="margin-top:0"><label for="nTarget">Index wanted</label><input id="nTarget" type="number" step="0.0001"></div>
+        <div class="small num" id="nTargetOut" style="margin-top:6px"></div>
       </section>
 
       <section class="card">
@@ -376,14 +489,13 @@
           <summary>Tuning and limits</summary>
           <div class="field"><label for="kp">Kp</label><input id="kp" type="number" step="0.05" min="0" max="100" data-cmd="kp" disabled><span class="unit small">/°C</span></div>
           <div class="field"><label for="ki">Ki</label><input id="ki" type="number" step="0.001" min="0" max="10" data-cmd="ki" disabled><span class="unit small">/°C·s</span></div>
-          <div class="field"><label for="maxduty">Max duty</label><input id="maxduty" type="number" step="5" min="0" max="100" data-cmd="maxduty" data-scale="100" disabled><span class="unit small">%</span></div>
+          <div class="field"><label for="maxduty">Max power</label><input id="maxduty" type="number" step="5" min="0" max="100" data-cmd="maxduty" data-scale="100" disabled><span class="unit small">%</span></div>
           <div class="field"><label for="tmax">Over-temp cutoff</label><input id="tmax" type="number" step="1" min="20" max="60" data-cmd="tmax" disabled><span class="unit small">°C</span></div>
-          <div class="field"><label for="link">Link timeout</label><input id="link" type="number" step="1" min="0" max="3600" data-cmd="link" disabled><span class="unit small">s</span></div>
+          <div class="field"><label for="link">Link timeout</label><input id="link" type="number" step="1" min="3" max="3600" data-cmd="link" disabled><span class="unit small">s</span></div>
           <div class="field"><label for="swap">Block sensor is on</label>
             <select id="swap" disabled><option value="0">A0 (oil on A1)</option><option value="1">A1 (oil on A0)</option></select></div>
           <div class="field"><button id="diagBtn" disabled>Check sensor wiring</button></div>
-          <div class="muted small" style="margin-top:6px">Measures the voltages on A0, A1 and the reference and reports them under Board messages. Heater must be off.</div>
-          <div class="muted small" style="margin-top:10px">Kp, Ki, max duty, cutoff and the sensor assignment are remembered here and sent again each time the board connects. The cutoff trips on either sensor. If this screen stops talking for longer than the link timeout, the board turns the heater off.</div>
+          <div class="muted small" style="margin-top:10px">These are remembered here and sent again each time the board connects. The cutoff turns the heater off if either sensor goes above it. If this screen stops talking for longer than the link timeout, the board turns the heater off.</div>
         </details>
       </section>
 
@@ -403,9 +515,9 @@
           <select id="prefTheme"><option value="system">Match the computer</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
         <div class="field"><label for="prefRange">Plot shows at start</label>
           <select id="prefRange"><option value="300">Last 5 minutes</option><option value="1800">Last 30 minutes</option><option value="7200">Last 2 hours</option><option value="0">Everything</option></select></div>
-        <div class="field"><label for="prefKeep">Samples kept in memory</label>
+        <div class="field"><label for="prefKeep">Readings kept in memory</label>
           <select id="prefKeep"><option value="6">Last 6 hours</option><option value="24">Last 24 hours</option><option value="72">Last 3 days</option><option value="168">Last 7 days</option></select></div>
-        <div class="muted small" style="margin-top:10px">Every reading since connecting is held in memory for the plot and for saving, about 25 MB per day. Older readings than this are dropped, so a recording cannot be longer than it.</div>
+        <div class="muted small" style="margin-top:10px">Readings are held in memory for the plot and for saving, about 25 MB per day. Older ones are dropped, so a recording cannot be longer than this.</div>
       </section>
 
       <section class="card">
@@ -413,21 +525,21 @@
         <div class="field" style="margin-top:0"><label for="prefUpdate">New versions</label>
           <select id="prefUpdate"><option value="auto">Install automatically</option><option value="notify">Ask me first</option></select></div>
         <div class="field"><span class="num" id="versionText" style="flex:1"></span><button id="checkBtn">Check now</button></div>
-        <div class="muted small num" id="updateStatus" style="margin-top:6px">&nbsp;</div>
-        <div class="muted small" style="margin-top:10px">The screen looks for a new version each time it starts. Installing restarts the screen, which takes a second; it never restarts by itself while the heater is on or a recording is running. Only the screen is updated, never the firmware on the board.</div>
+        <div class="muted small num" id="updateStatus" style="margin-top:6px" aria-live="polite">&nbsp;</div>
+        <div class="muted small" style="margin-top:10px">The screen looks for a new version when it starts. Installing restarts the screen, which takes a second. It never restarts by itself once readings are coming in. Only the screen is updated, never the firmware on the board.</div>
       </section>
 
       <section class="card">
         <h2>Heater estimate</h2>
         <div class="field" style="margin-top:0"><label for="prefSupplyA">Supply current when on</label><input id="prefSupplyA" type="number" step="0.05" min="0" max="10"><span class="unit small">A</span></div>
         <div class="field"><label for="prefHeaterR">Heater resistance</label><input id="prefHeaterR" type="number" step="0.01" min="0" max="100"><span class="unit small">Ω</span></div>
-        <div class="muted small" style="margin-top:10px">Nothing measures the heater current: the MOSFET driver is only a switch and reports nothing back. The current and power shown on the Heater tile are worked out from the duty and these two numbers, so they are only as good as the numbers. Set the current to your supply's limit.</div>
+        <div class="muted small" style="margin-top:10px">Nothing measures the heater current. The amps and watts on the Heater tile are worked out from the power setting and these two numbers. Set the current to your supply’s limit.</div>
       </section>
 
       <section class="card">
         <h2>Reset</h2>
-        <div class="field" style="margin-top:0"><span class="muted small" style="flex:1">Put everything on this page back to its default.</span><button id="prefsResetBtn">Restore defaults</button></div>
-        <div class="muted small" style="margin-top:10px">Heater gains and limits are under Tuning and limits on the Stage tab, because they belong to the board. Oil constants are in the Oil index box.</div>
+        <div class="field" style="margin-top:0"><span class="muted small" style="flex:1">Put everything on this page back to its default.</span><button id="prefsResetBtn" style="white-space:nowrap">Restore defaults</button></div>
+        <div class="muted small" style="margin-top:10px">Heater gains and limits are under Tuning and limits on the Stage tab, because they belong to the board. The oil’s numbers are in the Oil index box.</div>
       </section>
     </div>
   </div>
@@ -449,67 +561,112 @@
 (function () {
 'use strict';
 const APP = window.AUTOOPTICS;
-if (APP.swapping) return;          // a downloaded build is about to replace this page
+// Everything below runs from APP.start(), which the bootstrap calls once it has
+// decided that this build, not a downloaded one, is the one to run.
+APP.start = function () {
+if (APP.started) return;
+APP.started = true;
 const $ = id => document.getElementById(id);
 const SVGNS = 'http://www.w3.org/2000/svg';
+const store = APP.store, session = APP.session;
+const readJson = key => { try { return JSON.parse(store.get(key)); } catch (e) { return null; } };
+const writeJson = (key, value) => store.set(key, JSON.stringify(value));
 
-const FAULTS = [
-  [1, 'oil sensor open, shorted or out of range'],
-  [2, 'block sensor open, shorted or out of range'],
-  [4, 'over-temperature cutoff'],
-  [8, 'ADC not answering'],
-  [16, 'this screen stopped talking to the board'],
-];
-const MODE_TEXT = { off: 'Off', pi: 'Holding setpoint', man: 'Manual' };
+const MODE_TEXT = { off: 'Off', pi: 'Hold', man: 'Manual' };
 const TUNING_KEY = 'autooptics.tuning.v1';
 const PREFS_KEY = 'autooptics.prefs.v1';
 const UPDATE_KEY = 'autooptics.update.v1';
 const PENDING_KEY = 'autooptics.update.pending';
 const BAD_KEY = 'autooptics.update.bad';
 const APPLIED_KEY = 'autooptics.update.applied';     // sessionStorage: version a restart was meant to bring in
+const OIL_KEY = 'autooptics.oil.v1';
 const PREF_DEFAULTS = { theme: 'system', range: 300, update: 'auto', supplyA: 0.5, heaterR: 1.27, keepHours: 24 };
-const readJson = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
-// Where new versions come from. On a development machine (the local launcher's
-// address only) 'autooptics.update.source' can point these elsewhere for testing.
-const HOSTED = location.protocol === 'https:';
-const SOURCE = Object.assign({
+const HOSTED = APP.hosted;
+const BUILTIN_ONLY = /[?&]builtin\b/.test(location.search);
+// Where new versions come from: the page and its signature at the release's tag.
+const SOURCE = {
   api: 'https://api.github.com/repos/toldxls/AutoOPTICS/releases/latest',
   raw: 'https://raw.githubusercontent.com/toldxls/AutoOPTICS/{tag}/app/index.html',
+  sig: 'https://raw.githubusercontent.com/toldxls/AutoOPTICS/{tag}/app/index.html.sig',
   notes: 'https://github.com/toldxls/AutoOPTICS/releases',
-}, location.hostname === '127.0.0.1' ? (readJson('autooptics.update.source') || {}) : {});
+};
 let prefs = Object.assign({}, PREF_DEFAULTS, readJson(PREFS_KEY) || {});
-if (prefs.update !== 'auto') prefs.update = 'notify';   // "never check" no longer exists
+if (prefs.update !== 'auto') prefs.update = 'notify';
 const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'];
-
-const OIL_KEY = 'autooptics.oil.v1';
+const NEED_BOARD = 'Connect to the board first.';
 
 // ---- state ------------------------------------------------------------------
-const samples = [];          // {x, wall, t, oil, blk, ro, rb, sp, duty, mode, fault}
-let link = null;             // {send(line), close(), sim}
+const samples = [];          // {x, seg, wall, t, oil, blk, ro, rb, sp, duty, mode, fault, live, trip, n, eo, eb}
+let samplesFrom = null;      // 'board' or 'sim': readings from the two are never mixed
+let link = null;             // {send(line), close(), sim, port}
 let cfg = null;              // latest config from the board
 let cfgSynced = false;       // saved tuning has been pushed for this connection
 let latest = null;
-let lastRxMs = 0, lastTxMs = 0, connectedAtMs = 0;
-let xBase = null, lastT = null;
+let lastRxMs = 0, lastTxMs = 0, lastGetMs = 0, connectedAtMs = 0, lastOffMs = -Infinity;
+let xBase = 0, lastT = null;
+let segment = 0, newSegment = true;   // a segment is one unbroken run of readings: it ends at a reconnect or a board restart
 let rangeSec = prefs.range;
 let hoverIdx = null;
 let recStart = null;         // index into samples while recording
-let spDirty = false;
+let quiet = false;           // true while the simulator is stepped in bulk: skip redrawing
+let unplugged = false;       // the board was pulled out while connected
+let manualOff = false;       // the person chose Disconnect, so do not reconnect by itself
+let opening = false;
+let chosenMode = 'pi';       // what "on" means: hold the setpoint, or manual power
+let heaterPending = null;    // {want: 'on'|'off', at}: clicked, not yet confirmed by the board
+let modePending = null;      // {mode, at}: Hold/Manual switched while running
+let spPending = null;        // {v, at}: setpoint sent, not yet reported back
+let spTyping = false;
+let sliderHeld = false, sliderSetMs = -Infinity;
+let holding = false;
+let tripTemp = null;         // hottest reading seen while the over-temperature fault was up
+let lastErrText = '', lastErrMs = -Infinity;
 
 // ---- formatting -------------------------------------------------------------
 const fix = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '–' : v.toFixed(d);
+const num = v => (typeof v === 'number' && isFinite(v)) ? v : null;
+const pad2 = n => String(n).padStart(2, '0');
 function fmtElapsed(s, withSec) {
   s = Math.max(0, Math.round(s));
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
-  const p = n => String(n).padStart(2, '0');
-  if (h > 0) return withSec ? `${h}:${p(m)}:${p(sec)}` : `${h}:${p(m)}`;
-  return `${m}:${p(sec)}`;
+  if (h > 0) return withSec ? `${h}:${pad2(m)}:${pad2(sec)}` : `${h}:${pad2(m)}`;
+  return `${m}:${pad2(sec)}`;
 }
-function faultList(bits) { return FAULTS.filter(f => bits & f[0]).map(f => f[1]).join('; '); }
+// Labels along the time axis. Under an hour they read minutes:seconds. Once
+// the axis reaches an hour every label switches to 1h05, so that 1:05 can no
+// longer be read as either an hour and five minutes or a minute and five seconds.
+function axisTime(x, hours, withSec) {
+  const s = Math.max(0, Math.round(x));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  if (!hours) return `${m}:${pad2(sec)}`;
+  return `${h}h${pad2(m)}` + (withSec ? `:${pad2(sec)}` : '');
+}
 function stamp(d) {
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
 }
+// A proper minus sign, and no sign at all on a difference that rounds to zero.
+const minus = text => text.replace(/^-(0\.0+)(?=\(|$)/, '$1').replace(/^-/, '−');
+// One cell of a CSV file. Text that a spreadsheet would run as a formula gets
+// a leading apostrophe, and anything with a comma, quote or line break is quoted.
+function csvCell(value) {
+  let t = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+}
+// "23.04(2)" with the bracket drawn smaller and muted.
+function putErr(node, text) {
+  if (node.dataset.shown === text) return;
+  node.dataset.shown = text;
+  node.textContent = '';
+  const i = text.indexOf('(');
+  if (i < 0) { node.textContent = text; return; }
+  const small = document.createElement('span');
+  small.className = 'err';
+  small.textContent = text.slice(i);
+  node.append(text.slice(0, i), small);
+}
+function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+function setTitle(node, text) { if (node.title !== text) node.title = text; }
 
 function log(text) {
   const box = $('log');
@@ -519,29 +676,126 @@ function log(text) {
   box.prepend(row);
   while (box.children.length > 60) box.lastChild.remove();
 }
+function screenError(e) {
+  const text = `Screen error: ${e && e.message ? e.message : e}`;
+  const now = performance.now();
+  if (text === lastErrText && now - lastErrMs < 10000) return;    // do not fill the log once a second
+  lastErrText = text; lastErrMs = now;
+  log(text);
+}
+
+// ---- hints --------------------------------------------------------------------
+// A short sentence in plain words under the top bar. flashHint shows one for
+// six seconds (a refusal, a failed connection); standingHint stays while its
+// cause does.
+let flash = null;
+function flashHint(text) {
+  flash = { text, until: performance.now() + 6000 };
+  setTimeout(renderHint, 6050);
+  renderHint();
+}
+function standingHint() {
+  if (link && !link.sim && !lastRxMs && performance.now() - connectedAtMs > 3000) {
+    return 'The board is connected but is not sending readings. It may not have the AutoOPTICS firmware on it yet.';
+  }
+  if (!APP.hostOk) return 'This copy of the screen is not at an approved address, so it cannot connect to the stage. Use the copy on your computer.';
+  return '';
+}
+function renderHint() {
+  if (flash && performance.now() >= flash.until) flash = null;
+  const text = flash ? flash.text : standingHint();
+  setText($('hint'), text);
+  $('hint').classList.toggle('show', !!text);
+}
+// What the board's refusals mean, for a person.
+function plainRefusal(text) {
+  if (/setpoint/.test(text)) return setpointLimitText();
+  if (/fault active/.test(text)) return 'The heater is locked off until the fault is dealt with.';
+  if (/not in manual/.test(text)) return 'Power can only be set while the heater is in Manual.';
+  if (/turn the heater off/.test(text)) return 'Turn the heater off first, then try again.';
+  if (/no measurement yet/.test(text)) return 'The stage has no temperature reading yet. Try again in a moment.';
+  if (/needs a number/.test(text)) return 'That setting needs a number.';
+  if (/maxduty/.test(text)) return 'Max power must be between 0 and 100 %.';
+  if (/duty/.test(text)) return 'Manual power must be between 0 and 100 %.';
+  if (/cutoff/.test(text)) return `The cutoff must be between 20 and ${cfg ? cfg.hardmax : 60} °C.`;
+  if (/link timeout/.test(text)) return 'The link timeout must be between 3 and 3600 s.';
+  if (/\bkp\b/.test(text)) return 'Kp must be between 0 and 100.';
+  if (/\bki\b/.test(text)) return 'Ki must be between 0 and 10.';
+  return `The board did not accept that (${text.replace(/^refused:\s*/, '')}).`;
+}
+function setpointLimitText() {
+  return cfg ? `Setpoint must be ${+(cfg.tmax - 1).toFixed(2)} °C or lower (1 °C under the cutoff).`
+             : 'Setpoint must be at least 1 °C under the cutoff.';
+}
+
+// ---- faults -------------------------------------------------------------------
+function faultSentences(bits) {
+  const out = [];
+  if (bits & 2) out.push('Heater turned off: the block sensor is not reading. Check its two wires.');
+  if (bits & 1) out.push('Heater turned off: the oil sensor is not reading. Check its two wires.');
+  if (bits & 4) {
+    const limit = cfg ? `the ${+cfg.tmax.toFixed(1)} °C limit` : 'the limit';
+    out.push(tripTemp !== null ? `Heater turned off: it reached ${tripTemp.toFixed(1)} °C, above ${limit}. Wait for it to cool.`
+                               : `Heater turned off: it went above ${limit}. Wait for it to cool.`);
+  }
+  if (bits & 8) out.push('Heater turned off: the sensor board is not answering. Check the small cable between the boards.');
+  if (bits & 16) out.push('Heater turned off: the computer stopped talking to the stage (asleep?).');
+  if (bits & 32) out.push('Heater turned off: the block did not warm up at full power, or the oil read hotter than the block. Check the block sensor is in the block and the heater supply is on.');
+  if (bits & ~63) out.push(`Heater turned off: the board reported fault code ${bits & ~63}.`);
+  return out;
+}
 
 // ---- talking to the board ---------------------------------------------------
 function send(line) {
-  if (!link) return;
-  lastTxMs = performance.now();
-  link.send(line);
+  if (!link) return false;
+  const now = performance.now();
+  // Whatever asked for it, heat is never requested within 2 s of asking for it off.
+  if (/^mode (pi|man)\b/.test(line) && now - lastOffMs < 2000) return false;
+  if (line === 'off' || line === 'mode off') lastOffMs = now;
+  lastTxMs = now;
+  try { link.send(line); } catch (e) { return false; }
+  return true;
 }
 
 function onLine(line) {
   if (!link) return;               // a last line can still arrive just after disconnecting
-  line = line.trim();
-  if (!line.startsWith('{')) return;
-  let m;
-  try { m = JSON.parse(line); } catch (e) { return; }
-  lastRxMs = performance.now();
-  if (m.cfg) onConfig(m);
-  else if (m.diag) onDiag(m);
-  else if (typeof m.msg === 'string') { log(m.msg); showConfig(); }
-  else if ('oil' in m) onTelemetry(m);
+  try {
+    line = String(line).trim();
+    if (line[0] !== '{') return;
+    let m;
+    try { m = JSON.parse(line); } catch (e) { return; }
+    if (!m || typeof m !== 'object') return;
+    if (m.cfg) onConfig(m);
+    else if (m.diag) onDiag(m);
+    else if (typeof m.msg === 'string') onMessage(m.msg);
+    else if ('oil' in m) onTelemetry(m);
+  } catch (e) {
+    screenError(e);                // one bad line must not stop the reading loop
+  }
+}
+
+function onMessage(text) {
+  log(text);
+  if (/^refused|ignored:| needs /.test(text)) {
+    if (heaterPending && heaterPending.want === 'on') heaterPending = null;
+    modePending = null;
+    if (spPending) { spPending = null; renderSetpoint(true); }
+    flashHint(plainRefusal(text));
+    renderPower();
+  }
+  showConfig();
 }
 
 function onConfig(c) {
+  for (const k of ['sp', 'kp', 'ki', 'maxduty', 'tmax', 'hardmax', 'link']) {
+    if (num(c[k]) === null) throw new Error(`the board's settings are missing "${k}"`);
+  }
   const first = cfg === null;
+  // "wdt" is set when the board's last restart was its own watchdog's doing.
+  if (c.wdt && !(cfg && cfg.wdt)) {
+    const text = 'The stage restarted itself after it stopped responding. The heater is off.';
+    log(text); flashHint(text);
+  }
   cfg = c;
   if (first) log(`Firmware ${c.fw} connected`);
   if (!cfgSynced) {
@@ -550,9 +804,12 @@ function onConfig(c) {
   } else if (!link.sim) {
     const keep = {};
     for (const k of SAVED_KEYS) keep[k] = c[k];
-    localStorage.setItem(TUNING_KEY, JSON.stringify(keep));
+    writeJson(TUNING_KEY, keep);
   }
+  if (first) updateEnabled();
   showConfig();
+  renderSetpoint();
+  if (first) renderAll();
 }
 
 // Put the board's values back in the fields. Also run after a refusal, so a
@@ -564,7 +821,7 @@ function showConfig() {
     el.value = +(cfg[el.dataset.cmd] * (+el.dataset.scale || 1)).toPrecision(6);
   }
   $('tmax').max = cfg.hardmax;
-  $('swap').value = String(cfg.swap);
+  $('swap').value = String(cfg.swap ? 1 : 0);
   $('spInput').max = cfg.tmax - 1;
 }
 
@@ -572,47 +829,59 @@ function showConfig() {
 // Expected: reference and supply near 3.3 V, each input near 0.3 V at room
 // temperature (10 k NTC under a 100 k resistor).
 function onDiag(d) {
+  const v = x => x === null ? 'no reading' : x.toFixed(3) + ' V';
+  const a0 = num(d.a0_v), a1 = num(d.a1_v), vref = num(d.vref_v), avdd = num(d.avdd_v), push = num(d.vref_push_v);
+  const raw = `Wiring check: A0 ${v(a0)}, A1 ${v(a1)}, reference ${v(vref)}, supply ${v(avdd)}`;
+  if (!d.ok || vref === null) {
+    // Nothing can be worked out from a measurement that was not made.
+    const text = 'The wiring check could not be made: the sensor board stopped answering. Check the small cable between the boards, then try again.';
+    log(raw); log(text);
+    flashHint(text);
+    return;
+  }
   const lines = [];
-  if (!d.ok) lines.push('Wiring check: the ADC stopped answering part-way through.');
-  const v = x => x === null ? '?' : x.toFixed(3) + ' V';
   const role = ch => (cfg && cfg.swap ? ['oil', 'block'] : ['block', 'oil'])[ch];
-  if (d.avdd_v !== null && d.avdd_v < 3.0) lines.push(`ADC supply is ${v(d.avdd_v)}; expected about 3.3 V. Check VIN and GND on the ADC board.`);
-  const refOk = d.vref_v !== null && d.vref_v > 2.5;
+  if (avdd !== null && avdd < 3.0) lines.push(`The sensor board's supply is ${v(avdd)}; it should be about 3.3 V. Check VIN and GND on the sensor board.`);
+  const refOk = vref > 2.5;
   if (!refOk) {
-    const moved = d.vref_push_v !== null && d.vref_push_v !== undefined && d.vref_push_v - d.vref_v > 0.5;
-    lines.push(`Reference (Ref+ minus Ref−) is ${v(d.vref_v)}; expected about 3.3 V. ` + (moved
-      ? `The Ref+ pin is floating (a 50 µA test current moved it to ${v(d.vref_push_v)}): it is not connected to the excitation node.`
-      : d.vref_push_v === undefined ? 'Check that Ref+ gets 3.3 V through the 100 Ω, and that Ref− is jumpered to GND.'
-      : 'A 50 µA test current into Ref+ did not move it, so Ref+ looks connected and Ref− is the likelier fault: check that the Ref− pin really reaches GND (GND is on the other header), then that Ref+ sits at 3.3 V.'));
+    let why;
+    if (d.vref_push_v === undefined) why = 'Check that Ref+ gets 3.3 V through the 100 Ω, and that Ref− is joined to GND.';
+    else if (push === null) why = 'The follow-up test on Ref+ gave no reading, so it cannot tell Ref+ from Ref−: check both.';
+    else if (push - vref > 0.5) why = `Ref+ is not connected to anything (a small test current moved it to ${v(push)}): join it to the excitation node.`;
+    else why = 'A small test current into Ref+ did not move it, so Ref+ looks connected and Ref− is the likelier fault: check that Ref− really reaches GND, then that Ref+ sits at 3.3 V.';
+    lines.push(`The reference (Ref+ minus Ref−) is ${v(vref)}; it should be about 3.3 V. ${why}`);
   }
-  for (const [name, a] of [['A2', d.a2_v], ['A3', d.a3_v]]) {
-    if (a !== null && a !== undefined && a > 1.0) lines.push(`${name} is at ${a >= 2.04 ? '2.05 V or more' : v(a)}, but nothing should be wired to it. Something meant for another pin may have landed there.`);
+  for (const [name, a] of [['A2', num(d.a2_v)], ['A3', num(d.a3_v)]]) {
+    if (a !== null && a > 1.0) lines.push(`${name} is at ${a >= 2.04 ? '2.05 V or more' : v(a)}, but nothing should be wired to it. Something meant for another pin may have landed there.`);
   }
-  [d.a0_v, d.a1_v].forEach((a, ch) => {
+  let good = 0;
+  [a0, a1].forEach((a, ch) => {
     const name = `A${ch} (${role(ch)})`;
-    if (a === null) return;
-    if (a >= 2.0) lines.push(`${name} is at ${a >= 2.04 ? '2.05 V or more' : v(a)}: pulled up to the excitation. The NTC, or its lead to the ground bus, is open.`);
-    else if (a < 0.02) lines.push(`${name} is at ${v(a)}: no excitation is reaching it. Check the 100 kΩ from the Ref+ post to A${ch}, or look for a short to ground.`);
+    if (a === null) { lines.push(`${name} gave no reading.`); return; }
+    if (a >= 2.0) lines.push(`${name} is at ${a >= 2.04 ? '2.05 V or more' : v(a)}: pulled up to the excitation. The sensor, or its lead to ground, is open.`);
+    else if (a < 0.02) lines.push(`${name} is at ${v(a)}: no excitation is reaching it. Check the 100 kΩ from Ref+ to A${ch}, or look for a short to ground.`);
     else if (refOk) {
-      const r = 100000 * a / (d.vref_v - a);
+      const r = 100000 * a / (vref - a);
       const t = 1 / (1 / 298.15 + Math.log(r / 10000) / 3435) - 273.15;
-      lines.push(`${name} is at ${v(a)}: ${(r / 1000).toFixed(2)} kΩ, about ${t.toFixed(1)} °C. ${t > 5 && t < 60 ? 'Looks right.' : 'That is not a believable temperature.'}`);
+      const fine = t > 5 && t < 60;
+      if (fine) good++;
+      lines.push(`${name} is at ${v(a)}: ${(r / 1000).toFixed(2)} kΩ, about ${t.toFixed(1)} °C. ${fine ? 'Looks right.' : 'That is not a believable temperature.'}`);
     } else lines.push(`${name} is at ${v(a)}.`);
   });
-  if (d.a0_v >= 2.0 && d.a1_v >= 2.0) lines.push('Both inputs are pulled up together, so look at what the two NTCs share: their return bus is not reaching ground.');
-  lines.push(`Wiring check: A0 ${v(d.a0_v)}, A1 ${v(d.a1_v)}, reference ${v(d.vref_v)}, supply ${v(d.avdd_v)}`);
-  for (const line of lines.reverse()) log(line);
+  if (a0 !== null && a1 !== null && a0 >= 2.0 && a1 >= 2.0) lines.push('Both inputs are pulled up together, so look at what the two sensors share: their ground return is not reaching ground.');
+  lines.push(raw);
+  for (const line of lines.slice().reverse()) log(line);
+  flashHint(good === 2 && refOk && lines.length === 3 ? 'Wiring check: both sensors look right.' : `Wiring check: ${lines[0]}`);
 }
 
 // Gains live in the board's RAM, so a power cycle puts the defaults back.
 // Push whatever was last used from this screen.
 function restoreTuning(c) {
-  let saved;
-  try { saved = JSON.parse(localStorage.getItem(TUNING_KEY) || 'null'); } catch (e) { saved = null; }
-  if (!saved) return;
+  const saved = readJson(TUNING_KEY);
+  if (!saved || typeof saved !== 'object') return;
   const changed = [];
   for (const k of SAVED_KEYS) {
-    if (typeof saved[k] === 'number' && Math.abs(saved[k] - c[k]) > 1e-9) {
+    if (typeof saved[k] === 'number' && isFinite(saved[k]) && Math.abs(saved[k] - c[k]) > 1e-9) {
       send(`${k} ${saved[k]}`);
       changed.push(`${k} ${saved[k]}`);
     }
@@ -621,23 +890,45 @@ function restoreTuning(c) {
 }
 
 function onTelemetry(m) {
-  if (xBase === null) xBase = -m.t;
-  if (lastT !== null && m.t < lastT) { xBase += lastT - m.t + 1; log('Board restarted'); }
-  lastT = m.t;
-  const s = { x: m.t + xBase, wall: new Date(), t: m.t, oil: m.oil, blk: m.blk, ro: m.ro, rb: m.rb,
-              sp: m.sp, duty: m.duty, mode: m.mode, fault: m.fault, live: m.live, trip: m.trip,
-              n: indexAt(m.oil, oilSettings()) };
-  if (latest && latest.mode !== s.mode) log(`Mode: ${MODE_TEXT[s.mode] || s.mode}`);
-  if (s.trip && (!latest || latest.trip !== s.trip)) log(`Heater shut off: ${faultList(s.trip)}`);
+  const t = num(m.t);
+  if (t === null) throw new Error('a reading arrived without its time');
+  const now = performance.now(), wall = new Date();
+  lastRxMs = now;
+  const restarted = !newSegment && lastT !== null && t < lastT;
+  if (newSegment || restarted) {
+    // A new run of readings. Carry the time axis on by the real time that
+    // passed, so a gap looks like a gap.
+    segment++;
+    newSegment = false;
+    const prev = samples[samples.length - 1];
+    xBase = (prev ? prev.x + Math.max(1, (wall - prev.wall) / 1000) : 0) - t;
+    if (restarted) log('The board restarted');
+  }
+  lastT = t;
+  const mode = m.mode === 'pi' || m.mode === 'man' ? m.mode : 'off';
+  const s = { x: t + xBase, seg: segment, wall, t, oil: num(m.oil), blk: num(m.blk), ro: num(m.ro), rb: num(m.rb),
+              sp: num(m.sp), duty: num(m.duty) || 0, mode, fault: m.fault | 0, live: m.live | 0, trip: m.trip | 0 };
+  s.n = indexAt(s.oil, oilSettings());
+  if (latest && latest.mode !== s.mode) log(`Heater: ${MODE_TEXT[s.mode]}`);
+  if (s.trip && (!latest || latest.trip !== s.trip)) for (const line of faultSentences(s.trip)) log(line);
+  if (s.fault & 4) {
+    const hot = Math.max(s.oil === null ? -Infinity : s.oil, s.blk === null ? -Infinity : s.blk);
+    if (isFinite(hot) && (tripTemp === null || hot > tripTemp)) tripTemp = hot;
+  } else tripTemp = null;
   samples.push(s);
+  samplesFrom = link.sim ? 'sim' : 'board';
   s.eo = measErr('oil');
   s.eb = measErr('blk');
   latest = s;
   trimSamples();
+  if (heaterPending && (heaterPending.want === 'on') === (s.mode !== 'off')) heaterPending = null;
+  if (modePending && modePending.mode === s.mode) modePending = null;
   // Heartbeat rides on incoming data rather than a timer, because background
   // tabs have their timers throttled and the board would see the link drop.
-  if (performance.now() - lastTxMs > 1500) send('ping');
-  if (!document.hidden) renderAll();
+  if (now - lastTxMs > 1500) send('ping');
+  // The settings were asked for on connecting; ask again until they arrive.
+  if (!cfg && now - lastGetMs >= 2000) { lastGetMs = now; send('get'); }
+  if (!document.hidden && !quiet) renderAll();
 }
 
 // The buffer would otherwise grow for as long as the screen stays open. Drop
@@ -652,111 +943,175 @@ function trimSamples() {
   if (recStart !== null) {
     if (recStart < drop && !warnedTrim) {
       warnedTrim = true;
-      log('This recording is now longer than the samples kept in memory; its earliest readings have been dropped');
+      log('This recording is now longer than the readings kept in memory; its earliest readings have been dropped');
     }
     recStart = Math.max(0, recStart - drop);
   }
 }
 
 function setConnected(newLink) {
+  if (link) { const old = link; link = null; try { old.close(); } catch (e) { /* already closed */ } }
+  if (newLink.sim || samplesFrom === 'sim') clearData();     // pretend readings and real ones are never mixed
   link = newLink;
-  cfg = null; cfgSynced = false; latest = null; spDirty = false;
-  connectedAtMs = performance.now(); lastRxMs = 0;
+  cfg = null; cfgSynced = false; latest = null;
+  heaterPending = null; modePending = null; spPending = null; holding = false; tripTemp = null;
+  unplugged = false; newSegment = true;
+  connectedAtMs = performance.now(); lastRxMs = 0; lastGetMs = connectedAtMs;
   send('get');
   updateEnabled();
   renderAll();
 }
 
-function setDisconnected(why) {
+function setDisconnected(why, wasUnplugged) {
   if (!link) return;
-  link = null; latest = null;
+  link = null; latest = null; cfg = null;
+  heaterPending = null; modePending = null; spPending = null;
+  unplugged = !!wasUnplugged;
   if (why) log(why);
   updateEnabled();
   renderAll();
 }
 
 // Real board over Web Serial.
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function isStage(port) {
+  try { const info = port.getInfo(); return info.usbVendorId === 0x0483 && info.usbProductId === 0x5740; }
+  catch (e) { return false; }
+}
 async function openSerial(port) {
   await port.open({ baudRate: 115200 });
-  // The STM32 core drops everything it prints until DTR is asserted.
-  await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+  try {
+    // The STM32 core drops everything it prints until DTR is asserted.
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+  } catch (e) {
+    try { await port.close(); } catch (e2) { /* nothing more to do */ }
+    throw e;
+  }
   const writer = port.writable.getWriter();
   const enc = new TextEncoder();
-  let reader = null, closing = false;
+  let reader = null, closing = false, loopEnded;
+  const loopDone = new Promise(r => { loopEnded = r; });
   const me = {
-    sim: false,
+    sim: false, port,
     send(line) { writer.write(enc.encode(line + '\n')).catch(() => {}); },
     async close() {
+      if (closing) return;
       closing = true;
-      try { await reader.cancel(); } catch (e) {}
-      try { writer.releaseLock(); } catch (e) {}
-      try { await port.close(); } catch (e) {}
+      try { if (reader) await reader.cancel(); } catch (e) { /* already gone */ }
+      await Promise.race([loopDone, sleep(500)]);
+      try { writer.releaseLock(); } catch (e) { /* already released */ }
+      try { await port.close(); } catch (e) { /* already closed */ }
     },
   };
   (async () => {
     const dec = new TextDecoder();
-    let buf = '';
-    try {
-      reader = port.readable.getReader();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, nl)); buf = buf.slice(nl + 1); }
-        if (buf.length > 4096) buf = '';
+    let buf = '', errors = 0;
+    // A framing or overrun error ends one stream and the port offers a fresh
+    // one, so read in a loop; when the board is unplugged there is no stream.
+    while (port.readable && !closing && errors < 5) {
+      try {
+        reader = port.readable.getReader();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          errors = 0;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, nl)); buf = buf.slice(nl + 1); }
+          if (buf.length > 4096) buf = '';
+        }
+        try { reader.releaseLock(); } catch (e) { /* already released */ }
+        break;
+      } catch (e) {
+        errors++;
+        try { reader.releaseLock(); } catch (e2) { /* already released */ }
       }
-    } catch (e) { /* unplugged */ }
-    try { reader.releaseLock(); } catch (e) {}
+    }
+    loopEnded();
     if (!closing) {
-      try { writer.releaseLock(); } catch (e) {}
-      try { await port.close(); } catch (e) {}
-      if (link === me) setDisconnected('Board disconnected');
+      await me.close();
+      if (link === me) setDisconnected('The board was unplugged', true);
     }
   })();
   return me;
 }
 
+function connectErrorText(e) {
+  if (e && (e.name === 'InvalidStateError' || e.name === 'NetworkError')) {
+    return 'Could not connect: the board is in use by another window. Close it and try again.';
+  }
+  return `Could not connect: ${e && e.message ? e.message : e}`;
+}
+// auto: the screen is connecting by itself (page opened, or the board was plugged back in).
+async function connectTo(port, auto) {
+  if (link || opening) return;
+  if (recStart !== null && samplesFrom === 'sim') {
+    if (!auto) flashHint('Stop the recording first: it holds readings from the pretend stage.');
+    return;
+  }
+  opening = true;
+  try {
+    const opened = await openSerial(port);
+    if (link) { await opened.close(); return; }      // something else connected while this was opening
+    setConnected(opened);
+  } catch (e) {
+    if (!auto) flashHint(connectErrorText(e));
+    log(connectErrorText(e) + (e && e.message ? ` (${e.message})` : ''));
+  } finally {
+    opening = false;
+  }
+}
 async function connectClicked() {
   if (link) {
     // Leaving on purpose: turn the heater off rather than letting the link timeout do it.
+    manualOff = true;
     send('off');
     const l = link;
     setDisconnected(l.sim ? 'Simulation stopped' : 'Disconnected');
-    await new Promise(r => setTimeout(r, 150));
+    await sleep(150);
     await l.close();
     return;
   }
+  if (!APP.hostOk) return;
   if (!('serial' in navigator)) {
-    showHint('This browser has no Web Serial support. Open this page in Google Chrome or Microsoft Edge.');
+    flashHint('This browser cannot talk to the stage. Open this page in Google Chrome or Microsoft Edge.');
     return;
   }
+  manualOff = false;
+  let port;
   try {
-    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0483 }] });
-    setConnected(await openSerial(port));
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0483 }] });
   } catch (e) {
-    if (e.name !== 'NotFoundError') log(`Could not open the port: ${e.message}`);
+    if (e.name !== 'NotFoundError') { flashHint(connectErrorText(e)); log(connectErrorText(e)); }
+    return;
   }
+  if (link) return;                // it connected by itself while the chooser was open
+  await connectTo(port, false);
 }
 
 // ---- simulated board, so the screen can be tried with nothing attached -------
-// Same line protocol as the firmware; plant numbers are the ones measured on
-// the real stage (see README.md): 34 J/K, 11 K/W, 0.32 W at full duty.
+// Same line protocol and the same refusals as the firmware; plant numbers are
+// the ones measured on the real stage (see README.md): 34 J/K, 11 K/W, 0.32 W
+// at full power.
 function makeSim() {
   const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, link: 10,
               integ: 0, duty: 0, man: 0, trip: 0, live: 0, tb: 22, to: 22, t: 0, open: false };
   let timer = null;
   const emit = obj => setTimeout(() => onLine(JSON.stringify(obj)), 0);
   const cfgOut = () => emit({ cfg: 1, fw: 'simulated', sp: s.sp, kp: s.kp, ki: s.ki, maxduty: s.maxduty,
-                              tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap });
+                              tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap, wdt: 0 });
   const off = () => { s.mode = 'off'; s.duty = 0; s.man = 0; s.integ = 0; };
   const noise = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.0006;
+  const ohm = T => T === null ? null : +(10000 * Math.exp(3435 * (1 / (T + 273.15) - 1 / 298.15))).toFixed(1);
   function tick() {
     s.t += 1;
     s.tb += (0.317 * s.duty - 0.0893 * (s.tb - 22)) / 34;
     s.to += ((22 + 0.6 * (s.tb - 22)) - s.to) / 20;
-    const blk = s.open ? null : s.tb + noise(), oil = s.to + noise();
-    s.live = (s.open ? 2 : 0) | ((s.tb > s.tmax || s.to > s.tmax) ? 4 : 0);
+    // What the two inputs see, then which of them the board calls block and oil.
+    const a0 = s.open ? null : s.tb + noise(), a1 = s.to + noise();
+    const blk = s.swap ? a1 : a0, oil = s.swap ? a0 : a1;
+    const hot = v => v !== null && v > s.tmax;
+    s.live = (oil === null ? 1 : 0) | (blk === null ? 2 : 0) | (hot(oil) || hot(blk) ? 4 : 0);
     if (s.live && s.mode !== 'off') { s.trip |= s.live; off(); }
     if (s.mode === 'pi') {
       const err = s.sp - blk, step = s.ki * err, u = s.kp * err + s.integ + step;
@@ -765,8 +1120,7 @@ function makeSim() {
       s.duty = Math.min(s.maxduty, Math.max(0, s.kp * err + s.integ));
     } else if (s.mode === 'man') s.duty = Math.min(s.maxduty, s.man);
     else s.duty = 0;
-    const ohm = T => T === null ? null : +(10000 * Math.exp(3435 * (1 / (T + 273.15) - 1 / 298.15))).toFixed(1);
-    onLine(JSON.stringify({ t: s.t, oil: +oil.toFixed(4), blk: blk === null ? null : +blk.toFixed(4),
+    onLine(JSON.stringify({ t: s.t, oil: oil === null ? null : +oil.toFixed(4), blk: blk === null ? null : +blk.toFixed(4),
       ro: ohm(oil), rb: ohm(blk), sp: s.sp, duty: +s.duty.toFixed(4), mode: s.mode,
       fault: s.live | s.trip, live: s.live, trip: s.trip }));
   }
@@ -775,111 +1129,209 @@ function makeSim() {
   return {
     sim: true, setSpeed,
     setOpen(v) { s.open = v; },
+    // Run n seconds of the pretend stage at once, drawing only at the end.
+    step(n) { quiet = true; try { for (let i = 0; i < n; i++) tick(); } finally { quiet = false; } renderAll(); },
     send(line) {
       const [cmd, arg] = line.trim().split(/\s+/);
-      const v = parseFloat(arg);
-      const refuse = text => emit({ msg: text });
+      const v = Number(arg);
+      const say = text => emit({ msg: text });
       if (cmd === 'ping') return;
       if (cmd === 'get') return cfgOut();
-      if (cmd === 'diag') return emit({ diag: 1, ok: 1, a0_v: s.open ? 2.048 : 0.33, a1_v: 0.335, vref_v: 3.297, avdd_v: 3.301 });
-      if (cmd === 'off') { off(); return emit({ msg: 'heater off' }); }
-      if (cmd === 'clear') { s.trip = 0; return emit({ msg: s.live ? 'trip cleared; a fault is still present' : 'fault cleared' }); }
+      if (cmd === 'off') { off(); return say('heater off'); }
+      if (cmd === 'clear') { s.trip = 0; return say(s.live ? 'trip cleared; a fault is still present' : 'fault cleared'); }
+      if (cmd === 'diag') {
+        if (s.mode !== 'off') return say('refused: turn the heater off first');
+        return emit({ diag: 1, ok: 1, a0_v: s.open ? 2.048 : 0.33, a1_v: 0.335, a2_v: 0.004, a3_v: 0.003,
+                      vref_v: 3.297, vref_push_v: 3.297, avdd_v: 3.301 });
+      }
       if (cmd === 'mode') {
         if (arg === 'off') return off();
-        if (s.live || s.trip) return refuse('refused: fault active, clear it first');
+        if (arg !== 'pi' && arg !== 'man') return say('mode needs off, pi or man');
+        if (s.live || s.trip) return say('refused: fault active, clear it first');
         if (arg === 'pi') { if (s.mode !== 'pi') s.integ = s.duty; s.mode = 'pi'; }
-        else if (arg === 'man') { if (s.mode !== 'man') s.man = s.duty; s.mode = 'man'; }
+        else { if (s.mode !== 'man') s.man = s.duty; s.mode = 'man'; }
         return;
       }
-      if (!isFinite(v)) return refuse('refused: unknown command or missing number');
-      if (cmd === 'sp') { if (v < 0 || v > s.tmax - 1) return refuse('refused: setpoint must be 0 .. cutoff - 1 C'); s.sp = v; }
-      else if (cmd === 'duty') { if (s.mode !== 'man') return refuse('duty ignored: not in manual mode'); if (v < 0 || v > 1) return refuse('refused: duty must be 0 .. 1'); s.man = v; }
-      else if (cmd === 'kp') s.kp = v;
-      else if (cmd === 'ki') s.ki = v;
-      else if (cmd === 'maxduty') { if (v < 0 || v > 1) return refuse('refused: maxduty must be 0 .. 1'); s.maxduty = v; }
-      else if (cmd === 'tmax') { if (v < 20 || v > 60) return refuse('refused: cutoff outside the allowed range'); s.tmax = v; s.sp = Math.min(s.sp, v - 1); }
-      else if (cmd === 'link') s.link = v;
-      else if (cmd === 'swap') { if (s.mode !== 'off') return refuse('refused: turn the heater off before swapping channels'); s.swap = v ? 1 : 0; }
-      else return refuse('refused: unknown command');
+      if (cmd === 'swap') {
+        if (s.mode !== 'off') return say('refused: turn the heater off before swapping channels');
+        if (arg !== '0' && arg !== '1') return say('swap needs 0 or 1');
+        s.swap = +arg;
+        return cfgOut();
+      }
+      if (!['sp', 'duty', 'kp', 'ki', 'maxduty', 'tmax', 'link'].includes(cmd)) return say('refused: unknown command');
+      if (arg === undefined || !isFinite(v)) return say('refused: that command needs a number');
+      if (cmd === 'sp') { if (v < 0 || v > s.tmax - 1) return say('refused: setpoint must be 0 .. cutoff - 1 C'); s.sp = v; }
+      else if (cmd === 'duty') {
+        if (v < 0 || v > 1) return say('refused: duty must be 0 .. 1');
+        if (s.mode !== 'man') return say('duty ignored: not in manual mode');
+        s.man = v;
+      }
+      else if (cmd === 'kp') { if (v < 0 || v > 100) return say('refused: kp must be 0 .. 100'); s.kp = v; }
+      else if (cmd === 'ki') { if (v < 0 || v > 10) return say('refused: ki must be 0 .. 10'); s.ki = v; }
+      else if (cmd === 'maxduty') { if (v < 0 || v > 1) return say('refused: maxduty must be 0 .. 1'); s.maxduty = v; }
+      else if (cmd === 'tmax') { if (v < 20 || v > 60) return say('refused: cutoff outside the allowed range'); s.tmax = v; s.sp = Math.min(s.sp, v - 1); }
+      else { if (v < 3 || v > 3600) return say('refused: link timeout must be 3 .. 3600 s'); s.link = v; }
       cfgOut();
     },
     close() { clearInterval(timer); },
   };
 }
+function startSimulation() {
+  $('simBreak').dataset.open = '';
+  $('simBreak').textContent = 'Break block sensor';
+  setConnected(makeSim());
+  log('Simulation started: no hardware is being driven');
+}
 
 // ---- controls ---------------------------------------------------------------
+// A button that asks twice when what it does cannot be undone: the first click
+// turns it into its own confirmation for four seconds.
+function twoStep(btn, armedText, o) {
+  let armedAt = -Infinity, timer = 0;
+  const rest = btn.textContent;
+  const disarm = () => { armedAt = -Infinity; clearTimeout(timer); btn.textContent = rest; };
+  btn.addEventListener('click', () => {
+    if (o.allow && !o.allow()) { disarm(); return; }
+    if ((o.needs && !o.needs()) || performance.now() - armedAt < 4000) { disarm(); o.action(); return; }
+    armedAt = performance.now();
+    btn.textContent = armedText;
+    timer = setTimeout(disarm, 4000);
+  });
+}
+
+function tipHolder(el) { return el.dataset.tip ? el : (el.closest('.field[data-tip]') || el); }
 function updateEnabled() {
-  const on = !!link;
-  for (const el of document.querySelectorAll('#modeSeg button, #powerBtn, #spInput, #spDown, #spUp, #spSet, #dutyRange, #tuning input, #swap, #diagBtn, #recBtn')) el.disabled = !on;
-  $('connectBtn').textContent = on ? (link.sim ? 'Stop simulation' : 'Disconnect') : 'Connect';
-  $('connectBtn').title = !on ? 'Connect to the board over USB.'
-    : link.sim ? 'Stop the pretend stage.' : 'Stop talking to the board. The heater is turned off first.';
-  $('connectBtn').classList.toggle('primary', !on);
+  const on = !!link, ready = on && !!cfg;
+  for (const el of document.querySelectorAll('#modeSeg button, #spInput, #spDown, #spUp, #dutyRange, #tuning input, #swap, #diagBtn')) {
+    el.disabled = !ready;
+    const holder = tipHolder(el);
+    holder.title = on ? (holder.dataset.tip || '') : NEED_BOARD;
+  }
+  const c = $('connectBtn');
+  c.textContent = on ? (link.sim ? 'Stop simulation' : 'Disconnect') : 'Connect';
+  c.disabled = !on && !APP.hostOk;
+  c.title = !on ? (APP.hostOk ? 'Connect to the stage over USB.' : 'This copy of the screen is not at an approved address.')
+    : link.sim ? 'Stop the pretend stage.' : 'Stop talking to the stage. The heater is turned off first.';
+  c.classList.toggle('primary', !on);
   $('simBtn').hidden = on;
   $('simTools').hidden = !(on && link.sim);
 }
 
-function sendSetpoint() {
-  const v = parseFloat($('spInput').value);
-  if (!isFinite(v)) return false;
-  spDirty = false;
-  send(`sp ${v.toFixed(3)}`);
+// The setpoint goes to the board as soon as it is changed (Enter, clicking
+// away, or − and +). Until the board reports the new value back, the field
+// keeps showing what was asked for rather than flicking back to the old one.
+function shownSetpoint() {
+  if (spPending) return spPending.v;
+  if (latest && latest.sp !== null) return latest.sp;
+  return cfg ? cfg.sp : null;
+}
+function renderSetpoint(force) {
+  const now = performance.now();
+  const board = latest && latest.sp !== null ? latest.sp : cfg ? cfg.sp : null;
+  if (spPending && (now - spPending.at > 3000 || (board !== null && Math.abs(board - spPending.v) < 0.0006))) spPending = null;
+  const input = $('spInput');
+  if (!force && (spTyping || document.activeElement === input)) return;
+  const v = shownSetpoint();
+  if (v !== null) { const text = v.toFixed(2); if (input.value !== text) input.value = text; }
+  if (force) spTyping = false;
+}
+function commitSetpoint(v) {
+  if (!isFinite(v)) { renderSetpoint(true); return false; }
+  v = Math.round(v * 100) / 100;                 // the field shows two decimals; send what it shows
+  if (spPending && spPending.v === v && performance.now() - spPending.at < 300) return true;   // Enter then blur
+  if (v < 0 || (cfg && v > cfg.tmax - 1)) {
+    spPending = null;
+    renderSetpoint(true);
+    flashHint(v < 0 ? 'Setpoint must be 0 °C or higher.' : setpointLimitText());
+    return false;
+  }
+  if (!send(`sp ${v.toFixed(3)}`)) return false;
+  spPending = { v, at: performance.now() };
+  setTimeout(renderSetpoint, 3050);          // no word from the board by then: show its value again
+  renderSetpoint(true);
   return true;
 }
 function nudgeSetpoint(delta) {
-  const base = parseFloat($('spInput').value);
+  let base = shownSetpoint();
+  if (base === null) base = parseFloat($('spInput').value);
   if (!isFinite(base)) return;
-  $('spInput').value = (Math.round((base + delta) * 10) / 10).toFixed(2);
-  sendSetpoint();
+  commitSetpoint(Math.round((base + delta) * 10) / 10);
+}
+
+function startHeater(mode) {
+  if (!send(`mode ${mode}`)) return false;
+  if (mode === 'man') send(`duty ${(+$('dutyRange').value / 100).toFixed(3)}`);
+  return true;
 }
 
 $('connectBtn').onclick = connectClicked;
-$('simBtn').onclick = () => { clearData(); setConnected(makeSim()); log('Simulation started: no hardware is being driven'); };
+for (const id of ['simBtn', 'simBtn2']) {
+  twoStep($(id), 'Click again: deletes the board’s readings', {
+    allow: () => {
+      if (link) return false;
+      if (recStart !== null) { flashHint('Stop the recording first. The pretend stage starts with an empty plot.'); return false; }
+      return true;
+    },
+    needs: () => samplesFrom === 'board' && samples.length > 0,
+    action: startSimulation,
+  });
+}
 $('simSpeed').onchange = e => link && link.sim && link.setSpeed(+e.target.value);
 $('simBreak').onclick = e => {
   const open = e.target.dataset.open !== '1';
   e.target.dataset.open = open ? '1' : '';
-  e.target.textContent = open ? 'Reconnect block sensor' : 'Open block sensor';
+  e.target.textContent = open ? 'Mend block sensor' : 'Break block sensor';
   if (link && link.sim) link.setOpen(open);
 };
 // One button turns the heater on and off. What "on" means is whichever of
-// Hold setpoint / Manual is selected below it; Hold setpoint is the default.
-let chosenMode = 'pi';
-let lastPowerClick = -Infinity;
-function startHeater(mode) {
-  if (mode === 'pi') sendSetpoint();
-  send(`mode ${mode}`);
-  if (mode === 'man') send(`duty ${(+$('dutyRange').value / 100).toFixed(3)}`);
-}
+// Hold temperature / Manual is selected in the Heater control box.
 $('powerBtn').onclick = () => {
-  // The label follows the board, which answers once a second, so ignore a
-  // second click that lands before it has caught up.
   const now = performance.now();
-  if (now - lastPowerClick < 700) return;
-  lastPowerClick = now;
-  if (latest && latest.mode !== 'off') send('off');
-  else startHeater(chosenMode);
+  if (latest && latest.mode !== 'off') {
+    send('off');                             // at once, every time: never held back
+    heaterPending = { want: 'off', at: now };
+    setTimeout(renderPower, 2050);           // the button comes back once the 2 s pause is over
+    setTimeout(renderPower, 3050);           // and the waiting label gives up after 3 s
+  } else {
+    if (!cfg || !latest || latest.fault || now - lastOffMs < 2000) return;
+    if (!startHeater(chosenMode)) return;
+    heaterPending = { want: 'on', at: now };
+    setTimeout(renderPower, 3050);
+  }
+  renderPower();
 };
 $('clearBtn').onclick = () => send('clear');
 $('modeSeg').onclick = e => {
   const mode = e.target.dataset.mode;
   if (!mode) return;
   chosenMode = mode;
-  if (latest && latest.mode !== 'off' && latest.mode !== mode) startHeater(mode);   // switch while running
+  // Switching while the heater runs: the board carries the present power over,
+  // so only the mode is sent.
+  if (latest && latest.mode !== 'off' && latest.mode !== mode && send(`mode ${mode}`)) {
+    modePending = { mode, at: performance.now() };
+  }
   renderReadouts();
 };
-$('spInput').oninput = () => { spDirty = true; };
-$('spInput').onkeydown = e => { if (e.key === 'Enter') sendSetpoint(); };
-$('spSet').onclick = sendSetpoint;
+$('spInput').addEventListener('input', () => { spTyping = true; });
+$('spInput').addEventListener('change', () => commitSetpoint(parseFloat($('spInput').value)));
+$('spInput').addEventListener('keydown', e => { if (e.key === 'Enter') { commitSetpoint(parseFloat($('spInput').value)); $('spInput').blur(); } });
+$('spInput').addEventListener('blur', () => { spTyping = false; renderSetpoint(); });
 $('spDown').onclick = () => nudgeSetpoint(-0.1);
 $('spUp').onclick = () => nudgeSetpoint(0.1);
-$('dutyRange').oninput = e => { $('dutyLabel').textContent = `${e.target.value} %`; };
-$('dutyRange').onchange = e => { if (latest && latest.mode === 'man') send(`duty ${(+e.target.value / 100).toFixed(3)}`); };
+$('dutyRange').addEventListener('pointerdown', () => { sliderHeld = true; });
+window.addEventListener('pointerup', () => { sliderHeld = false; });
+$('dutyRange').oninput = e => { $('dutyLabel').textContent = `${e.target.value} %`; sliderSetMs = performance.now(); };
+$('dutyRange').onchange = e => {
+  sliderHeld = false;
+  sliderSetMs = performance.now();
+  if (latest && latest.mode === 'man') send(`duty ${(+e.target.value / 100).toFixed(3)}`);
+};
 for (const el of document.querySelectorAll('input[data-cmd]')) {
   el.onchange = () => {
     const v = parseFloat(el.value);
-    if (isFinite(v)) send(`${el.dataset.cmd} ${v / (+el.dataset.scale || 1)}`);
+    const sent = isFinite(v) && send(`${el.dataset.cmd} ${v / (+el.dataset.scale || 1)}`);
     el.blur();
+    if (!sent) showConfig();                  // nothing went out: put the board's value back
   };
 }
 $('swap').onchange = e => send(`swap ${e.target.value}`);
@@ -898,13 +1350,13 @@ function csvText(rows) {
   const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C'];
   for (const s of rows) {
     out.push([s.wall.toISOString(), s.x.toFixed(3), s.t.toFixed(3), n(s.oil, 4), n(s.blk, 4), n(s.ro, 1), n(s.rb, 1),
-              n(s.sp, 3), n(s.duty, 4), s.mode, s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4)].join(','));
+              n(s.sp, 3), n(s.duty, 4), csvCell(s.mode), s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4)].join(','));
   }
   return out.join('\n') + '\n';
 }
 async function saveCsv(rows) {
-  if (!rows.length) return;
-  await saveTextFile(`autooptics_${stamp(rows[0].wall)}.csv`, csvText(rows), `${rows.length} samples`);
+  if (!rows.length) { log('Nothing to save: no readings yet'); return; }
+  await saveTextFile(`autooptics_${stamp(rows[0].wall)}.csv`, csvText(rows), `${rows.length} readings`);
 }
 async function saveTextFile(name, text, what) {
   if (window.showSaveFilePicker) {
@@ -929,6 +1381,7 @@ async function saveTextFile(name, text, what) {
 }
 $('recBtn').onclick = () => {
   if (recStart === null) {
+    if (!link) return;
     recStart = samples.length;
     warnedTrim = false;
     log('Recording started');
@@ -940,31 +1393,41 @@ $('recBtn').onclick = () => {
   renderCapture();
 };
 $('saveAllBtn').onclick = () => saveCsv(samples.slice());
-let plotEpoch = 0;                // bumps when the plot is cleared, so old markers are not redrawn
+let plotEpoch = 0;                // bumps when the plot is emptied, so old markers are not redrawn
 function clearData() {
   plotEpoch++;
-  samples.length = 0; xBase = null; lastT = null; recStart = null; hoverIdx = null;
+  samples.length = 0; samplesFrom = null;
+  xBase = 0; lastT = null; newSegment = true; recStart = null; hoverIdx = null;
 }
-$('clearDataBtn').onclick = () => { clearData(); renderAll(); };
+twoStep($('clearDataBtn'), 'Click again to delete', {
+  allow: () => recStart === null && samples.length > 0,
+  action: () => { clearData(); renderAll(); log('Readings deleted'); },
+});
 window.addEventListener('beforeunload', e => { if (recStart !== null) { e.preventDefault(); e.returnValue = ''; } });
 
 function renderCapture() {
   const rec = recStart !== null;
-  $('recBtn').textContent = rec ? 'Stop and save' : 'Start recording';
+  setText($('recBtn'), rec ? 'Stop and save' : 'Start recording');
   $('recBtn').classList.toggle('primary', rec);
-  $('recInfo').textContent = rec ? `● recording, ${samples.length - recStart} samples` : '';
-  $('saveAllBtn').disabled = $('clearDataBtn').disabled = samples.length === 0;
-  $('bufInfo').textContent = samples.length
-    ? `${samples.length} samples in memory (the last ${prefs.keepHours >= 48 ? prefs.keepHours / 24 + ' days' : prefs.keepHours + ' h'} are kept), not yet saved to a file.`
-    : '';
+  $('recBtn').disabled = !(link || rec);        // a running recording can always be stopped and saved
+  $('recBtn').title = rec ? 'Stop recording and save it as a CSV file.' : link ? 'Start recording from now.' : NEED_BOARD;
+  setText($('recInfo'), rec ? `● recording, ${samples.length - recStart} readings` : '');
+  $('saveAllBtn').disabled = samples.length === 0;
+  $('clearDataBtn').disabled = samples.length === 0 || rec;
+  $('clearDataBtn').title = rec ? 'Stop the recording first.' : 'Delete every reading in memory and empty the plots. Asks you to click twice.';
+  setText($('bufInfo'), samples.length
+    ? `${samples.length} readings in memory${samplesFrom === 'sim' ? ' (pretend stage)' : ''}, not yet saved to a file.`
+    : '');
 }
 
 // ---- readouts ---------------------------------------------------------------
+// All three of these look only at the latest unbroken run of readings: the
+// time before a reconnect or a board restart says nothing about the noise now.
 function sigma(key) {
   if (!samples.length) return null;
-  const from = samples[samples.length - 1].x - 300;
+  const last = samples[samples.length - 1], from = last.x - 300;
   let n = 0, sum = 0, sq = 0;
-  for (let i = samples.length - 1; i >= 0 && samples[i].x >= from; i--) {
+  for (let i = samples.length - 1; i >= 0 && samples[i].x >= from && samples[i].seg === last.seg; i--) {
     const v = samples[i][key];
     if (v === null) continue;
     n++; sum += v; sq += v * v;
@@ -974,15 +1437,16 @@ function sigma(key) {
   return Math.sqrt(Math.max(0, sq / n - mean * mean) * n / (n - 1));
 }
 // Measurement error of a reading: the standard deviation of the last minute of
-// samples about their own straight-line trend. Taking the trend out means a
+// readings about their own straight-line trend. Taking the trend out means a
 // steady ramp is not counted as error, while everything else is: sensor and
 // ADC noise and real short-term wander of the temperature alike. (An estimate
-// from sample-to-sample differences was tried first; on real captures it came
+// from reading-to-reading differences was tried first; on real captures it came
 // out about ten times too small, because the scatter is mostly slow wander.)
 // Calibration error of the sensor is not part of it.
 function measErr(key) {
   const xs = [], ys = [];
-  for (let i = Math.max(0, samples.length - 60); i < samples.length; i++) {
+  const last = samples[samples.length - 1];
+  for (let i = samples.length - 1; i >= Math.max(0, samples.length - 60) && samples[i].seg === last.seg; i--) {
     if (samples[i][key] !== null) { xs.push(samples[i].x); ys.push(samples[i][key]); }
   }
   const n = xs.length;
@@ -996,6 +1460,25 @@ function measErr(key) {
   let ss = 0;
   for (let i = 0; i < n; i++) ss += (ys[i] - my - slope * (xs[i] - mx)) ** 2;
   return Math.sqrt(ss / (n - 2));
+}
+// Is it warming or cooling, and how fast? From the last 30 readings.
+function trend(key) {
+  const xs = [], ys = [];
+  const last = samples[samples.length - 1];
+  for (let i = samples.length - 1; last && i >= Math.max(0, samples.length - 30) && samples[i].seg === last.seg; i--) {
+    if (samples[i][key] !== null) { xs.push(samples[i].x); ys.push(samples[i][key]); }
+  }
+  if (xs.length < 10) return { rate: null, word: '' };
+  const n = xs.length, mx = xs.reduce((a, b) => a + b) / n, my = ys.reduce((a, b) => a + b) / n;
+  let sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
+  const rate = sxx > 0 ? sxy / sxx * 60 : 0;            // °C per minute
+  return { rate, word: rate > 0.02 ? 'warming' : rate < -0.02 ? 'cooling' : 'steady' };
+}
+function trendText(key) {
+  const t = trend(key);
+  if (t.rate === null) return '\u00a0';
+  return t.word === 'steady' ? 'steady' : `${t.word} ${Math.abs(t.rate).toFixed(2)} °C/min`;
 }
 // "23.04(2)": the value, then its standard error in units of the last digit
 // shown. Rounding the value to that digit adds an error of its own (one count
@@ -1011,30 +1494,30 @@ function withErr(v, err, decimals) {
 
 // ---- oil index ----------------------------------------------------------------
 function oilSettings() {
-  const num = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; };
-  return { nRef: num('nRef'), tRef: num('tRef'), dndt: num('dndt'), nTarget: num('nTarget') };
+  const read = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; };
+  return { nRef: read('nRef'), tRef: read('tRef'), dndt: read('dndt'), nTarget: read('nTarget') };
 }
+const oilKnown = o => o.nRef !== null && o.tRef !== null && o.dndt !== null;
 function indexAt(tC, o) {
-  if (tC === null || tC === undefined || o.nRef === null || o.tRef === null || o.dndt === null) return null;
+  if (tC === null || tC === undefined || !oilKnown(o)) return null;
   return o.nRef + o.dndt * (tC - o.tRef);
 }
 function renderIndex() {
   const o = oilSettings(), t = latest ? latest.oil : null;
   const n = indexAt(t, o);
   const tErr = latest ? latest.eo : null;
-  $('nNow').textContent = n === null ? '–' : withErr(n, tErr === null || tErr === undefined ? null : Math.abs(o.dndt) * tErr, 5);
-  if (o.nRef === null || o.dndt === null || o.tRef === null) {
-    $('nErr').textContent = 'Enter the label index and its temperature coefficient.';
-  } else if (n === null) {
-    $('nErr').textContent = 'Waiting for an oil temperature.';
-  } else {
-    $('nErr').textContent = 'The digits in brackets are the standard error in the last place, carried over from the scatter of the oil temperature.' +
-      (o.dndt > 0 ? ' The coefficient is normally negative.' : '');
-  }
+  const text = n === null ? '–' : withErr(n, tErr === null || tErr === undefined ? null : Math.abs(o.dndt) * tErr, 5);
+  putErr($('nNow'), text);
+  putErr($('oilIdx'), text);
+  $('oilIdxRow').hidden = n === null;
+  $('dndtWarn').hidden = !(o.dndt !== null && o.dndt > 0);
+  setText($('nErr'), !oilKnown(o) ? 'Type the index and the change per °C from the bottle.'
+    : n === null ? 'Waiting for an oil temperature.'
+    : '(1) = uncertainty in the last digit.');
   let out = '';
   if (o.nTarget !== null && o.nRef !== null && o.tRef !== null && o.dndt) {
     const need = o.tRef + (o.nTarget - o.nRef) / o.dndt;
-    out = `Oil must be at ${need.toFixed(2)} °C`;
+    out = `The oil must be at ${need.toFixed(2)} °C`;
     if (t !== null) {
       const d = need - t;
       out += Math.abs(d) < 0.005 ? ', which is where it is now.'
@@ -1043,79 +1526,151 @@ function renderIndex() {
     } else out += '.';
     if (cfg && need > cfg.tmax - 1) out += ` That is above what the ${cfg.tmax} °C cutoff allows.`;
   }
-  $('nTargetOut').textContent = out;
+  setText($('nTargetOut'), out);
 }
 for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) {
   $(id).addEventListener('input', () => {
-    localStorage.setItem(OIL_KEY, JSON.stringify(oilSettings()));
+    writeJson(OIL_KEY, oilSettings());
     renderIndex();
+    renderMatches();
   });
 }
-try {
-  const saved = JSON.parse(localStorage.getItem(OIL_KEY) || 'null');
-  if (saved) for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) if (typeof saved[id] === 'number') $(id).value = saved[id];
-} catch (e) { /* ignore a corrupt entry */ }
-
-function sensorSub(ohm, sd) {
-  const parts = [];
-  if (ohm !== null && ohm !== undefined) parts.push(`${(ohm / 1000).toFixed(3)} kΩ`);
-  if (sd !== null) parts.push(`σ over 5 min ${sd < 0.1 ? (sd * 1000).toFixed(1) + ' mK' : sd.toFixed(3) + ' °C'}`);
-  return parts.join(' · ') || '\u00a0';
+{
+  const saved = readJson(OIL_KEY);
+  if (saved && typeof saved === 'object') {
+    for (const id of ['nRef', 'tRef', 'dndt', 'nTarget']) if (typeof saved[id] === 'number' && isFinite(saved[id])) $(id).value = saved[id];
+  }
 }
-function showHint(text) { $('hint').textContent = text; $('hint').classList.toggle('show', !!text); }
+
+function isStale() { return !!link && lastRxMs > 0 && performance.now() - lastRxMs > 3000; }
+
+function renderPower() {
+  const s = latest, now = performance.now();
+  if (heaterPending && now - heaterPending.at > 3000) heaterPending = null;
+  const btn = $('powerBtn');
+  let text = 'Turn heater on', cls = 'primary', disabled = true, tip;
+  if (heaterPending) {
+    const on = heaterPending.want === 'on';
+    text = on ? 'Turning on…' : 'Turning off…'; cls = on ? 'primary' : 'stop';
+    tip = 'Waiting for the stage to answer.';
+  } else if (s && s.mode !== 'off') {
+    text = 'Turn heater off'; cls = 'stop'; disabled = false; tip = 'Turn the heater off.';
+  } else if (!link) {
+    tip = NEED_BOARD;
+  } else if (s && s.fault) {
+    text = 'Heater locked off'; tip = 'The heater stays off until the fault shown below is dealt with.';
+  } else if (!cfg || !s) {
+    tip = 'Waiting for the stage.';
+  } else if (now - lastOffMs < 2000) {
+    tip = 'One moment: the heater was only just turned off.';
+  } else {
+    disabled = false;
+    tip = chosenMode === 'pi' ? 'Turn the heater on and bring the block to the setpoint.' : 'Turn the heater on at the Manual power.';
+  }
+  setText(btn, text);
+  if (btn.className !== cls) btn.className = cls;
+  btn.disabled = disabled;
+  setTitle(btn, tip);
+}
+
+const TILE_TIPS = {
+  oil: 'Temperature at the oil sensor, and the oil’s index at that temperature. The small number in brackets is the uncertainty in the last digit.',
+  blk: 'Temperature of the heated block. This is the one the heater controls. Brackets: uncertainty in the last digit.',
+};
+function tileTip(base, ohm, spread) {
+  return base + (ohm !== null && ohm !== undefined ? ` Sensor: ${(ohm / 1000).toFixed(3)} kΩ.` : '')
+    + (spread !== null ? ` Moved ${spread.toFixed(3)} °C (standard deviation) in the last 5 minutes.` : '');
+}
 
 function renderReadouts() {
   const s = latest;
   const now = performance.now();
-  const stale = link && lastRxMs && now - lastRxMs > 3000;
-  const silent = link && !lastRxMs && now - connectedAtMs > 3000;
+  const stale = isStale();
+  const silent = !!link && !lastRxMs && now - connectedAtMs > 3000;
   const pill = $('status');
-  pill.className = 'pill' + (!link ? '' : (stale || silent) ? ' stale' : link.sim ? ' sim' : ' live');
-  $('statusText').textContent = !link ? 'Not connected'
-    : silent ? 'Connected, no data'
-    : stale ? 'No data for ' + Math.round((now - lastRxMs) / 1000) + ' s'
+  pill.className = 'pill' + (!link ? (unplugged ? ' stale' : '') : (stale || silent) ? ' stale' : link.sim ? ' sim' : ' live');
+  setText($('statusText'), !link ? (unplugged ? 'Board unplugged' : 'Not connected')
+    : silent ? 'Connected, no readings'
+    : stale ? 'No readings'
     : link.sim ? 'Simulation, no hardware'
-    : `Connected${cfg ? ' · firmware ' + cfg.fw : ''}`;
-  showHint(silent && !link.sim
-    ? 'The port is open but nothing is arriving. The board is probably not running the AutoOPTICS firmware yet: flash it with firmware/flash.sh, then reconnect.'
-    : '');
+    : `Connected${cfg ? ' · firmware ' + cfg.fw : ''}`);
+  renderHint();
 
-  if (s && !spDirty && document.activeElement !== $('spInput')) $('spInput').value = s.sp.toFixed(2);
+  // Old numbers must not look current.
+  $('tiles').classList.toggle('old', stale);
+  const notice = !link && unplugged
+    ? ['red', `The board was unplugged. The heater turns itself off within 10 seconds. Plug it back in.`]
+    : stale ? ['amber', `No readings for ${Math.round((now - lastRxMs) / 1000)} s. The numbers below are old. If this lasts ${cfg ? +cfg.link : 10} s the stage turns its heater off by itself.`]
+    : null;
+  $('notice').classList.toggle('show', !!notice);
+  if (notice) { $('notice').classList.toggle('amber', notice[0] === 'amber'); setText($('noticeText'), notice[1]); }
 
-  $('oilVal').textContent = s ? withErr(s.oil, s.eo, 2) : '–';
-  $('blkVal').textContent = s ? withErr(s.blk, s.eb, 2) : '–';
-  $('oilSub').textContent = s ? sensorSub(s.ro, sigma('oil')) : '\u00a0';
-  $('blkSub').textContent = s ? sensorSub(s.rb, sigma('blk')) : '\u00a0';
+  renderSetpoint();
+
+  putErr($('oilVal'), s ? withErr(s.oil, s.eo, 2) : '–');
+  putErr($('blkVal'), s ? withErr(s.blk, s.eb, 2) : '–');
+  setText($('oilSub'), s ? trendText('oil') : '\u00a0');
+  setText($('blkSub'), s ? trendText('blk') : '\u00a0');
+  setTitle($('oilTile'), tileTip(TILE_TIPS.oil, s ? s.ro : null, s ? sigma('oil') : null));
+  setTitle($('blkTile'), tileTip(TILE_TIPS.blk, s ? s.rb : null, s ? sigma('blk') : null));
   renderIndex();
-  $('blkErr').textContent = (s && s.mode === 'pi' && s.blk !== null)
-    ? `${s.blk - s.sp >= 0 ? '+' : '−'}${Math.abs(s.blk - s.sp).toFixed(2)} °C from setpoint` : '\u00a0';
-  $('dutyVal').textContent = s ? fix(s.duty * 100, 1) : '–';
-  $('modeSub').textContent = !s ? '\u00a0'
-    : s.mode === 'pi' ? `Holding block at ${s.sp.toFixed(2)} °C`
-    : s.mode === 'man' ? 'Manual, open loop' : 'Off';
-  // Estimated, not measured: average current and power from duty and the two
-  // numbers under Preferences. The driver board has no current sense.
+  setText($('blkErr'), (s && s.mode === 'pi' && s.blk !== null && s.sp !== null)
+    ? `${s.blk - s.sp >= 0 ? '+' : '−'}${Math.abs(s.blk - s.sp).toFixed(2)} °C from setpoint` : '\u00a0');
+
+  // Heater tile: on or off, what it is doing, then how hard it is working.
+  // Amps and watts are estimates from the two numbers under Preferences; the
+  // driver board has no current sense.
+  let doing = '\u00a0';
+  if (s && s.mode === 'pi' && s.sp !== null) {
+    const sp = `${s.sp.toFixed(2)} °C`;
+    if (s.blk === null) doing = `Holding ${sp}`;
+    else {
+      const d = Math.abs(s.blk - s.sp);
+      if (d <= 0.05) holding = true; else if (d > 0.15) holding = false;
+      doing = holding ? `Holding ${sp}` : s.blk < s.sp ? `Heating to ${sp}` : `Cooling to ${sp}`;
+    }
+  } else {
+    holding = false;
+    if (s && s.mode === 'man') doing = 'Manual';
+    else if (s && s.fault) doing = 'Locked off';
+  }
+  setText($('heatVal'), !s ? '–' : s.mode !== 'off' ? 'On' : 'Off');
+  setText($('modeSub'), doing);
   const iOn = +prefs.supplyA || 0, rHeat = +prefs.heaterR || 0;
-  $('heatSub').textContent = s && iOn > 0
-    ? `≈${(s.duty * iOn).toFixed(2)} A average` + (rHeat > 0 ? ` · ${(s.duty * iOn * iOn * rHeat).toFixed(2)} W` : '') + ', estimated'
-    : '\u00a0';
-  const heaterOn = !!s && s.mode !== 'off';
-  if (heaterOn) chosenMode = s.mode;
+  setText($('heatSub'), !s ? '\u00a0' : `${(s.duty * 100).toFixed(0)} % power`
+    + (iOn > 0 && s.duty > 0 ? ` · ≈${(s.duty * iOn).toFixed(2)} A` + (rHeat > 0 ? `, ${(s.duty * iOn * iOn * rHeat).toFixed(2)} W` : '') + ' (estimated)' : ''));
+
+  // Hold temperature / Manual follows the board, except for a moment after it
+  // was switched here.
+  if (modePending && now - modePending.at > 3000) modePending = null;
+  if (s && s.mode !== 'off' && !modePending) chosenMode = s.mode;
   for (const b of $('modeSeg').children) b.setAttribute('aria-pressed', String(b.dataset.mode === chosenMode));
-  $('powerBtn').textContent = heaterOn ? 'Turn heater off' : 'Turn heater on';
-  $('powerBtn').className = heaterOn ? 'stop' : 'primary';
-  $('powerBtn').title = heaterOn ? 'Turn the heater off.'
-    : chosenMode === 'pi' ? 'Turn the heater on and bring the block to the setpoint.'
-    : 'Turn the heater on at the Manual power.';
+  $('holdBox').hidden = chosenMode !== 'pi';
+  $('manBox').hidden = chosenMode !== 'man';
+  // In Manual the slider shows what the board is doing, unless it is being moved.
+  if (s && s.mode === 'man' && !sliderHeld && now - sliderSetMs > 2500) {
+    const pct = String(Math.round(s.duty * 100));
+    if ($('dutyRange').value !== pct) $('dutyRange').value = pct;
+    setText($('dutyLabel'), `${pct} %`);
+  }
+  renderPower();
 
   const fault = s ? s.fault : 0, trip = s ? s.trip : 0, live = s ? s.live : 0;
   $('banner').classList.toggle('show', !!fault);
   if (fault) {
-    $('bannerTitle').textContent = trip ? `Heater shut off: ${faultList(trip)}` : `Fault: ${faultList(fault)}`;
-    $('bannerText').textContent = trip
-      ? (live ? `Still present: ${faultList(live)}. ` : '') + 'Clear the fault to allow heating again.'
-      : 'The heater cannot be turned on until this is fixed.';
-    $('clearBtn').hidden = !trip;
+    const lines = faultSentences(fault);
+    const box = $('bannerText');
+    if (box.dataset.shown !== lines.join('\n')) {
+      box.dataset.shown = lines.join('\n');
+      box.textContent = '';
+      lines.forEach((line, i) => {
+        const row = document.createElement(i === 0 ? 'strong' : 'div');
+        if (i === 0) row.style.display = 'block';
+        row.textContent = line;
+        box.appendChild(row);
+      });
+    }
+    $('clearBtn').hidden = !(trip && !live);      // offered only once the cause has gone
   }
 }
 
@@ -1144,13 +1699,14 @@ function visibleWindow() {
 }
 
 // Screen-space points for one series, split into runs wherever a value is
-// null. When there are more samples than pixels, each pixel column keeps its
-// min and max so spikes survive.
+// missing or the readings were interrupted (a reconnect, a board restart).
+// When there are more readings than pixels, each pixel column keeps its min
+// and max so spikes survive.
 function seriesRuns(win, get, sx, sy, plotW) {
   const runs = [];
-  let run = null;
+  let run = null, runSeg = null;
   const add = i => {
-    if (!run) runs.push(run = []);
+    if (!run || samples[i].seg !== runSeg) { runs.push(run = []); runSeg = samples[i].seg; }
     run.push([sx(samples[i].x).toFixed(1), sy(get(samples[i])).toFixed(1)]);
   };
   const count = win.i1 - win.i0 + 1;
@@ -1212,9 +1768,10 @@ function drawChart(svg, win, opt) {
   }
   const span = win.xMax - win.xMin;
   const xStep = TIME_STEPS.find(s => span / s <= Math.max(2, pw / 90)) || 86400;
+  const hours = win.xMax >= 3600;
   for (let x = Math.ceil(win.xMin / xStep) * xStep; x <= win.xMax; x += xStep) {
     el(svg, 'line', { x1: sx(x), x2: sx(x), y1: m.t + ph, y2: m.t + ph + 4, stroke: 'var(--axis)', 'stroke-width': 1 });
-    el(svg, 'text', { x: sx(x), y: H - 5, 'text-anchor': 'middle' }).textContent = fmtElapsed(x, xStep < 60 && x >= 3600);
+    el(svg, 'text', { x: sx(x), y: H - 5, 'text-anchor': 'middle', class: 'xtick' }).textContent = axisTime(x, hours, xStep < 60);
   }
   el(svg, 'line', { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, stroke: 'var(--axis)', 'stroke-width': 1 });
 
@@ -1268,7 +1825,7 @@ function renderCharts() {
   $('empty').hidden = !!win;
   const marks = matches.filter(m => m.plot === plotKey()).map(m => ({ x: m.x, y: m.oil, label: String(m.id) }));
   geom = drawChart($('tempChart'), win, { series: tempSeries, minSpan: 0.02, marks });
-  drawChart($('dutyChart'), win, { series: dutySeries, yMin: 0, yMax: 105, yStep: 25 });
+  drawChart($('dutyChart'), win, { series: dutySeries, yMin: 0, yMax: 105, yStep: 50 });
   renderTip();
 }
 
@@ -1282,8 +1839,8 @@ function renderTip() {
   when.textContent = `${fmtElapsed(s.x, true)} · ${s.wall.toLocaleTimeString()}`;
   tip.appendChild(when);
   const rows = [['Oil', withErr(s.oil, s.eo, 2) + ' °C', 'var(--oil)', false], ['Block', withErr(s.blk, s.eb, 2) + ' °C', 'var(--block)', false]];
-  if (s.mode === 'pi') rows.push(['Setpoint', s.sp.toFixed(2) + ' °C', 'var(--text2)', true]);
-  rows.push(['Duty', fix(s.duty * 100, 1) + ' %', 'var(--duty)', false]);
+  if (s.mode === 'pi' && s.sp !== null) rows.push(['Setpoint', s.sp.toFixed(2) + ' °C', 'var(--text2)', true]);
+  rows.push(['Power', fix(s.duty * 100, 1) + ' %', 'var(--duty)', false]);
   if (s.n !== null && s.n !== undefined) rows.push(['Oil index', s.n.toFixed(5), 'transparent', false]);
   for (const [name, value, color, dashed] of rows) {
     const row = document.createElement('div'); row.className = 'row';
@@ -1330,7 +1887,7 @@ function renderTable() {
   body.textContent = '';
   for (let i = samples.length - 1; i >= Math.max(0, samples.length - 30); i--) {
     const s = samples[i], tr = document.createElement('tr');
-    for (const text of [fmtElapsed(s.x, true), fix(s.oil, 2), fix(s.blk, 2), s.mode === 'pi' ? s.sp.toFixed(2) : '–',
+    for (const text of [fmtElapsed(s.x, true), fix(s.oil, 2), fix(s.blk, 2), s.mode === 'pi' ? fix(s.sp, 2) : '–',
                         fix(s.duty * 100, 1), MODE_TEXT[s.mode] || s.mode]) {
       const td = document.createElement('td'); td.textContent = text; tr.appendChild(td);
     }
@@ -1343,74 +1900,99 @@ function renderAll() { renderReadouts(); renderCharts(); renderCapture(); render
 
 new ResizeObserver(() => renderCharts()).observe($('charts'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
-setInterval(renderReadouts, 1000);   // keeps the "no data" status honest when lines stop arriving
+// Keeps the status honest when readings stop arriving, and the Match button
+// with it: it must not record a number that is seconds old.
+setInterval(() => { renderReadouts(); renderMatches(); }, 1000);
 
-if ('serial' in navigator) {
-  navigator.serial.addEventListener('disconnect', () => { if (link && !link.sim) setDisconnected('Board unplugged'); });
-  // Reopen a port this page was already given, so a reload carries straight on.
-  navigator.serial.getPorts().then(async ports => {
-    if (ports.length !== 1 || link) return;
-    try { setConnected(await openSerial(ports[0])); } catch (e) { /* in use elsewhere, or not plugged in */ }
+if ('serial' in navigator && APP.hostOk) {
+  const portOf = e => e.port || e.target;
+  // Only our own port going away matters; other serial devices come and go.
+  navigator.serial.addEventListener('disconnect', e => {
+    if (!link || link.sim || link.port !== portOf(e)) return;
+    const l = link;
+    setDisconnected('The board was unplugged', true);
+    l.close();
   });
+  // Plugged back in: carry on by itself, unless the person chose Disconnect.
+  navigator.serial.addEventListener('connect', e => {
+    const port = portOf(e);
+    if (!link && !manualOff && port && isStage(port)) connectTo(port, true);
+  });
+  // Reopen a port this page was already given, so a reload carries straight on.
+  navigator.serial.getPorts().then(ports => {
+    const ours = ports.filter(isStage);
+    if (ours.length === 1 && !link) connectTo(ours[0], true);
+  }).catch(() => {});
 }
-// ---- measurements -------------------------------------------------------------
+
+// ---- matches ------------------------------------------------------------------
 // A "match" is the moment the grain's outline (Becke line) disappears: the oil
 // and the grain then have the same index, so the oil's index at that instant is
-// the measurement. Each match keeps the oil constants it was worked out with.
-const MATCH_KEY = 'autooptics.matches.v1';
+// the measurement. Each match keeps the oil's numbers it was worked out with.
+const MATCH_KEY = 'autooptics.matches.v1', MATCH_SEQ_KEY = 'autooptics.matches.seq';
 const PAGE_ID = Date.now();
 const plotKey = () => `${PAGE_ID}:${plotEpoch}`;
-let matches = (readJson(MATCH_KEY) || []).filter(m => m && typeof m.id === 'number');
-function saveMatches() { localStorage.setItem(MATCH_KEY, JSON.stringify(matches)); }
-
-// Is the oil warming or cooling, and how fast? From the last 30 readings.
-function oilTrend() {
-  const xs = [], ys = [];
-  for (let i = Math.max(0, samples.length - 30); i < samples.length; i++) {
-    if (samples[i].oil !== null) { xs.push(samples[i].x); ys.push(samples[i].oil); }
-  }
-  if (xs.length < 10) return { rate: null, word: '' };
-  const n = xs.length, mx = xs.reduce((a, b) => a + b) / n, my = ys.reduce((a, b) => a + b) / n;
-  let sxx = 0, sxy = 0;
-  for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
-  const rate = sxx > 0 ? sxy / sxx * 60 : 0;            // C per minute
-  return { rate, word: rate > 0.02 ? 'heating' : rate < -0.02 ? 'cooling' : 'steady' };
+let matches = [];
+{
+  const saved = readJson(MATCH_KEY);
+  if (Array.isArray(saved)) matches = saved.filter(m => m && typeof m === 'object' && typeof m.id === 'number');
 }
+// Numbers are handed out from a counter that is saved too, so deleting the
+// newest match does not give its number to the next one.
+let matchSeq = Math.max(0, parseInt(store.get(MATCH_SEQ_KEY), 10) || 0, ...matches.map(m => m.id));
+function saveMatches() {
+  if (!writeJson(MATCH_KEY, matches) && matches.length) flashHint('Could not save the matches in this browser. Save them as a CSV file now.');
+  store.set(MATCH_SEQ_KEY, String(matchSeq));
+}
+
+function matchReady() { return !!link && !!latest && latest.oil !== null && !isStale(); }
+let doneTimer = 0;
 function recordMatch() {
+  if (!matchReady()) return;
   const s = latest;
-  if (!s || s.oil === null) return;
-  const o = oilSettings(), n = indexAt(s.oil, o), trend = oilTrend();
+  const o = oilSettings(), n = indexAt(s.oil, o), tr = trend('oil');
   const m = {
-    id: matches.reduce((a, b) => Math.max(a, b.id), 0) + 1,
+    id: ++matchSeq,
     time: new Date().toISOString(),
     grain: $('mGrain').value.trim(), dir: $('mDir').value.trim(), wave: $('mWave').value.trim(), note: $('mNote').value.trim(),
     oil: s.oil, oilErr: s.eo, blk: s.blk, sp: s.mode === 'pi' ? s.sp : null,
     n, nErr: n === null || s.eo === null || s.eo === undefined ? null : Math.abs(o.dndt) * s.eo,
-    approach: trend.word, rate: trend.rate,
+    approach: tr.word, rate: tr.rate,
     nRef: o.nRef, tRef: o.tRef, dndt: o.dndt,
-    x: s.x, plot: plotKey(),
+    x: s.x, plot: plotKey(), sim: !!link.sim,
   };
   matches.push(m);
   saveMatches();
   $('mNote').value = '';
+  const what = n === null ? `${withErr(m.oil, m.oilErr, 2)} °C` : withErr(n, m.nErr, 5);
   log(`Match ${m.id}: oil ${withErr(m.oil, m.oilErr, 2)} °C` + (n === null ? '' : `, index ${withErr(n, m.nErr, 5)}`));
+  // Say so right beside the button, and flash it: eyes are on the microscope.
+  setText($('matchDone'), `Match ${m.id} saved: ${what}`);
+  $('matchBtn').classList.add('flash');
+  clearTimeout(doneTimer);
+  setTimeout(() => $('matchBtn').classList.remove('flash'), 600);
+  doneTimer = setTimeout(() => { $('matchDone').textContent = ''; }, 3000);
   renderMatches();
   if (!document.hidden) renderCharts();
 }
+const MATCH_LABELS = { grain: 'Grain', dir: 'Direction', wave: 'Wavelength', note: 'Note' };
 function matchCell(m, key, cls) {
   const td = document.createElement('td'), input = document.createElement('input');
   if (cls) td.className = cls;
   input.value = m[key] || '';
-  input.setAttribute('aria-label', key);
+  input.setAttribute('aria-label', `${MATCH_LABELS[key]} of match ${m.id}`);
+  input.title = `${MATCH_LABELS[key]} of match ${m.id}. Click to change it.`;
+  input.autocomplete = 'off';
   input.onchange = () => { m[key] = input.value.trim(); saveMatches(); renderMatchSummary(); };
   td.appendChild(input);
   return td;
 }
-// Per grain and direction: the mean of its matches, so a heating and a cooling
-// approach average out the lag between sensor and grain.
+// Per grain and direction: the mean of its matches, so a warming and a cooling
+// approach average out the lag between sensor and grain. Then the difference
+// between two directions, which is the birefringence seen in that section.
 function renderMatchSummary() {
   const box = $('matchSummary');
-  box.textContent = '';
+  const lines = [];
   const groups = new Map();
   for (const m of matches) {
     if (m.n === null || m.n === undefined) continue;
@@ -1431,51 +2013,88 @@ function renderMatchSummary() {
         const sem = Math.sqrt(list.reduce((a, m) => a + (m.n - mean) ** 2, 0) / (k - 1) / k);
         err = Math.max(sem, err || 0);
       }
-      means.push({ dir, mean, err });
-      const how = k === 1 ? '1 match' : `${k} matches`;
-      parts.push(`${dir || 'n'} ${withErr(mean, err, 5)} (${how})`);
+      means.push({ dir: dir || 'n', mean, err });
+      parts.push(`${dir || 'n'} ${withErr(mean, err, 5)}` + (k > 1 ? `, mean of ${k}` : ''));
     }
     if (dirs.size < 2 && [...dirs.values()][0].length < 2) continue;      // nothing to add to the table row
-    let line = `Grain ${grain || '–'}${wave ? ` at ${wave} nm` : ''}: ${parts.join(', ')}`;
+    let line = `Grain ${grain || '–'}${wave ? `, ${wave} nm` : ''}: ${parts.join(' · ')}`;
     if (means.length >= 2) {
-      const hi = means.reduce((a, b) => a.mean > b.mean ? a : b), lo = means.reduce((a, b) => a.mean < b.mean ? a : b);
-      const dErr = hi.err === null || lo.err === null ? null : Math.hypot(hi.err, lo.err);
-      line += `. Difference ${hi.dir || 'n'} − ${lo.dir || 'n'}: ${withErr(hi.mean - lo.mean, dErr, 5)}`;
+      // ε − ω and γ − α by convention (their sign is the optic sign); otherwise larger minus smaller.
+      const by = name => means.find(x => x.dir === name);
+      let a = by('ε') && by('ω') ? by('ε') : by('γ') && by('α') ? by('γ') : null;
+      let b = a ? (a.dir === 'ε' ? by('ω') : by('α')) : null;
+      if (!a) {
+        a = means.reduce((p, q) => p.mean > q.mean ? p : q);
+        b = means.reduce((p, q) => p.mean < q.mean ? p : q);
+      }
+      const dErr = a.err === null || b.err === null ? null : Math.hypot(a.err, b.err);
+      line += ` · birefringence ${a.dir} − ${b.dir} ${minus(withErr(a.mean - b.mean, dErr, 5))}`;
     }
+    lines.push(line);
+  }
+  if (box.dataset.shown === lines.join('\n')) return;
+  box.dataset.shown = lines.join('\n');
+  box.textContent = '';
+  for (const line of lines) {
     const row = document.createElement('div');
     row.textContent = line;
     box.appendChild(row);
   }
 }
-function renderMatches() {
-  const ready = !!latest && latest.oil !== null;
-  $('matchBtn').disabled = !ready;
+function inMatchField() {
+  const a = document.activeElement;
+  return !!a && a.tagName === 'INPUT' && $('matchCard').contains(a);
+}
+function renderMatchHint() {
   const o = oilSettings();
-  $('matchHint').textContent = !ready ? 'Needs an oil temperature.'
-    : (o.nRef === null || o.dndt === null || o.tRef === null) ? 'No oil constants yet: only the temperature will be recorded.'
-    : 'Click the moment the grain\u2019s outline disappears (or press M).';
+  setText($('matchHint'), inMatchField() ? 'Press Enter, then M.'
+    : !link ? NEED_BOARD
+    : isStale() ? 'Waiting for a fresh reading.'
+    : !matchReady() ? 'Waiting for an oil temperature.'
+    : !oilKnown(o) ? 'Press M the moment the grain’s outline disappears. No oil index is typed in yet, so only the temperature will be saved.'
+    : 'Press M the moment the grain’s outline disappears.');
+}
+function renderMatches(force) {
+  const ready = matchReady();
+  $('matchBtn').disabled = !ready;
+  $('matchBtn').title = ready ? 'Click the moment the grain’s outline disappears. Saves the oil temperature and index. Shortcut: M.'
+    : !link ? NEED_BOARD : 'Waiting for a fresh oil temperature.';
+  renderMatchHint();
   $('matchWrap').hidden = matches.length === 0;
   $('matchSaveBtn').disabled = $('matchClearBtn').disabled = matches.length === 0;
+  // Matches saved before the oil's numbers were typed in can be worked out now.
+  const o = oilSettings();
+  const missing = matches.filter(m => (m.n === null || m.n === undefined) && num(m.oil) !== null);
+  $('matchFillBtn').hidden = !(oilKnown(o) && missing.length);
+  setText($('matchFillBtn'), `Work out the index for ${missing.length} earlier ${missing.length === 1 ? 'match' : 'matches'}`);
+
   const body = $('matchBody');
-  if (body.contains(document.activeElement)) return;          // do not redraw under someone typing
-  if (body.dataset.sig === JSON.stringify(matches.map(m => m.id))) { renderMatchSummary(); return; }
-  body.dataset.sig = JSON.stringify(matches.map(m => m.id));
+  const a = document.activeElement;
+  if (!force && a && a.tagName === 'INPUT' && body.contains(a)) return;      // do not redraw under someone typing
+  const sig = JSON.stringify(matches.map(m => [m.id, m.n]));
+  if (!force && body.dataset.sig === sig) { renderMatchSummary(); return; }
+  body.dataset.sig = sig;
   body.textContent = '';
   for (const m of matches.slice().reverse()) {
     const tr = document.createElement('tr');
-    const cell = text => { const td = document.createElement('td'); td.textContent = text; tr.appendChild(td); };
-    cell(String(m.id));
+    const cell = text => { const td = document.createElement('td'); td.textContent = text; tr.appendChild(td); return td; };
+    const first = cell(String(m.id));
+    if (m.sim) {
+      const tag = document.createElement('span');
+      tag.className = 'tag'; tag.textContent = 'pretend'; tag.title = 'Saved from the pretend stage, not a real measurement.';
+      first.appendChild(tag);
+    }
     cell(new Date(m.time).toLocaleTimeString());
     tr.appendChild(matchCell(m, 'grain'));
     tr.appendChild(matchCell(m, 'dir'));
     tr.appendChild(matchCell(m, 'wave'));
-    cell(withErr(m.oil, m.oilErr, 2));
+    cell(withErr(num(m.oil), m.oilErr, 2));
     cell(m.n === null || m.n === undefined ? '–' : withErr(m.n, m.nErr, 5));
-    cell(m.approach ? `${m.approach}${m.rate === null ? '' : `, ${m.rate >= 0 ? '+' : '−'}${Math.abs(m.rate).toFixed(2)} °C/min`}` : '–');
+    cell(!m.approach ? '–' : m.approach === 'steady' || num(m.rate) === null ? m.approach : `${m.approach} ${Math.abs(m.rate).toFixed(2)} °C/min`);
     tr.appendChild(matchCell(m, 'note', 'note'));
     const td = document.createElement('td'), del = document.createElement('button');
-    del.textContent = '×'; del.title = 'Delete this measurement.'; del.setAttribute('aria-label', `Delete measurement ${m.id}`);
-    del.onclick = () => { matches = matches.filter(x => x !== m); saveMatches(); renderMatches(); renderCharts(); };
+    del.textContent = '×'; del.title = 'Delete this match.'; del.setAttribute('aria-label', `Delete match ${m.id}`);
+    del.onclick = () => { matches = matches.filter(x => x !== m); saveMatches(); renderMatches(true); renderCharts(); };
     td.appendChild(del); tr.appendChild(td);
     body.appendChild(tr);
   }
@@ -1483,40 +2102,46 @@ function renderMatches() {
 }
 function matchesCsv() {
   const f = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : (+v).toFixed(d);
-  const q = t => `"${String(t || '').replace(/"/g, '""')}"`;
-  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note'];
+  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source'];
   for (const m of matches) {
-    out.push([m.id, m.time, q(m.grain), q(m.dir), q(m.wave), f(m.oil, 4), f(m.oilErr, 4), f(m.n, 6), f(m.nErr, 6), m.approach || '',
-              f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), f(m.dndt, 6), q(m.note)].join(','));
+    out.push([m.id, csvCell(m.time), csvCell(m.grain), csvCell(m.dir), csvCell(m.wave), f(m.oil, 4), f(m.oilErr, 4), f(m.n, 6), f(m.nErr, 6),
+              csvCell(m.approach), f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), f(m.dndt, 6), csvCell(m.note),
+              m.sim ? 'pretend' : 'stage'].join(','));
   }
   return out.join('\n') + '\n';
 }
 $('matchBtn').onclick = recordMatch;
+$('matchCard').addEventListener('focusin', renderMatchHint);
+$('matchCard').addEventListener('focusout', renderMatchHint);
 document.addEventListener('keydown', e => {
-  if (e.key !== 'm' && e.key !== 'M') return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  const typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  // Enter finishes a field in the Matches box, so that M is a shortcut again.
+  if (e.key === 'Enter' && t && t.tagName === 'INPUT' && $('matchCard').contains(t)) { t.blur(); return; }
+  if (e.key !== 'm' && e.key !== 'M') return;
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing) return;     // a held key is one match, not thirty
   if ($('viewStage').hidden || $('updateDialog').open || $('matchBtn').disabled) return;
   e.preventDefault();
   recordMatch();
 });
 $('matchSaveBtn').onclick = () => {
-  if (matches.length) saveTextFile(`autooptics_results_${stamp(new Date(matches[0].time))}.csv`, matchesCsv(), `${matches.length} measurements`);
+  if (matches.length) saveTextFile(`autooptics_matches_${stamp(new Date(matches[0].time))}.csv`, matchesCsv(), `${matches.length} matches`);
 };
-// Clearing asks twice, by turning into its own confirmation for a few seconds.
-let clearArmed = 0;
-$('matchClearBtn').onclick = () => {
-  if (performance.now() - clearArmed < 4000) {
-    matches = []; saveMatches(); clearArmed = 0;
-    $('matchClearBtn').textContent = 'Clear results';
-    $('matchBody').dataset.sig = '';
-    renderMatches(); renderCharts();
-    return;
+twoStep($('matchClearBtn'), 'Click again to clear', {
+  allow: () => matches.length > 0,
+  action: () => { matches = []; matchSeq = 0; saveMatches(); renderMatches(true); renderCharts(); },
+});
+$('matchFillBtn').onclick = () => {
+  const o = oilSettings();
+  if (!oilKnown(o)) return;
+  for (const m of matches) {
+    if ((m.n !== null && m.n !== undefined) || num(m.oil) === null) continue;
+    m.n = indexAt(m.oil, o);
+    m.nErr = num(m.oilErr) === null ? null : Math.abs(o.dndt) * m.oilErr;
+    m.nRef = o.nRef; m.tRef = o.tRef; m.dndt = o.dndt;
   }
-  clearArmed = performance.now();
-  $('matchClearBtn').textContent = 'Click again to clear';
-  setTimeout(() => { if (clearArmed) { clearArmed = 0; $('matchClearBtn').textContent = 'Clear results'; } }, 4000);
+  saveMatches();
+  renderMatches(true);
 };
 
 // ---- views ------------------------------------------------------------------
@@ -1541,10 +2166,10 @@ function applyPrefs() {
 }
 function setPref(key, value) {
   prefs[key] = value;
-  localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  writeJson(PREFS_KEY, prefs);
   applyPrefs();
   renderUpdate();
-  if (!document.hidden) renderReadouts();
+  if (!document.hidden) renderAll();
 }
 $('prefTheme').onchange = e => setPref('theme', e.target.value);
 $('prefRange').onchange = e => setPref('range', +e.target.value);
@@ -1554,19 +2179,24 @@ $('prefSupplyA').oninput = e => { const v = parseFloat(e.target.value); if (isFi
 $('prefHeaterR').oninput = e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= 0) setPref('heaterR', v); };
 $('prefsResetBtn').onclick = () => {
   prefs = Object.assign({}, PREF_DEFAULTS);
-  localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  writeJson(PREFS_KEY, prefs);
   applyPrefs(); renderUpdate(); renderReadouts();
 };
 
 // ---- updates ----------------------------------------------------------------
 // The page cannot rewrite its own file, so a newer build is kept in the
 // browser's storage and the bootstrap at the top of this file swaps it in when
-// the page next loads. "Installing" is therefore: fetch it, store it, reload.
+// the page next loads. "Installing" is therefore: fetch it and its signature,
+// check the signature, store both, reload. The bootstrap checks the signature
+// again before it runs anything.
+const startedAtMs = performance.now();
 let updateStatus = '';
 let available = null;            // {version, tag} seen on GitHub and newer than what is running
+let checking = false;
+let updatedTo = null;            // set when this start is the first one on a new version
 function downloaded() {
   const u = readJson(UPDATE_KEY);
-  return u && u.html && APP.newer(u.version, APP.version) ? u : null;
+  return u && typeof u.html === 'string' && typeof u.sig === 'string' && APP.newer(u.version, APP.version) ? u : null;
 }
 // Why a restart has to wait, or '' if it does not.
 function busyReason() {
@@ -1580,171 +2210,216 @@ function offered() {
   return got ? { version: got.version, tag: `v${got.version}` } : null;
 }
 function renderUpdate() {
-  $('versionText').textContent = `Version ${APP.version}`;
-  $('updateStatus').textContent = updateStatus || '\u00a0';
+  setText($('versionText'), `Version ${APP.version}`);
+  setText($('updateStatus'), updateStatus || '\u00a0');
   const found = offered();
-  $('updateBar').classList.toggle('show', !!found);
+  $('updateBar').classList.toggle('show', !!found || !!updatedTo);
   $('updateNotes').href = SOURCE.notes;
   if (found) {
-    $('updateTitle').textContent = `Version ${found.version} is available.`;
-    $('updateText').textContent = downloaded() ? 'It will be used the next time the screen starts.' : `You are running ${APP.version}.`;
-    $('updateBtn').textContent = 'Install and restart';
+    setText($('updateTitle'), `Version ${found.version} is available.`);
+    setText($('updateText'), downloaded() ? 'It will be used the next time the screen starts.' : '');
+    setText($('updateBtn'), 'Install and restart');
+    $('updateBtn').title = 'Get the new version and restart the screen.';
+  } else if (updatedTo) {
+    setText($('updateTitle'), `Updated to ${updatedTo}.`);
+    setText($('updateText'), '');
+    setText($('updateBtn'), 'OK');
+    $('updateBtn').title = 'Hide this message.';
   }
+}
+async function fetchText(url) {
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`the download answered ${res.status}`);
+  return res.text();
 }
 async function fetchUpdate(found) {
   if (HOSTED) return;            // the web address already serves it; a reload is the install
-  const res = await fetch(SOURCE.raw.replace('{tag}', found.tag), { cache: 'no-store' });
-  if (!res.ok) throw new Error(`download failed (${res.status})`);
-  const html = await res.text();
-  // Only accept something that is recognisably this page at exactly that version.
+  const [html, sig] = await Promise.all([fetchText(SOURCE.raw.replace('{tag}', found.tag)), fetchText(SOURCE.sig.replace('{tag}', found.tag))]);
+  const unverified = why => Object.assign(new Error(why), { unverified: true });
+  // Only accept something that is recognisably this page at exactly that
+  // version, and that was signed with the release key.
   if (html.length < 5000 || html.length > 3e6 || !html.includes(`var BUILT_IN = '${found.version}'`)) {
-    throw new Error('the downloaded file is not the expected version');
+    throw unverified('the downloaded file is not that version of the screen');
   }
-  localStorage.setItem(UPDATE_KEY, JSON.stringify({ version: found.version, html, accepted: true }));
-  localStorage.removeItem(PENDING_KEY);
+  if (!(await APP.verify(html, sig))) throw unverified('its signature does not match');
+  if (!writeJson(UPDATE_KEY, { version: found.version, html, sig: sig.trim(), accepted: true })) {
+    throw new Error('the browser would not store it');
+  }
+  store.del(PENDING_KEY);
 }
 function restartInto(version) {
-  sessionStorage.setItem(APPLIED_KEY, version);
+  session.set(APPLIED_KEY, version);
   location.reload();
+}
+function downloadFailed(found, e) {
+  updateStatus = e && e.unverified
+    ? `Version ${found.version} was not installed: it could not be checked as genuine.`
+    : `Could not download version ${found.version}. It will try again later.`;
+  log(`${updateStatus} (${e && e.message ? e.message : e})`);
+  flashHint(updateStatus);
 }
 async function installAndRestart(found) {
   const why = busyReason();
-  if (why) { updateStatus = `Not installed: ${why}.`; log(updateStatus); renderUpdate(); return; }
+  if (why) {
+    updateStatus = `Not installed yet: ${why}.`;
+    log(updateStatus); flashHint(`Version ${found.version} was not installed because ${why}.`); renderUpdate();
+    return;
+  }
   try {
     const got = downloaded();
     if (!(got && got.version === found.version)) await fetchUpdate(found);
-    localStorage.removeItem(BAD_KEY);
-    if (HOSTED) localStorage.removeItem(UPDATE_KEY);
+    else if (!got.accepted) writeJson(UPDATE_KEY, Object.assign(got, { accepted: true }));
+    store.del(BAD_KEY);
+    if (HOSTED) store.del(UPDATE_KEY);
     restartInto(found.version);
   } catch (e) {
-    updateStatus = `Could not install version ${found.version}: ${e.message}.`;
-    log(updateStatus); renderUpdate();
+    downloadFailed(found, e);
+    renderUpdate();
   }
 }
 function showUpdateDialog(found) {
   const why = busyReason();
-  $('dlgTitle').textContent = `Version ${found.version} is available`;
-  $('dlgText').textContent = `You are running version ${APP.version}. Installing restarts the screen, which takes a second.`;
+  setText($('dlgTitle'), `Version ${found.version} is available`);
+  setText($('dlgText'), `You have version ${APP.version}. Installing restarts the screen, which takes a second.`);
   $('dlgWarn').hidden = !why;
-  $('dlgWarn').textContent = why ? `It cannot be installed right now because ${why}.` : '';
+  setText($('dlgWarn'), why ? `It cannot be installed right now because ${why}.` : '');
   $('dlgInstall').disabled = !!why;
   $('dlgNotes').href = SOURCE.notes;
   $('dlgInstall').onclick = () => { $('updateDialog').close(); installAndRestart(found); };
   $('dlgLater').onclick = () => $('updateDialog').close();
   if (!$('updateDialog').open) $('updateDialog').showModal();
 }
+// A restart by itself is only for the first moments after opening, before
+// anything is going on: never once readings are coming in.
+function quietStart() {
+  return performance.now() - startedAtMs < 10000 && samples.length === 0 && !(link && link.sim) && !busyReason() && !BUILTIN_ONLY;
+}
 // manual: the person pressed Check now. atStart: the check made as the screen opens.
 async function checkForUpdate(manual, atStart) {
+  if (checking) return;
+  checking = true;
   updateStatus = 'Checking…'; renderUpdate();
+  let found = null;
   try {
-    const res = await fetch(SOURCE.api, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    const tag = (await res.json()).tag_name;
-    if (typeof tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag)) throw new Error('unexpected release name');
-    const version = tag.replace(/^v/, '');
-    const stamp = new Date().toLocaleTimeString();
+    let version;
+    try {
+      const res = await fetch(SOURCE.api, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`the release list answered ${res.status}`);
+      const tag = (await res.json()).tag_name;
+      if (typeof tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag)) throw new Error('unexpected release name');
+      version = tag.replace(/^v/, '');
+      found = { version, tag };
+    } catch (e) {
+      updateStatus = 'Could not check for a new version (no internet?). It will try again later.';
+      log(`${updateStatus} (${e && e.message ? e.message : e})`);
+      if (manual) flashHint(updateStatus);
+      return;
+    }
+    const at = new Date().toLocaleTimeString();
     if (!APP.newer(version, APP.version)) {
       available = null;
-      updateStatus = `Up to date. Checked at ${stamp}.`;
+      updateStatus = `Up to date. Checked at ${at}.`;
+      if (manual) flashHint(`Version ${APP.version} is the newest.`);
     } else {
-      available = { version, tag };
-      updateStatus = `Version ${version} is available. Checked at ${stamp}.`;
+      available = found;
+      updateStatus = `Version ${version} is available. Checked at ${at}.`;
       if (manual) {
-        showUpdateDialog(available);
+        showUpdateDialog(found);
       } else if (prefs.update === 'auto') {
-        if (localStorage.getItem(BAD_KEY) === version || sessionStorage.getItem(APPLIED_KEY) === version) {
+        if (store.get(BAD_KEY) === version || session.get(APPLIED_KEY) === version) {
           // It was tried and this older build is still what is running.
           updateStatus = HOSTED
             ? `Version ${version} has been released, but this address is still serving ${APP.version}.`
-            : `Version ${version} did not start properly when tried, so it was not installed again. Check now retries it.`;
+            : `Version ${version} did not start properly when tried, so it was not installed again. Check now tries once more.`;
         } else {
           const got = downloaded();
-          if (!(got && got.version === version)) await fetchUpdate(available);
-          // Nothing is going on yet at start-up, so switch over straight away.
-          if (atStart && !busyReason() && !/[?&]builtin\b/.test(location.search)) { restartInto(version); return; }
+          if (!(got && got.version === version)) await fetchUpdate(found);
+          if (atStart && quietStart()) { restartInto(version); return; }
+          if (!HOSTED) updateStatus = `Version ${version} is ready. It will be used the next time the screen starts.`;
         }
       }
     }
   } catch (e) {
-    updateStatus = `Could not check for a new version: ${e.message}.`;
+    downloadFailed(found, e);
+  } finally {
+    checking = false;
+    renderUpdate();
   }
-  renderUpdate();
 }
 $('checkBtn').onclick = () => checkForUpdate(true, false);
-$('updateBtn').onclick = () => { const found = offered(); if (found) installAndRestart(found); };
-if (HOSTED) localStorage.removeItem(UPDATE_KEY);     // never keep code in storage on a web address
-// A stored download that is no newer than the copy on this computer is clutter.
-{ const u = readJson(UPDATE_KEY); if (u && !APP.newer(u.version, APP.installed)) localStorage.removeItem(UPDATE_KEY); }
-
-applyPrefs();
-for (const b of $('rangeSeg').children) b.setAttribute('aria-pressed', String(+b.dataset.range === rangeSec));
-renderUpdate();
-updateEnabled();
-renderAll();
-
-// Got this far, so this build starts properly (see the bootstrap at the top).
-localStorage.removeItem(PENDING_KEY);
-if (sessionStorage.getItem(APPLIED_KEY) === APP.version) {
-  sessionStorage.removeItem(APPLIED_KEY);
-  log(`Updated to version ${APP.version}`);
+$('updateBtn').onclick = () => {
+  const found = offered();
+  if (found) installAndRestart(found);
+  else { updatedTo = null; renderUpdate(); }
+};
+if (HOSTED) store.del(UPDATE_KEY);     // never keep code in storage on a web address
+// A stored download that is no newer than the copy on this computer is
+// clutter, and so is an unsigned one. The exception is the unsigned build that
+// is running right now: that is this version, fetched by a copy from before
+// signing existed (0.3.x), whose bootstrap will go on loading it from storage.
+// Deleting it would make that old copy download it again at every start.
+{
+  const u = readJson(UPDATE_KEY);
+  const runningIt = u && u.version === APP.version && APP.installed !== APP.version;
+  if (u && (!APP.newer(u.version, APP.installed) || (typeof u.sig !== 'string' && !runningIt))) store.del(UPDATE_KEY);
 }
-setTimeout(() => checkForUpdate(false, true), 3000);
-setInterval(() => checkForUpdate(false, false), 6 * 3600e3);
+
 // ---- hover tips ---------------------------------------------------------------
 // One short, plain sentence for everything on the screen. "row" puts the tip on
 // the whole labelled row, so hovering the label works as well as the control.
+// Buttons whose meaning changes (heater, Match, Connect, recording) set their
+// own tip as they change.
 const TIPS = [
-  ['#status', 'Shows whether the screen is talking to the board.'],
+  ['#verTag', 'The version of the screen you are running.'],
+  ['#status', 'Shows whether the screen is talking to the stage.'],
   ['#viewSeg [data-view=stage]', 'Live readings and heater controls.'],
   ['#viewSeg [data-view=prefs]', 'Settings for this screen.'],
-  ['#simBtn', 'Try the screen with a pretend stage. No hardware needed.'],
+  ['#simBtn, #simBtn2', 'Try the screen with a pretend stage. No hardware needed.'],
   ['#simSpeed', 'How fast the pretend stage runs.'],
-  ['#simBreak', 'Pretend the block sensor wire has broken, to see what a fault looks like.'],
+  ['#simBreak', 'Pretend a wire on the block sensor has broken, to see what a fault looks like.'],
   ['#installBtn', 'Install this screen as an app with its own icon.'],
-  ['#updateBtn', 'Get the new version and restart the screen.'],
-  ['#updateNotes', 'See what is new.'],
-  ['#clearBtn', 'Let the heater be turned on again after a fault.'],
-  ['#oilTile', 'Temperature at the oil sensor. The number in brackets is the uncertainty in the last digit.'],
-  ['#blkTile', 'Temperature of the heated block. This is the one the heater controls. Brackets: uncertainty in the last digit.'],
-  ['#heatTile', 'How hard the heater is working. 100 % is full power.'],
-  ['#oilSub, #blkSub', 'Sensor resistance, and how much the reading moved over the last 5 minutes.'],
+  ['#updateNotes, #dlgNotes', 'See what is new.'],
+  ['#clearBtn', 'Let the heater be turned on again now that the fault has gone.'],
+  ['#heatTile', 'Whether the heater is on, what it is doing, and how hard it is working. 100 % is full power.'],
   ['#blkErr', 'How far the block is from the setpoint.'],
-  ['#heatSub', 'Rough heater current and power, worked out from the duty. Not measured.'],
+  ['#heatSub', 'Heater power, with a rough current and wattage worked out from it. Not measured.'],
   ['#rangeSeg', 'How much time the plots show.'],
   ['.legend', 'Blue: oil. Orange: block. Dashed: the temperature the block is aiming for.'],
-  ['#tempChart', 'Temperature over time. Hover to read values; the arrow keys work too.'],
-  ['#dutyChart', 'Heater power over time.'],
+  ['#tempHead h2', 'Temperature over time. Move the pointer over the plot to read values; the arrow keys work too. Numbered rings are matches.'],
+  ['#dutyHead h2', 'Heater power over time. 100 % is full power.'],
+  ['#updateBtn', 'Get the new version and restart the screen.'],
   ['#tableDetails summary', 'The last 30 readings as a table.'],
-  ['#recBtn', 'Mark a starting point. Press again to stop and save a CSV file.'],
   ['#saveAllBtn', 'Save every reading in memory to a CSV file.'],
-  ['#clearDataBtn', 'Empty the plots. Does not affect the heater.'],
-  ['#matchBtn', 'Click the moment the grain\u2019s outline disappears. Saves the oil temperature and index. Shortcut: M.'],
   ['#mGrain', 'A name or number for the grain you are looking at.'],
   ['#mDir', 'Which vibration direction this is, for example n, ω, ε, α, β or γ.'],
   ['#mWave', 'Wavelength of the light in use. 589 is sodium yellow.'],
-  ['#mNote', 'Anything you want to remember about this measurement.'],
-  ['#matchTable', 'Your measurements, newest first. Grain, direction, light and note can be edited.'],
+  ['#mNote', 'Anything you want to remember about the next match.'],
+  ['#matchHint', 'A match is the moment the grain’s outline disappears: the oil and the grain then have the same index.'],
+  ['#matchTable', 'Your matches, newest first. Grain, direction, wavelength and note can be changed.'],
   ['#matchSummary', 'Average of the matches for each grain and direction, and the difference between directions.'],
-  ['#matchSaveBtn', 'Save all measurements to a CSV file.'],
-  ['#matchClearBtn', 'Delete all measurements. Asks you to click twice.'],
+  ['#matchSaveBtn', 'Save all matches to a CSV file.'],
+  ['#matchClearBtn', 'Delete all matches. Asks you to click twice.'],
+  ['#matchFillBtn', 'Use the oil numbers typed in now to work out the index for matches saved without one.'],
   ['#bufInfo', 'Readings held in memory. They are lost if the window closes, so save what you need.'],
   ['#modeSeg [data-mode=pi]', 'Heat until the block reaches the setpoint, then hold it there.'],
   ['#modeSeg [data-mode=man]', 'Run the heater at a fixed power. Nothing controls the temperature.'],
-  ['#spInput', 'The block temperature to hold. − and + change it by 0.1 °C.', 'row'],
-  ['#spSet', 'Send the typed setpoint to the board.'],
+  ['#spInput', 'The block temperature to hold. Press Enter to send it.', 'row'],
+  ['#spDown', 'Lower the setpoint by 0.1 °C.'],
+  ['#spUp', 'Raise the setpoint by 0.1 °C.'],
   ['#dutyRange', 'Heater power used in Manual.'],
   ['#dutyLabel', 'Heater power used in Manual.', 'row'],
   ['#nRef', 'Refractive index printed on the oil bottle.', 'row'],
-  ['#tRef', 'Temperature the label index is given at. Usually 25 °C.', 'row'],
+  ['#tRef', 'Temperature the bottle’s index is given at. Usually 25 °C.', 'row'],
   ['#dndt', 'How much the index changes per °C. Printed on the bottle; normally negative.', 'row'],
-  ['#nNow', 'Index of the oil at its temperature right now. Brackets: uncertainty in the last digit.'],
+  ['#nNow', 'Bottle index + change per °C × (oil temperature − bottle temperature). The uncertainty covers the temperature reading only, not the bottle’s own tolerance or the sensor’s calibration.'],
+  ['#nErr', 'The number in brackets is how uncertain the last digit is.'],
   ['#nTarget', 'The index you want. Shows the oil temperature needed to reach it.', 'row'],
   ['#tuning summary', 'Settings kept on the board. Change with care.'],
   ['#kp', 'How hard the heater reacts when the block is off target. Higher is faster but can overshoot.', 'row'],
   ['#ki', 'How quickly a small lasting error is removed. Too high causes overshoot.', 'row'],
   ['#maxduty', 'The most power the heater is allowed to use.', 'row'],
-  ['#tmax', 'The heater shuts off if either sensor goes above this.', 'row'],
-  ['#link', 'The heater shuts off if this screen stops talking to the board for this long.', 'row'],
+  ['#tmax', 'The heater turns off if either sensor goes above this.', 'row'],
+  ['#link', 'The heater turns off if this screen stops talking to the board for this long.', 'row'],
   ['#swap', 'Which input the block sensor is wired to.', 'row'],
   ['#diagBtn', 'Measure the sensor wiring and say what looks wrong. The heater must be off.'],
   ['#log', 'Notes from the board and from this screen. Newest first.'],
@@ -1754,24 +2429,43 @@ const TIPS = [
   ['#prefUpdate', 'Install new versions by themselves, or ask first.', 'row'],
   ['#checkBtn', 'Look for a new version now.'],
   ['#versionText', 'The version of the screen you are running.'],
-  ['#prefSupplyA', 'Your power supply\u2019s current limit. Used only for the heater estimate.', 'row'],
+  ['#prefSupplyA', 'Your power supply’s current limit. Used only for the heater estimate.', 'row'],
   ['#prefHeaterR', 'Resistance of the heater wire. Used only for the heater estimate.', 'row'],
   ['#prefsResetBtn', 'Put the settings on this page back to their defaults.'],
   ['#dlgInstall', 'Get the new version and restart the screen.'],
   ['#dlgLater', 'Keep using this version for now.'],
 ];
 for (const [selector, text, where] of TIPS) {
-  for (const el of document.querySelectorAll(selector)) {
-    ((where === 'row' && el.closest('.field')) || el).title = text;
+  for (const node of document.querySelectorAll(selector)) {
+    const holder = (where === 'row' && node.closest('.field')) || node;
+    holder.title = text;
+    holder.dataset.tip = text;
   }
 }
+
+// ---- start --------------------------------------------------------------------
+setText($('verTag'), `v${APP.version}`);
+applyPrefs();
+for (const b of $('rangeSeg').children) b.setAttribute('aria-pressed', String(+b.dataset.range === rangeSec));
+// Got this far, so this build starts properly (see the bootstrap at the top).
+store.del(PENDING_KEY);
+if (session.get(APPLIED_KEY) === APP.version) {
+  session.del(APPLIED_KEY);
+  updatedTo = APP.version;
+  log(`Updated to version ${APP.version}`);
+}
+renderUpdate();
+updateEnabled();
+renderAll();
+setTimeout(() => checkForUpdate(false, true), 3000);
+setInterval(() => checkForUpdate(false, false), 6 * 3600e3);
 
 // ---- installed-app form -----------------------------------------------------
 // When the page is served from its web address (rather than opened from a file
 // or from the local launcher), Chrome and Edge can install it as an app with
 // its own icon and window. The service worker makes that app open without a
 // connection too.
-if (location.protocol === 'https:') {
+if (HOSTED) {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   let installPrompt = null;
   window.addEventListener('beforeinstallprompt', e => {
@@ -1789,20 +2483,24 @@ if (location.protocol === 'https:') {
   window.addEventListener('appinstalled', () => { $('installBtn').hidden = true; log('Installed as an app'); });
 }
 
-// For poking at from the browser console.
+// For poking at from the browser console, and for the tests in tests/screen.
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
-            get prefs() { return prefs; }, csvText, measErr, withErr, checkForUpdate, matchesCsv, get matches() { return matches; } };
+            get prefs() { return prefs; }, get link() { return link; }, get matches() { return matches; },
+            csvText, csvCell, measErr, withErr, trend, sigma, axisTime, checkForUpdate, matchesCsv, renderAll };
 
-// index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 C.
+// index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 °C.
 const demo = new URLSearchParams(location.search).get('demo');
 if (demo !== null) {
   $('simSpeed').value = '60';
-  $('simBtn').click();
-  if (demo === 'hold') {
-    setTimeout(() => { $('spInput').value = '25'; $('powerBtn').click(); }, 300);
-  }
+  startSimulation();
+  if (demo === 'hold') setTimeout(() => $('powerBtn').click(), 300);
 }
+};
 })();
+</script>
+<script>
+// Last of all: start this build, or swap in a newer downloaded one (see the top of the file).
+AUTOOPTICS.boot();
 </script>
 </body>
 </html>
