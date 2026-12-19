@@ -6,31 +6,43 @@ build.
 
 ![The carrier board](carrier_render.png)
 
-**Status: laid out and passing KiCad's design-rule check. Not yet ordered,
-built or tested.** Read "Before ordering" below.
+**Status: revision B, laid out and passing KiCad's design-rule check (no
+errors; five warnings, all for terminal-block outlines that reach the board
+edge on purpose). Not yet ordered, built or tested.** Read "Before ordering"
+below.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `make_board.py` | The design. Every part position, net and track is written out in this script, which generates the board with KiCad's Python module. Change the board by changing the script. |
-| `make_fab.sh` | Runs the script, runs the design-rule check, and writes the manufacturing files into `fab/` |
+| `make_fab.sh` | Runs the script, runs the design-rule check, and rewrites every file below. It stops if the script fails, if the check finds an error or if any pad is left unconnected. |
 | `carrier.kicad_pcb`, `carrier.kicad_pro` | The generated board, for opening in KiCad |
 | `fab/carrier_gerbers.zip` | Gerber and drill files |
-| `fab/bom.csv`, `fab/placement.csv` | Parts list and placement list for assembly |
+| `fab/bom.csv` | Parts list, one line per distinct part |
+| `fab/placement.csv` | Positions of the surface-mount parts, for machine assembly |
+| `fab/placement_through_hole.csv` | Positions of the sockets and terminals, which are fitted by hand |
+| `fab/drc_report.txt` | The design-rule report, errors and warnings |
 | `carrier_1to1.pdf` | The board at full size, for a paper fit check |
+| `carrier_render.png` | The picture above |
 
 There is no drawn schematic. The connection list in this file and the nets in
 `make_board.py` are the definition of the circuit.
 
+`make_fab.sh` needs KiCad 9 or later. It looks in `~/Applications` and
+`/Applications`, then for `kicad-cli` on the path. To use another copy, set
+`KICAD_CLI`, `KICAD_PYTHON` and `KICAD_FOOTPRINTS`.
+
 ## What it does
 
-- Holds all three boards: the Feather and the MOSFET driver breakout on
-  standoffs, the ADS122C04 breakout plugged into two sockets.
+- Holds all three boards. The ADS122C04 breakout plugs into two sockets, the
+  MOSFET driver breakout into one socket with its far end resting on two
+  standoffs, and the Feather is screwed to four standoffs. The two breakouts
+  are held by their soldered pins, so nothing is screwed through them.
 - Carries the sensor network that was hand-wired before: the 100 Ω and 10 µF
   excitation filter, the 100 kΩ 0.1 % divider resistors, and the Ref− to ground
-  link. All fitted by the board house.
-- Gives each NTC, the supply and the heater a labelled terminal.
+  connection. All fitted by the board house.
+- Gives each NTC, the supply and the gate signal a labelled screw terminal.
 - Adds what the first build lacked: a measured heater current, a place for a
   hardware thermal cutoff, and a fuse.
 
@@ -39,15 +51,22 @@ There is no drawn schematic. The connection list in this file and the nets in
 | From | To | By |
 |---|---|---|
 | Feather | ADC breakout | Qwiic cable (as now) |
-| ADC breakout, both 6-pin headers | Carrier | Two 6-pin sockets on the carrier. The analog header carries Ref−, A3, A2, A1, A0, Ref+; the other carries 3.3 V, ground and I²C to the carrier. The breakout is held by the sockets, with its mounting holes available for screws. |
-| MOSFET driver, 4-pin header on its long edge | Carrier | A 4-way socket on the carrier: ground, supply +, gate signal (the fourth pin, the switched output, is not used). The far end of the driver is screwed to two standoffs. |
-| MOSFET driver output | Heater | The driver's own push-in terminals |
+| ADC breakout, both 6-pin headers | Carrier | Two 6-pin sockets on the carrier. The analog header carries Ref+, A0, A1, A2, A3, Ref−; the other carries 3.3 V, ground and I²C to the carrier. The sockets hold and support it; it needs no standoffs or screws. (Four M2.5 holes sit under the breakout's own in case props are ever wanted.) |
+| MOSFET driver, 4-pin header on its long edge | Carrier | A 4-way socket on the carrier: ground, supply +, gate signal (the fourth pin, the switched output, is not used). The far end of the driver rests on two standoffs, so it does not bend when heater wires are pushed into its terminal block. No screws go through the driver. |
+| MOSFET driver output | Heater | The driver's own push-in terminal block |
 | Feather pin 6 | Carrier GATE terminal | One wire (the joint already on the Feather) |
 | NTCs | Carrier | Screw terminals, one pair per sensor |
 
-Soldering left for the builder: two 6-pin header strips on the ADC breakout and
-one 4-pin header strip on the MOSFET driver (16 joints in all), and the pin 6
-wire on the Feather, which already exists.
+> **Warning: the ADC breakout fits both ways round.** Its two headers and four
+> holes are symmetrical, so nothing stops it going in turned end for end. Fit it
+> with its analog pins (Ref+, A0 … A3, Ref−) on the row marked
+> `ANALOG PINS THIS EDGE`, the row nearer the NTC terminals, and match the names
+> printed on the breakout against the names printed beside each socket.
+> Turned round, the breakout's 3.3 V pin lands on the Ref− contact. The carrier
+> joins that contact to ground through 1 kΩ, so the result is 3 mA and no
+> damage, but the readings are then meaningless and can still look plausible.
+> Always do the first power-up check at the end of this file before the heater
+> supply is switched on.
 
 ### NTC leads
 
@@ -71,7 +90,8 @@ decides two things:
 ADC 3.3V pin --[100 Ω]--+-- Ref+ pin    (10 µF from this node to GND)
                         +--[100 kΩ 0.1%]-- A0 pin -- NTC BLOCK terminal -- GND
                         +--[100 kΩ 0.1%]-- A1 pin -- NTC OIL terminal ---- GND
-Ref- pin -> GND        A2 and A3 pins: spare, each brought to a test pad
+Ref- pin --[1 kΩ]-- GND   (100 nF from the pin to GND)
+A0 and A1 pins: 100 nF each to GND.   A2 and A3 pins: spare, each on a test pad
 
 SUPPLY + --[fuse]--[current monitor shunt]--[THERMAL CUTOFF terminals]-- driver V+
 SUPPLY - ------------------------------------------------------------- driver GND
@@ -83,9 +103,30 @@ I²C: current monitor at 0x41 (the ADC uses 0x40)
 Sensor ground (the ADC's GND pin) and power ground (supply −) join at one
 point on the board, a net tie between the two ground pours on the back.
 
-The thermal cutoff terminals take a normally-closed thermal switch mounted on
-the block, in series with the heater supply; a wire link is fitted until one is
-installed. It works whatever the firmware is doing.
+The 1 kΩ on Ref− is there only for the turned-round case described above. The
+reference input draws about 10 nA (datasheet figure, not measured here), so in
+normal use it shifts Ref− by about 10 µV, which is about 0.0001 °C and constant.
+
+### Heater supply
+
+- **Set the supply's voltage limit to 1.0 V or more so it stays in current
+  limit.** The fuse, the shunt, the terminals and the tracks add an estimated
+  0.2 to 0.3 Ω in series with the heater. The first build measured 0.70 V at
+  0.50 A; through the carrier the same current needs about 0.85 V.
+- **Fuse.** A resettable fuse that holds 1.25 A and trips at 2.5 A, rated 16 V.
+  That leaves room to run the heater at up to about 1 A. It is there for a
+  wiring short on a supply that can deliver several amps. With a bench supply in
+  current limit it never acts, and it does nothing about a heater that is stuck
+  on, because that current is the normal current. If the heater will never run
+  above 0.5 A, a 0.75 A part in the same 1812 size is a closer fit.
+- **Thermal cutoff: fit one.** The `THERMAL CUTOFF` terminals are in series
+  with the heater supply. Wire a normally-closed thermal switch to them and
+  fasten it to the block. It should open at a temperature above anything the
+  stage will be worked at and below what the oil and the potting epoxy
+  tolerate, and be rated for at least the heater current. It is the only
+  protection that works whatever the firmware and the MOSFET are doing. A wire
+  link across the terminals makes the board work without one, and removes that
+  protection.
 
 ## Measured from Adafruit's board files
 
@@ -99,11 +140,13 @@ Both breakouts are 25.40 × 17.78 mm. Coordinates in mm from a corner.
 - Power / I²C header along y = 2.54: VIN 6.35, GND 8.89, SCL 11.43, SDA 13.97,
   DRDY 16.51, RST 19.05
 - Qwiic sockets on the two short edges
+- Each hole is in line with a header and 3.81 mm from its end pin, which is
+  why standoffs are not used there: see "What to buy".
 
 **MOSFET driver breakout (PID 5648)**
 
 - Mounting holes, 2.5 mm, on one short edge only: (22.86, 2.54), (22.86, 15.24).
-  The other end rests on a plain post.
+  The other end is held by the 4-way socket.
 - 4-pin header along one long edge, 1.91 mm in from it: GND 8.89, V+ 11.43,
   signal 13.97, switched output 16.51. This is the one the carrier's socket
   takes.
@@ -114,45 +157,121 @@ Both breakouts are 25.40 × 17.78 mm. Coordinates in mm from a corner.
 **Feather**: 50.8 × 22.86 mm, four 2.5 mm holes 2.54 mm in from each corner
 (taken from the Feather specification, not measured from a file).
 
+## What to buy
+
+| Qty | Item | Notes |
+|---|---|---|
+| 1 | Carrier board with its surface-mount parts fitted | Board houses usually make five at a time. See "Ordering". |
+| 1 | Adafruit Feather STM32F405 Express | |
+| 1 | Adafruit ADS122C04 breakout (PID 6432) | |
+| 1 | Adafruit MOSFET Driver STEMMA breakout (PID 5648) | |
+| 1 | Qwiic (STEMMA QT) cable, 50 to 100 mm | Feather to ADC breakout |
+| 2 | TDK B57541G1103F000 NTC | Block and oil |
+| 2 | 1×6 socket strip, 2.54 mm, 8.5 mm tall | J1, J2 |
+| 1 | 1×4 socket strip, 2.54 mm, 8.5 mm tall | J7 |
+| 5 | Phoenix Contact PT 1,5/2-3,5-H (1984617) screw terminal | J3, J4, J6, J8, J9 |
+| 2 + 1 | Pin header strips, 6-pin and 4-pin | For the breakouts; the strip supplied with each breakout will do |
+| 2 | M2.5 standoff for the MOSFET driver, 10 or 11 mm | A prop only: the driver rests on them. A socket and header stand 11 mm tall together, so 10 mm leaves a 1 mm gap that closes when a wire is pushed in. Not 12 mm, which would lift the driver out of its socket. |
+| 4 | M2.5 standoff for the Feather, 10 mm or taller | 10 mm clears header pins soldered to the Feather pointing down, and its card socket. |
+| 10 | M2.5 screws, 5 or 6 mm | Eight for the Feather (two per standoff) and two that hold the driver's props to the carrier from underneath |
+| 4 | M3 standoffs or feet, with screws | For the carrier's own corner holes |
+| 1 | Normally-closed thermal switch | See "Heater supply". No particular part has been tried. |
+
+**Nothing is screwed through the ADC breakout or the MOSFET driver.** Their
+soldered pins sit in sockets, which is all the fixing they need. The ADC
+breakout has a socket under each long edge, so it needs no standoffs either.
+The driver has a socket under one edge only, so two standoffs prop its far end.
+
+The four holes under the ADC breakout are spare. If props are ever wanted
+there, they must be nylon and no wider than 4.5 mm, held by a nylon screw: the
+socket's plastic starts 2.54 mm from each hole centre and the nearest solder
+joint is 2.96 mm away, too close for metal.
+
+Every mounting hole has a ring kept clear of copper on both sides of the board,
+6 mm across at the M2.5 holes and 7 mm at the M3 holes, so metal hardware at the
+other holes touches neither ground.
+
+## Ordering
+
+1. Upload `fab/carrier_gerbers.zip`. Board: 92 × 66 mm, two layers, 1.6 mm
+   thick, 1 oz copper, any finish. Smallest track 0.2 mm, smallest gap 0.15 mm,
+   smallest hole 0.3 mm, thinnest printed line 0.15 mm, which any board house
+   can make.
+2. For assembly, choose the top side and upload `fab/bom.csv` and
+   `fab/placement.csv`. These cover the 14 surface-mount parts.
+3. `fab/bom.csv` leaves the board house's own part number blank. Match each
+   line in the order form. Where a line gives only a value and size, any part of
+   that description will do; R2 and R3 (100 kΩ 0.1 %) and the fuse should be the
+   named parts or close equivalents.
+4. Check the preview of where each part will sit, especially the rotation of
+   U1: its pin 1 is at the top left, nearest the three long tracks.
+5. The sockets and screw terminals are through-hole parts and are not in the
+   placement list. Either ask the board house to fit them by hand
+   (`fab/placement_through_hole.csv` gives their positions) or solder them
+   yourself: 26 joints.
+
 ## Before ordering
 
 1. **Paper check.** Print `carrier_1to1.pdf` at 100 % (no scaling) and lay the
    three boards on it. The ADC and MOSFET driver positions come from Adafruit's
    board files; the Feather's mounting holes come from the Feather
    specification and have not been checked against a real board.
-2. **Part numbers.** `fab/bom.csv` names each part but leaves the board house's
-   own part number blank. Match them in the order form, and check the preview
-   of where each part will sit, especially the rotation of U1.
-3. **The MOSFET driver's header.** The socket takes the 4-pin row along the
+2. **The MOSFET driver's header.** The socket takes the 4-pin row along the
    driver's long edge. Check on the real board that the printed labels on that
    row read ground, supply, signal, output in the same order as the carrier's
    `GND V+ SIG OUT` marking.
-
-Board: 92 × 66 mm, two layers, 1.6 mm. Smallest track and gap 0.15 mm, smallest
-hole 0.3 mm, which any board house can make.
+3. **The fuse.** The part named is Bourns MF-MSMF125/16X-2. Its hold, trip and
+   voltage figures above come from distributor listings and the Bourns family
+   table, not from a part in hand; the older 6 V version, MF-MSMF125-2, is
+   discontinued. Confirm the figures on the datasheet of whichever part the
+   board house offers.
 
 ## Assembly by the builder
 
-- Solder a 6-pin header to each row of the ADC breakout, pins pointing down
-  from the printed side, and plug it in with its analog pins toward the NTC
-  terminals.
-- Solder a 4-pin header to the row along the MOSFET driver's long edge, pins
-  pointing down, plug it into its socket and screw its other end to two M2.5
-  standoffs. A socket and header together stand about 11 mm tall, so use
-  standoffs of that height.
-- Screw the Feather to M2.5 standoffs of any height.
-- Qwiic cable from the Feather to the ADC breakout.
-- Feather pin 6 wire into `GATE PIN6`. Leave `GATE GND` empty: ground already
-  arrives through the Qwiic cable.
-- Nichrome leads into the MOSFET driver's own terminal block, as now.
-- NTC leads and the supply into their labelled terminals. Fit a wire link
-  across `THERMAL CUTOFF` until a thermal switch is installed.
+1. If the board house did not fit them, solder the three sockets and five
+   screw terminals to the carrier. Each terminal's wire entry faces the nearest
+   board edge.
+2. Solder a 6-pin header to each row of the ADC breakout, pins pointing down
+   from the printed side.
+3. Solder a 4-pin header to the row along the MOSFET driver's long edge, pins
+   pointing down.
+4. Screw the standoffs to the carrier from underneath: two for the MOSFET
+   driver and four for the Feather.
+5. Plug in the ADC breakout with its analog pins on the row marked
+   `ANALOG PINS THIS EDGE`. Read the warning above. It needs no screws.
+6. Plug the MOSFET driver into its socket. Its other end rests on its two
+   standoffs; it needs no screws.
+7. Screw the Feather to its standoffs, USB socket toward the `USB` mark.
+8. Connect the Qwiic cable from the Feather to the ADC breakout.
+9. Put the Feather's pin 6 wire into `GATE PIN6`. Leave `GATE GND` empty:
+   ground already arrives through the Qwiic cable.
+10. Push the nichrome leads into the MOSFET driver's own push-in terminal
+    block, as now.
+11. Clamp the NTC leads in `NTC BLOCK` and `NTC OIL`. Either lead of a sensor
+    can go in either screw of its pair.
+12. Wire the thermal switch to `THERMAL CUTOFF`.
+13. Connect the supply to `SUPPLY`, + and − as marked, with its output off.
+14. First power-up: heater supply off, click Check sensor wiring, expect two
+    "Looks right." lines.
 
 ## Firmware still to write
 
 The carrier adds hardware the firmware does not use yet: the heater current
-monitor (INA226 at I²C address 0x41, 50 mΩ shunt). Settings memory needs no part: the Feather can keep them in its own
-flash.
+monitor (INA226 at I²C address 0x41, 50 mΩ shunt). Settings memory needs no
+part: the Feather can keep them in its own flash.
+
+## Considered and not done
+
+- **Four-wire connection to the shunt.** The monitor's sense tracks join the
+  shunt's pads at their centres, not at their inner edges. The solder joints'
+  resistance is therefore inside the measurement, an estimated error of a
+  percent or two that one comparison against the supply's ammeter removes.
+- **A separate ground return for the sensors.** The NTCs return through the
+  ground pour to the ADC's ground pin, not along a track of their own. The
+  sensor current is 30 µA, so the shared path costs well under a microvolt.
+- **A connector that only fits one way for the ADC breakout.** Its pin
+  positions are fixed by Adafruit's board, which is symmetrical, so the carrier
+  relies on its markings and on the 1 kΩ that makes a wrong fit harmless.
 
 ## Why there is no room-temperature sensor
 
