@@ -72,10 +72,15 @@ export async function launch() {
     });
   }
 
-  // One page in a storage area of its own, so tests cannot see each other.
+  // One page per test, in the ordinary profile, as a real copy runs: its
+  // storage is kept on disk. (A private-browsing context of its own per test
+  // was tried first; on Linux those sometimes lose their storage across a
+  // reload, which is exactly what the update tests depend on.) So that tests
+  // cannot see each other, each new tab empties the storage the first time it
+  // loads a page; tests run one at a time.
+  const FRESH = `try { if (!sessionStorage.getItem('__fresh')) { localStorage.clear(); sessionStorage.setItem('__fresh', '1'); } } catch (e) {}\n`;
   async function newPage({ width = 1380, height = 900, dark = false, before = '' } = {}) {
-    const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true });
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
     const errors = [];
@@ -93,7 +98,7 @@ export async function launch() {
     await call('Runtime.enable');
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
-    if (before) await call('Page.addScriptToEvaluateOnNewDocument', { source: before });
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: FRESH + before });
 
     const page = {
       errors, call,
@@ -132,7 +137,6 @@ export async function launch() {
       async close() {
         listeners.delete(onMessage);
         try { await send('Target.closeTarget', { targetId }); } catch (e) { /* already gone */ }
-        try { await send('Target.disposeBrowserContext', { browserContextId }); } catch (e) { /* already gone */ }
       },
     };
     return page;
