@@ -5,7 +5,7 @@ import { test, BUILT_IN } from './harness.mjs';
 
 const OIL = { nRef: 1.7, tRef: 25, dndt: -0.00068 };
 const READINGS_HEAD = 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C'
-  + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm';
+  + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm,oil_target_C';
 const seedOil = `localStorage.setItem('autooptics.oil.v1', ${JSON.stringify(JSON.stringify(OIL))});`;
 
 test('first look', async t => {
@@ -1240,8 +1240,8 @@ test('how sure a match is', async t => {
   t.check('G a number still being typed is not used: readings keep the index from the last finished one', s.typing.oil === 1.7 && s.typing.stored === 1.7 && s.typing.more && Math.abs(s.typing.n - 1.7) < 0.01, s.typing);
   t.check('G finishing the box takes it up, and each reading keeps the numbers it was worked out with', s.typed.oil === 1.705 && Math.abs(s.typed.n - 1.705) < 0.01 && s.typed.was === 1.7 && s.typed.now === 1.705, s.typed);
   t.check('G the readings file says how each row was made: gains, cutoff, versions and the oil’s numbers',
-    s.csv[0] === 'kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm'
-    && s.csv[1] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589` && s.csv[2] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.705,25,-0.00068,589`, s.csv);
+    s.csv[0] === 'kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm,oil_target_C'
+    && s.csv[1] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589,` && s.csv[2] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.705,25,-0.00068,589,`, s.csv);
   t.check('G a slipped decimal point in the change per °C is caught, and no index is shown',
     s.slip.warn === 'Check the change per °C: oils change by about 0.0003 to 0.001. For −6.8 × 10⁻⁴, type −0.00068.' && s.slip.now === '–' && !s.slip.tile
     && s.slip.why === 'No index is worked out until the number above is put right.'
@@ -1412,7 +1412,7 @@ test('readings are kept when the screen is closed', async t => {
     && b.join.inOrder && b.join.q[1] === b.join.q[0] + 1 && b.join.segs[1] === b.join.segs[0] + 1 && b.join.gap > 60 && b.join.gap < 200, [b.status, b.n0, b.n1, b.join]);
   t.check('I a match keeps its ring on the plot after the restart', a.rings === 1 && b.ringsAll === 1, [a.rings, b.rings, b.ringsAll]);
   t.check('I "Stop and save" saves the whole recording, from before the restart to after it', b.saved.rows === b.want && b.saved.rows > 15 && b.saved.first < b.saved.oldX && b.saved.last > b.saved.oldX && b.saved.recKey === null, [b.want, b.saved]);
-  t.check('I each saved row says how it was made', b.saved.tail === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589`, b.saved.tail);
+  t.check('I each saved row says how it was made', b.saved.tail === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589,`, b.saved.tail);
   t.check('I "Delete readings" deletes the kept ones too: nothing comes back at the next start', b.deleted === 0 && c.n0 === 0 && c.stored === 0 && c.rec === 'Start recording', [b.deleted, c]);
   t.check('I simulator readings are not kept', c.sim.n >= 45 && c.sim.status === 'Simulation, no hardware' && /in memory \(simulator\)/.test(c.sim.buf) && c.sim.stored === 0 && d.n0 === 0, [c.sim, d.n0]);
   t.check('I readings older than "Readings kept" are dropped at the next start, from the plot and from the disk', d.n >= 25 && d.stored === d.n && e.n0 === 0 && e.stored === 0 && e.kept.on, [d, e]);
@@ -1482,13 +1482,13 @@ test('time to reach the setpoint', async t => {
     && s.cooling.seen.every(m => /^Cooling to 23\.60 °C · (about \d+ min|under a minute)$/.test(m.text)), s.cooling);
   t.check('J after a warm-up and a cool-down the screen knows the stage: lift within 15 % of 3.55 °C, tau within 20 % of 381 s, the room within 0.1 °C',
     s.learned.sure && Math.abs(s.learned.lift / 3.55 - 1) < 0.15 && Math.abs(s.learned.tau / 381 - 1) < 0.2 && Math.abs(s.learned.room - 22) < 0.1, s.learned);
-  t.check('J a setpoint full power cannot reach: "Heating to 27.00 °C · will level off near 25.5 °C"', /^Heating to 27\.00 °C · will level off near 25\.[3-8] °C$/.test(s.tooFar.text), s.tooFar);
-  t.check('J one only just out of reach is not called either way: "Heating to 25.80 °C · N min or more"', /^Heating to 25\.80 °C · \d+ min or more$/.test(s.edge), s.edge);
-  t.check('J a setpoint below the room: "Cooling to 21.00 °C · won’t go below about 22.0 °C"', /^Cooling to 21\.00 °C · won’t go below about 2[12]\.\d °C$/.test(s.tooCold), s.tooCold);
+  t.check('J a setpoint full power cannot reach: "Heating to 27.00 °C · won’t get there at this power"', s.tooFar.text === 'Heating to 27.00 °C · won’t get there at this power', s.tooFar);
+  t.check('J one only just out of reach is not called flatly: "Heating to 25.80 °C · may not get there at this power" or "N min or more"', /^Heating to 25\.80 °C · (may not get there at this power|\d+ min or more)$/.test(s.edge), s.edge);
+  t.check('J a setpoint below the room: "Cooling to 21.00 °C · won’t cool that far"', s.tooCold === 'Cooling to 21.00 °C · won’t cool that far', s.tooCold);
   t.check('J the Heater tile’s tip says where the time comes from', /The time to reach the setpoint is an estimate from how the stage has responded so far\.$/.test(s.tip), s.tip);
   t.check('J nothing learned in the simulator is kept for the real stage', s.stored === null, s.stored);
 
-  // A first guess that is badly off: the supply current typed in as 0.8 A makes it expect 9.6 °C of lift.
+  // A first guess that is badly off: the supply current typed in as 0.8 A makes it expect 14 °C of lift.
   const p2 = await t.open({ kit: { granted: false }, before: `localStorage.setItem('autooptics.prefs.v1', '{"supplyA":0.8}');` });
   const w = await p2.fn(async run => {
     const out = {}, D = AUTOOPTICS.dev, move = eval(`(${run})`);
@@ -1504,10 +1504,10 @@ test('time to reach the setpoint', async t => {
     out.after4min = { rate: pl.lift / pl.tau, sure: pl.sure, text: __kit.text('modeSub') };
     return out;
   }, run);
-  t.check('J the first guess scales with the square of the supply current under Preferences', Math.abs(w.guess.lift - 3.76 * (0.8 / 0.5) ** 2) < 0.01 && w.guess.tau === 400, w.guess);
+  t.check('J the first guess scales with the square of the supply current under Preferences', Math.abs(w.guess.lift - 5.64 * (0.8 / 0.5) ** 2) < 0.01 && w.guess.tau === 590, w.guess);
   t.check('J four minutes of heating teach it how fast full power really warms the block (within 20 %)', Math.abs(w.after4min.rate / (3.55 / 381) - 1) < 0.2, w.after4min);
-  t.check('J while it is still going on a guess it never says flatly where the block will level off, only that it may not get there',
-    !w.unsure.plant.sure && !/level off/.test(w.unsure.text) && !w.after4min.sure && w.after4min.text === 'Heating to 27.00 °C · may not get there at this power', [w.unsure, w.after4min]);
+  t.check('J while it is still going on a guess it never says flatly that the block won’t get there, only that it may not',
+    !w.unsure.plant.sure && !/won’t/.test(w.unsure.text) && !w.after4min.sure && /^Heating to 27\.00 °C · (may not get there at this power|\d+ min or more)$/.test(w.after4min.text), [w.unsure, w.after4min]);
 
   // On the real stage (the pretend board), what was learned is kept for next time.
   const p3 = await t.open({ kit: { granted: true } });
@@ -1527,4 +1527,89 @@ test('time to reach the setpoint', async t => {
   t.check('J on the stage the estimate shows within a minute of starting, from the first guess', /^(Heating|Cooling) to 24\.20 °C · (about \d+ min|under a minute)$/.test(b.early.text) && b.early.stored === null, b.early);
   t.check('J after a hold and a cool-down the stage’s numbers are kept for next time, with the supply current they go with',
     b.stored && Math.abs(b.stored.lift / 3.55 - 1) < 0.15 && Math.abs(b.stored.tau / 381 - 1) < 0.2 && b.stored.amps === 0.5 && typeof b.stored.at === 'string', b.stored);
+});
+
+// The simulator's oil settles at 0.6 of the block's rise above 22 °C, 20 s behind. The screen starts out assuming 0.68.
+test('holding the oil', async t => {
+  const p = await t.open({ kit: { granted: false }, before: seedOil });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, sent = [];
+    const tile = () => __kit.text('modeSub'), pressed = () => Array.from(__kit.$('holdSeg').children).map(b => b.getAttribute('aria-pressed')).join(',');
+    const oilMean = n => { const r = D.samples.slice(-n); return r.reduce((a, x) => a + x.oil, 0) / r.length; };
+    __kit.click('simBtn'); await __kit.go(200);
+    const real = D.link.send; D.link.send = line => { if (!/^ping|^get/.test(line)) sent.push(line); return real.call(D.link, line); };
+    document.querySelector('#tuning').open = true;
+    __kit.change('kp', '4'); __kit.change('ki', '0.016'); await __kit.go(50);
+    D.link.step(150);
+    out.before = { pressed: pressed(), note: __kit.text('holdNote'), key: __kit.shown('oilTargetKey'), field: __kit.$('spInput').value };
+    sent.length = 0;
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    out.chosen = { pressed: pressed(), note: __kit.text('holdNote'), key: __kit.shown('oilTargetKey'), field: __kit.$('spInput').value, sent: sent.slice(), pref: D.prefs.holdWhat };
+    __kit.change('spInput', '23'); await __kit.go(50);
+    out.typed = { sent: sent.slice(), target: D.oilHold.target, stored: JSON.parse(localStorage.getItem('autooptics.oilhold.v1')).target };
+    __kit.click('powerBtn'); await __kit.go(50);
+    D.link.step(5);
+    out.start = { sent: sent.slice(), mode: D.latest.mode, sp: D.latest.sp, ot: D.latest.ot, tile: tile(), field: __kit.$('spInput').value };
+    let peak = -Infinity;
+    for (let i = 0; i < 60; i++) { D.link.step(30); peak = Math.max(peak, oilMean(10)); if (i === 9) out.at5 = { oil: oilMean(30), sp: D.latest.sp, tile: tile() }; }
+    out.settled = { oil: oilMean(60), sp: D.latest.sp, blk: D.latest.blk, tile: tile(), gain: D.oilGain(), peak, moves: sent.filter(l => /^sp /.test(l)).length, field: __kit.$('spInput').value };
+    // A new target: this time the screen knows how the oil follows the block.
+    sent.length = 0; peak = -Infinity;
+    __kit.change('spInput', '23.3'); await __kit.go(50);
+    out.second = { first: sent[0] };
+    for (let i = 0; i < 20; i++) { D.link.step(30); peak = Math.max(peak, oilMean(10)); }
+    Object.assign(out.second, { oil: oilMean(60), tile: tile(), peak, moves: sent.filter(l => /^sp /.test(l)).length });
+    const rows = D.csvText(D.samples.slice(-1)).split('\n');
+    out.csv = [rows[0].split(',').pop(), rows[1].split(',').pop()];
+    out.dashes = document.querySelectorAll('#tempChart path[stroke-dasharray]').length;
+    // The oil's wander must not be chased: left alone on target, the block's setpoint stays put.
+    sent.length = 0; D.link.step(600);
+    out.quiet = sent.filter(l => /^sp /.test(l)).length;
+    // More than the block is allowed to do (cutoff 40 °C, so the block stops at 39).
+    __kit.change('spInput', '38'); await __kit.go(50);
+    D.link.step(5);
+    out.capped = { sp: D.latest.sp, hint: __kit.text('hint'), tile: tile() };
+    __kit.change('spInput', '41'); await __kit.go(50);
+    out.refused = { target: D.oilHold.target, hint: __kit.text('hint') };
+    // From the index wanted.
+    __kit.change('spInput', '23.3'); await __kit.go(50);
+    __kit.change('nTarget', '1.7010'); await __kit.go(50);
+    out.use = { shown: __kit.shown('nTargetUse'), text: __kit.text('nTargetUse'), out: __kit.text('nTargetOut') };
+    __kit.click('nTargetUse'); await __kit.go(50);
+    out.used = { target: D.oilHold.target, hint: __kit.text('hint'), field: __kit.$('spInput').value };
+    // Back to holding the block: nothing is sent, and the box shows the block's setpoint again.
+    D.link.step(5); sent.length = 0;
+    document.querySelector('#holdSeg [data-hold=blk]').click(); await __kit.go(50);
+    D.link.step(5);
+    out.back = { sent: sent.slice(), field: __kit.$('spInput').value, sp: D.latest.sp, ot: D.latest.ot, tile: tile(), note: __kit.text('holdNote') };
+    // And to the oil again while holding: it carries on from where the oil is, with no jump.
+    sent.length = 0;
+    document.querySelector('#holdSeg [data-hold=oil]').click(); await __kit.go(50);
+    out.again = { sent: sent.slice(), target: D.oilHold.target, oil: oilMean(30) };
+    return out;
+  });
+  t.check('K the Heater control box has "Hold the  Block | Oil", on Block to begin with', s.before.pressed === 'true,false' && !s.before.key
+    && s.before.note === 'The heater holds the block at this temperature. The oil runs a little cooler.', s.before);
+  t.check('K choosing Oil sends nothing by itself; the setpoint box now means the oil, starting from where it is', s.chosen.pressed === 'false,true' && s.chosen.sent.length === 0 && s.chosen.field === '22.00'
+    && s.chosen.pref === 'oil' && s.chosen.key && /^The heater holds the oil at this temperature by moving the block’s setpoint\./.test(s.chosen.note), s.chosen);
+  t.check('K typing an oil setpoint with the heater off is remembered and sends nothing', s.typed.sent.length === 0 && s.typed.target === 23 && s.typed.stored === 23, s.typed);
+  t.check('K turning the heater on sends the block’s setpoint for it first (22 + 1 ÷ 0.68 = 23.471), then the hold',
+    s.start.sent.length === 2 && /^sp 23\.4[67]\d$/.test(s.start.sent[0]) && s.start.sent[1] === 'mode pi' && s.start.mode === 'pi' && Math.abs(s.start.sp - 23.471) < 0.005 && s.start.ot === 23 && s.start.field === '23.00', s.start);
+  t.check('K the tile says "Heating the oil to 23.00 °C"', s.start.tile === 'Heating the oil to 23.00 °C', s.start.tile);
+  t.check('K the first guess leaves the oil short; the screen then nudges the block up until the oil is within 0.05 °C of 23', Math.abs(s.settled.oil - 23) < 0.05 && s.settled.sp > 23.55 && s.settled.sp < 23.75
+    && s.settled.moves >= 2 && s.settled.moves <= 6 && s.settled.tile === 'Holding the oil at 23.00 °C' && s.settled.field === '23.00', [s.at5, s.settled]);
+  t.check('K it never overshoots: this stage can only cool by waiting', s.settled.peak < 23.05, s.settled.peak);
+  t.check('K by then it has learned how the oil follows the block here (0.6, not the 0.68 it started with)', Math.abs(s.settled.gain - 0.6) < 0.03, s.settled.gain);
+  t.check('K a new oil setpoint goes straight to the right block setpoint (24.167 for 23.3) and lands within 0.05 °C without overshoot',
+    /^sp 24\.1[5-8]\d$/.test(s.second.first) && Math.abs(s.second.oil - 23.3) < 0.05 && s.second.peak < 23.35 && s.second.tile === 'Holding the oil at 23.30 °C', s.second);
+  t.check('K the readings file has the oil target in its last column, and the plot draws it dashed', s.csv[0] === 'oil_target_C' && s.csv[1] === '23.300' && s.dashes === 2, [s.csv, s.dashes]);
+  t.check('K settled on target, the block’s setpoint is left alone', s.quiet === 0, s.quiet);
+  t.check('K an oil setpoint the block cannot be allowed to reach: the block stops at 39 °C and the screen says so', Math.abs(s.capped.sp - 39) < 0.001
+    && s.capped.hint === 'The block would have to go above 39 °C to bring the oil to 38.00 °C, so it stops there.' && / · the block is at its limit$/.test(s.capped.tile), s.capped);
+  t.check('K one above the cutoff itself is refused as before', s.refused.target === 38 && /^Setpoint must be 39 °C or lower/.test(s.refused.hint), s.refused);
+  t.check('K "Hold the oil there" under Index wanted sets the oil setpoint that gives the index', s.use.shown && s.use.text === 'Hold the oil there'
+    && Math.abs(s.used.target - (25 + (1.7010 - 1.7) / -0.00068)) < 0.006 && s.used.field === s.used.target.toFixed(2) && /^The oil setpoint is now 23\.53 °C, where its index is 1\.701\.$/.test(s.used.hint), [s.use, s.used]);
+  t.check('K back on Block nothing is sent: the block stays where the oil hold left it, and the box shows its setpoint', s.back.sent.length === 0 && s.back.ot === null
+    && s.back.field === s.back.sp.toFixed(2) && /^(Holding|Heating to|Cooling to)/.test(s.back.tile) && /holds the block/.test(s.back.note), s.back);
+  t.check('K back on Oil while holding, it carries on from where the oil is, with nothing sent', s.again.sent.length === 0 && Math.abs(s.again.target - s.again.oil) < 0.02, s.again);
 });

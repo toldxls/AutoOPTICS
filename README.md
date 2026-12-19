@@ -387,8 +387,27 @@ tells you in plain words what looks wrong.
   it. So the forecast is run for a slower and a quicker stage as well. Where
   they agree you get one time; where they don't you get a range ("10 to
   25 min") or "12 min or more", and "may not get there at this power" when
-  none of them arrives. The time shown counts down steadily and doesn't jump
-  about with each reading. It's the block's time; the oil lags a little.
+  it looks out of reach ("won't get there" once the screen has seen enough of
+  the stage to be sure). The time shown counts down steadily and doesn't jump
+  about with each reading. Replayed over a 73-minute run on the real stage,
+  each move to a reachable setpoint counted down cleanly, and a 30 °C setpoint
+  that the heater could not reach read "may not get there" throughout. It's
+  the block's time; there is no estimate yet while the oil is being held.
+- **Holding the oil.** The oil's temperature is the one that matters, and it
+  sits below the block's by an amount you would otherwise have to guess. Under
+  the setpoint in **Heater control**, **Hold the: Block | Oil** chooses which
+  thermometer the setpoint is for. On Oil, the board still holds the block
+  (the oil sensor is too slow and too jittery to steer the heater by), and the
+  screen moves the block's setpoint until the oil sits on target: first
+  straight to where it expects the oil to land, then, each time things have
+  settled, by half of what the oil is still off. Under **Index wanted**,
+  **Hold the oil there** sets the oil setpoint that gives an index. On the
+  first stage the oil settles at about 0.68 of the block's rise, a quarter of
+  a minute behind, and its reading wanders by about ±0.06 °C; the hold brings
+  its average onto the target within a few minutes but cannot take that
+  wander out. The readings file records the oil target in its last column.
+  Tried against the simulator and a stand-in built from a real run, not yet on
+  the stage itself.
 - **Heater current and watts** on the Heater tile are estimates, worked out
   from the power setting (the fraction of each second the heater is on), the
   supply's current limit and the heater resistance, both of which you set
