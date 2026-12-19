@@ -31,7 +31,7 @@ jobs:
         run: tests/checks.sh
       - name: Probe (does this browser keep storage across a reload?)
         continue-on-error: true
-        run: node tests/screen/probe-storage.mjs 12
+        run: node tests/screen/probe-storage.mjs 4
       - name: Screen tests in headless Chrome
         run: tests/screen/run.sh
 

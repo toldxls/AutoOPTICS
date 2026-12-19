@@ -3,6 +3,10 @@
 // carry its public half in place of the real one.
 import { test, BUILT_IN, KEY, OTHER_KEY, sign, buildCopy, newSite } from './harness.mjs';
 
+// These tests open the page from the pretend server (http://127.0.0.1), as the
+// Mac launcher does, not from a file. They depend on the browser keeping what
+// a page stored when it reloads, and headless Chrome on Linux sometimes loses
+// that for pages opened from a file (see probe-storage.mjs, which measures it).
 const NEW = '9.9.9';
 const STATUS = `document.getElementById('updateStatus').textContent`;
 // After a restart the screen pauses for a moment (on its own clock) before it
@@ -38,7 +42,7 @@ const state = p => p.fn(() => ({
 test('update: a signed release installs by itself', async t => {
   const site = newSite();
   release(site);
-  const p = await t.open({ site, kit: { granted: false } });
+  const p = await t.open({ viaServer: true, site, kit: { granted: false } });
   const before = await state(p);
   await p.fn(async () => { await __kit.go(3100); });
   await restarted(p, NEW);
@@ -70,7 +74,7 @@ for (const [name, how, wantStatus] of [
   test(`update: ${name} is refused`, async t => {
     const site = newSite();
     release(site, how);
-    const p = await t.open({ site, kit: { granted: false } });
+    const p = await t.open({ viaServer: true, site, kit: { granted: false } });
     await p.fn(async () => { await __kit.go(3100); });
     await p.until(`${NEWER_RUNS} || (${STATUS}.includes('${NEW}') && !${STATUS}.includes('Checking') && !${STATUS}.includes('is available'))`);
     await p.fn(async () => { await __kit.settle(150); });
@@ -94,14 +98,14 @@ test('update: a build planted in browser storage is never run', async t => {
     ['properly signed but claiming another version number', { version: '9.9.8', html: good, sig: sign(KEY, good), accepted: true }],
   ];
   for (const [what, entry] of cases) {
-    const p = await t.open({ site, kit: { granted: false }, before: plant(entry) });
+    const p = await t.open({ viaServer: true, site, kit: { granted: false }, before: plant(entry) });
     await p.until(STARTED);
     const s = await state(p);
     const visible = await p.run(`getComputedStyle(document.documentElement).visibility`);
     t.check(`A a planted build ${what} is not run, and is deleted`, s.version === BUILT_IN && s.ran.length === 0 && s.stored === null && s.pending === null && visible === 'visible', s);
   }
   // The control: the very same route does run a build that is signed properly.
-  const ok = await t.open({ site, kit: { granted: false }, before: plant({ version: NEW, html: good, sig: sign(KEY, good), accepted: true }) });
+  const ok = await t.open({ viaServer: true, site, kit: { granted: false }, before: plant({ version: NEW, html: good, sig: sign(KEY, good), accepted: true }) });
   await ok.until(RUNNING(NEW));
   const s = await state(ok);
   t.check('A (control) a stored build with a good signature does run', s.version === NEW && s.ran.join() === 'release' && s.installed === BUILT_IN, s);
@@ -145,7 +149,7 @@ test('update: arriving from 0.3.4', async t => {
   const site = newSite();
   const current = buildCopy(site, { mark: 'current' });
   // What 0.3.4 stores after downloading this version: the page, no signature.
-  const p = await t.open({ site, html: OLD_HOST, kit: { granted: false }, before: plant({ version: BUILT_IN, html: current, accepted: true }) });
+  const p = await t.open({ viaServer: true, site, html: OLD_HOST, kit: { granted: false }, before: plant({ version: BUILT_IN, html: current, accepted: true }) });
   await p.until(STARTED);
   await p.fn(async () => { await __kit.go(3100); });
   await p.until(`${STATUS}.startsWith('Up to date')`);
@@ -175,7 +179,7 @@ test('update: a restart that does not bring the new version in', async t => {
   // (the stored download had not arrived in time): it must not restart again.
   const site = newSite();
   release(site);
-  const p = await t.open({ site, kit: { granted: false },
+  const p = await t.open({ viaServer: true, site, kit: { granted: false },
     before: `try { if (!sessionStorage.getItem('__once')) { sessionStorage.setItem('__once', '1'); sessionStorage.setItem('autooptics.update.applied', '${NEW}'); } } catch (e) {}` });
   await p.fn(async () => { await __kit.go(3100); });
   await p.until(`${STATUS}.startsWith('Version ${NEW} is ready')`);
@@ -193,14 +197,14 @@ test('update: a restart that does not bring the new version in', async t => {
 test('update: older versions are never installed', async t => {
   const site = newSite();
   const old = buildCopy(site, { version: '0.0.9', mark: 'old' });
-  const p = await t.open({ site, kit: { granted: false }, before: plant({ version: '0.0.9', html: old, sig: sign(KEY, old), accepted: true }) });
+  const p = await t.open({ viaServer: true, site, kit: { granted: false }, before: plant({ version: '0.0.9', html: old, sig: sign(KEY, old), accepted: true }) });
   await p.until(STARTED);
   const s = await state(p);
   t.check('A a properly signed but older stored build is not run, and is cleared away', s.version === BUILT_IN && s.ran.length === 0 && s.stored === null, s);
 
   const site2 = newSite();
   site2.release('0.0.9', old, sign(KEY, old));
-  const q = await t.open({ site: site2, kit: { granted: false } });
+  const q = await t.open({ viaServer: true, site: site2, kit: { granted: false } });
   await q.fn(async () => { await __kit.go(3100); });
   await q.until(`${STATUS}.startsWith('Up to date')`);
   const s2 = await state(q);
@@ -211,7 +215,7 @@ test('update: a build that does not start is dropped', async t => {
   const site = newSite();
   const broken = buildCopy(site, { version: NEW, mark: 'broken', breakStart: true });
   site.release(NEW, broken, sign(KEY, broken));
-  const p = await t.open({ site, kit: { granted: false }, before: plant({ version: NEW, html: broken, sig: sign(KEY, broken), accepted: true }) });
+  const p = await t.open({ viaServer: true, site, kit: { granted: false }, before: plant({ version: NEW, html: broken, sig: sign(KEY, broken), accepted: true }) });
   await p.until(`(window.__ran || []).includes('broken')`);
   const first = await p.fn(() => ({ ran: window.__ran, started: AUTOOPTICS.started, pending: localStorage.getItem('autooptics.update.pending'), tag: document.getElementById('verTag').textContent }));
   t.check('A the broken build is tried once, leaving its "being tried" marker', first.ran.join() === 'broken' && /^9\.9\.9@\d+$/.test(first.pending) && first.tag === '', first);
@@ -237,7 +241,7 @@ test('update: a build that does not start is dropped', async t => {
 test('update: "Ask me first"', async t => {
   const site = newSite();
   release(site);
-  const p = await t.open({ site, kit: { granted: false }, before: `try { localStorage.setItem('autooptics.prefs.v1', '{"update":"notify"}'); } catch (e) {}` });
+  const p = await t.open({ viaServer: true, site, kit: { granted: false }, before: `try { localStorage.setItem('autooptics.prefs.v1', '{"update":"notify"}'); } catch (e) {}` });
   await p.fn(async () => { await __kit.go(3100); });
   await p.until(`${STATUS}.includes('is available')`);
   const s = await state(p);
@@ -259,7 +263,7 @@ test('update: it never restarts once the screen is in use', async t => {
   release(site);
   let let_go;
   site.hold = new Promise(resolve => { let_go = resolve; });
-  const p = await t.open({ site, kit: { granted: false } });
+  const p = await t.open({ viaServer: true, site, kit: { granted: false } });
   await p.fn(async () => { await __kit.go(11500); });
   let_go(); site.hold = null;
   await p.until(`${NEWER_RUNS} || ${STATUS}.includes('is ready')`);
@@ -274,7 +278,7 @@ test('update: it never restarts once the screen is in use', async t => {
   // The pretend stage is running.
   const site2 = newSite();
   release(site2);
-  const q = await t.open({ site: site2, kit: { granted: false } });
+  const q = await t.open({ viaServer: true, site: site2, kit: { granted: false } });
   await q.fn(async () => { __kit.click('simBtn'); await __kit.go(3100); });
   await q.until(`${NEWER_RUNS} || ${STATUS}.includes('is ready')`);
   await q.fn(async () => { await __kit.settle(150); });
@@ -285,7 +289,7 @@ test('update: it never restarts once the screen is in use', async t => {
   // A real board with readings coming in, heater on: installing by hand is refused too.
   const site3 = newSite();
   release(site3);
-  const r = await t.open({ site: site3, kit: { granted: true } });
+  const r = await t.open({ viaServer: true, site: site3, kit: { granted: true } });
   await r.fn(async () => { await __kit.go(1200); __kit.click('powerBtn'); await __kit.go(2000); });
   await r.until(`${NEWER_RUNS} || ${STATUS}.includes('is ready')`);
   const s3 = await r.fn(async () => {
@@ -301,7 +305,7 @@ test('update: it never restarts once the screen is in use', async t => {
 test('update: when the internet is not there', async t => {
   const site = newSite();
   site.down = true;
-  const p = await t.open({ site, kit: { granted: false } });
+  const p = await t.open({ viaServer: true, site, kit: { granted: false } });
   await p.fn(async () => { await __kit.go(3100); });
   await p.until(`${STATUS}.startsWith('Could not')`);
   const s = await state(p);
@@ -314,7 +318,7 @@ test('update: when the internet is not there', async t => {
 
   const site2 = newSite();
   site2.tag = `v${NEW}`;                     // announced, but the files are not there
-  const q = await t.open({ site: site2, kit: { granted: false } });
+  const q = await t.open({ viaServer: true, site: site2, kit: { granted: false } });
   await q.fn(async () => { await __kit.go(3100); });
   await q.until(`${STATUS}.startsWith('Could not')`);
   const s2 = await state(q);
@@ -326,7 +330,7 @@ test('update: the address to update from cannot be redirected', async t => {
   // on 127.0.0.1. Serve the page from 127.0.0.1 with that value planted.
   const site = newSite();
   const evil = { api: `${site.url}/evil-api`, raw: `${site.url}/evil-raw/{tag}/index.html`, notes: `${site.url}/evil-notes` };
-  const p = await t.open({ site, viaServer: true, kit: { granted: true },
+  const p = await t.open({ viaServer: true, site, kit: { granted: true },
     before: `try { localStorage.setItem('autooptics.update.source', ${JSON.stringify(JSON.stringify(evil))}); } catch (e) {}` });
   await p.fn(async () => { await __kit.go(3100); });
   await p.until(`${STATUS}.startsWith('Up to date')`);
@@ -339,7 +343,7 @@ test('update: the address to update from cannot be redirected', async t => {
 test('update: a copy on a web address', async t => {
   const site = newSite();
   const good = buildCopy(site, { version: NEW, mark: 'release' });
-  const p = await t.open({ site, copy: { hosted: true }, kit: { granted: true }, before: plant({ version: NEW, html: good, sig: sign(KEY, good), accepted: true }) });
+  const p = await t.open({ viaServer: true, site, copy: { hosted: true }, kit: { granted: true }, before: plant({ version: NEW, html: good, sig: sign(KEY, good), accepted: true }) });
   await p.until(STARTED);
   const s = await p.fn(async () => {
     await __kit.go(1500);
@@ -358,7 +362,7 @@ test('update: a copy on a web address', async t => {
     && s.hint === 'This copy of the screen is not at an approved address, so it cannot connect to the stage. Use the copy on your computer.', s);
   t.check('A the pretend stage still works there', s.sim === 'Simulation, no hardware', s.sim);
 
-  const q = await t.open({ copy: { hosted: true, allowed: [''] }, kit: { granted: true } });
+  const q = await t.open({ viaServer: true, copy: { hosted: true, allowed: ['127.0.0.1'] }, kit: { granted: true } });
   const a = await q.fn(async () => { await __kit.go(1500); return { connect: __kit.text('connectBtn'), hint: __kit.shown('hint'), status: __kit.text('statusText') }; });
   t.check('A at an approved address it connects as usual', /^Connected/.test(a.status) && a.connect === 'Disconnect' && !a.hint, a);
 });

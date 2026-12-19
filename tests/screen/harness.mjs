@@ -44,7 +44,7 @@ export async function startServer() {
     };
     if (!site) return send(404, 'text/plain', 'no such site');
     const what = m[2];
-    site.hits.push(what);
+    if (!what.startsWith('page/')) site.hits.push(what);
     const answer = () => {
       if (site.down) return send(503, 'text/plain', 'down');
       if (what === 'api') return send(200, 'application/json', JSON.stringify({ tag_name: site.tag }));
@@ -54,6 +54,8 @@ export async function startServer() {
       }
       send(404, 'text/plain', 'not found');
     };
+    // A held or downed site stands for GitHub being slow or away; the page itself still loads.
+    if (what.startsWith('page/')) { const body = site.files[what]; return body === undefined ? send(404, 'text/plain', 'not found') : send(200, 'text/html; charset=utf-8', body); }
     if (site.hold) site.hold.then(answer); else answer();
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
