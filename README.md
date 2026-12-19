@@ -372,6 +372,18 @@ tells you in plain words what looks wrong.
   parts. **Load matches from a file** reads such a CSV back in and skips the
   matches that are already there, so a saved file is a real backup: the
   browser's own storage is emptied if its site data is ever cleared.
+- **Time to reach the setpoint.** While the block is heating or cooling to a
+  new setpoint, the Heater tile says how long it should take: "Heating to
+  25.00 °C · about 4 min". The screen learns three things about the stage from
+  its own readings (the room temperature, how far full power lifts the block
+  above it, and how sluggish the block is), then runs the board's control rule
+  forward on those numbers to see when the block gets within 0.05 °C. It
+  starts from the figures measured on the first stage, scaled to the supply
+  current under Preferences, and corrects them as readings come in. Once it
+  has seen the stage warm up and cool down it will also say when a setpoint is
+  out of reach: "will level off near 26.5 °C". Replayed over a real hold, its
+  estimates were within about 15 seconds of what happened. It's an estimate
+  all the same, and the oil lags the block by a little.
 - **Heater current and watts** on the Heater tile are estimates, worked out
   from the power setting (the fraction of each second the heater is on), the
   supply's current limit and the heater resistance, both of which you set

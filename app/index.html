@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.6.0';
+  var BUILT_IN = '0.7.0';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -988,6 +988,7 @@ function onTelemetry(m) {
   s.eb = measErr('blk');
   latest = s;
   gotReadings = true;
+  followIntegrator(s);
   if (!link.sim) keepAdd(s);
   trimSamples();
   if (heaterPending && (heaterPending.want === 'on') === (s.mode !== 'off')) heaterPending = null;
@@ -1141,7 +1142,7 @@ function setConnected(newLink) {
   if (link) { const old = link; link = null; try { old.close(); } catch (e) { /* already closed */ } }
   if (newLink.sim || samplesFrom === 'sim') clearData();     // pretend readings and real ones are never mixed
   link = newLink;
-  cfg = null; cfgSynced = false; latest = null;
+  cfg = null; cfgSynced = false; latest = null; integSeen = null;
   heaterPending = null; modePending = null; spPending = null; holding = false; tripTemp = null;
   unplugged = false; newSegment = true;
   connectedAtMs = performance.now(); lastRxMs = 0; lastGetMs = connectedAtMs;
@@ -1302,12 +1303,8 @@ function makeSim() {
     const hot = v => v !== null && v > s.tmax;
     s.live = (oil === null ? 1 : 0) | (blk === null ? 2 : 0) | (hot(oil) || hot(blk) ? 4 : 0);
     if (s.live && s.mode !== 'off') { s.trip |= s.live; off(); }
-    if (s.mode === 'pi') {
-      const err = s.sp - blk, step = s.ki * err, u = s.kp * err + s.integ + step;
-      if (!((u > s.maxduty && err > 0) || (u < 0 && err < 0))) s.integ += step;
-      s.integ = Math.min(s.maxduty, Math.max(0, s.integ));
-      s.duty = Math.min(s.maxduty, Math.max(0, s.kp * err + s.integ));
-    } else if (s.mode === 'man') s.duty = Math.min(s.maxduty, s.man);
+    if (s.mode === 'pi') s.duty = piStep(s, s.sp - blk, s.kp, s.ki, s.maxduty);
+    else if (s.mode === 'man') s.duty = Math.min(s.maxduty, s.man);
     else s.duty = 0;
     onLine(JSON.stringify({ t: s.t, oil: oil === null ? null : +oil.toFixed(4), blk: blk === null ? null : +blk.toFixed(4),
       ro: ohm(oil), rb: ohm(blk), sp: s.sp, duty: +s.duty.toFixed(4), mode: s.mode,
@@ -1884,6 +1881,190 @@ for (const id of OIL_FIELDS) {
 
 function isStale() { return !!link && lastRxMs > 0 && performance.now() - lastRxMs > 3000; }
 
+// ---- time to reach the setpoint ---------------------------------------------------
+// The block behaves, closely enough, like one lump of metal losing heat to the
+// room (the first real runs fitted this to 16 mK):
+//
+//     change per second = (room + lift × power − block) / tau
+//
+// where lift is how far full power raises the block above the room and tau is
+// how sluggish it is. The screen works the three numbers out from the readings
+// (see fitPlant), then runs the board's own control rule forward on that model to
+// see when the block gets within 0.05 °C of the setpoint, which is also where
+// the Heater tile starts to say "Holding". Nothing here goes to the board.
+
+// One second of the board's hold control: the same rule as the firmware. st.integ
+// is carried from one call to the next. Returns the power, 0 … maxduty.
+function piStep(st, err, kp, ki, maxduty) {
+  const step = ki * err, unsat = kp * err + st.integ + step;
+  if (!((unsat > maxduty && err > 0) || (unsat < 0 && err < 0))) st.integ += step;
+  st.integ = Math.min(maxduty, Math.max(0, st.integ));
+  return Math.min(maxduty, Math.max(0, kp * err + st.integ));
+}
+// The hold control carries a running correction (its integrator) that the
+// board does not report. It can be read off whenever the heater is neither
+// flat out nor fully off, because then power = kp × error + integrator; and
+// the board leaves it alone while the heater is pinned at either end, so the
+// last value read is still the right one. A hold started from off begins at
+// zero. Anything else (just connected, or coming from Manual) is not known:
+// null, and the estimate then assumes what the board does on entering a hold.
+let integSeen = null;
+function followIntegrator(s) {
+  if (s.mode === 'off') { integSeen = 0; return; }
+  if (s.mode !== 'pi' || !cfg || s.blk === null || s.sp === null) { integSeen = null; return; }
+  const maxduty = num(cfg.maxduty) === null ? 1 : cfg.maxduty;
+  if (s.duty > 0.0005 && s.duty < maxduty - 0.0005) integSeen = Math.min(maxduty, Math.max(0, s.duty - cfg.kp * (s.sp - s.blk)));
+}
+// The latest unbroken run of block readings, oldest first, at most `most` of them.
+function recentRun(most) {
+  const out = [];
+  for (let i = samples.length - 1; i >= 0 && out.length < most; i--) {
+    const s = samples[i], next = out[out.length - 1];
+    if (s.blk === null || (next && (s.seg !== next.seg || next.x - s.x > 2.5))) break;
+    out.push(s);
+  }
+  return out.reverse();
+}
+// Work out lift and tau from a run of readings ({x, blk, duty}), starting
+// from a first guess `prior` ({lift, tau}) and moving away from it only as far
+// as the readings justify. A few minutes of heating pin down how fast full
+// power warms the block (lift ÷ tau); how far it would finally go (lift) only
+// shows once the block has moved a good way, or has been left to cool. On the
+// real captures, a hold on its own could not separate the two at all, which is
+// why there is a first guess and not a bare fit.
+//
+// It works on 20-second stretches and on sums, not on reading-to-reading
+// differences, so noise in single readings hardly matters:
+//     rise over a stretch = a0 × its length + a1 × (power summed) + a2 × (block − mean, summed)
+// with lift ÷ tau = a1 and −1 ÷ tau = a2. `sure` is set once the readings
+// alone hold a1 to 15 % and a2 to 20 %, which on the real stage took a hold
+// followed by a few minutes of cooling.
+const PLANT_NOISE_C = 0.02;          // how far a 20-second rise strays from the model on the real stage
+function fitPlant(rows, prior) {
+  const B = 20, n = Math.floor((rows.length - 1) / B), back = { lift: prior.lift, tau: prior.tau, sure: false, blocks: Math.max(0, n) };
+  if (n < 3) return back;
+  const mean = rows.reduce((a, r) => a + r.blk, 0) / rows.length;
+  const smooth = j => { let sum = 0, k = 0; for (let i = Math.max(0, j - 1); i <= Math.min(rows.length - 1, j + 1); i++) { sum += rows[i].blk; k++; } return sum / k; };
+  const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
+  for (let b = 0; b < n; b++) {
+    const i0 = rows.length - 1 - (n - b) * B, i1 = i0 + B;
+    let su = 0, st = 0;
+    for (let j = i0; j < i1; j++) {
+      const dt = rows[j + 1].x - rows[j].x;
+      su += rows[j].duty * dt;
+      st += ((rows[j].blk + rows[j + 1].blk) / 2 - mean) * dt;
+    }
+    const X = [rows[i1].x - rows[i0].x, su, st], y = smooth(i1) - smooth(i0);
+    for (let i = 0; i < 3; i++) { v[i] += X[i] * y; for (let j = 0; j < 3; j++) A[i][j] += X[i] * X[j]; }
+  }
+  const solve = (M, w) => {
+    const det = M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+    if (!(Math.abs(det) > 1e-12 * Math.abs(M[0][0] * M[1][1] * M[2][2])) || !isFinite(det)) return null;
+    const inv = [0, 1, 2].map(i => [0, 1, 2].map(j => {
+      const [r1, r2] = [0, 1, 2].filter(r => r !== j), [c1, c2] = [0, 1, 2].filter(c => c !== i);
+      return ((i + j) % 2 ? -1 : 1) * (M[r1][c1] * M[r2][c2] - M[r1][c2] * M[r2][c1]) / det;
+    }));
+    return { inv, a: inv.map(row => row[0] * w[0] + row[1] * w[1] + row[2] * w[2]) };
+  };
+  // The first guess enters as if it were readings: tau known to 30 %, the warming rate to 100 %.
+  const a1p = prior.lift / prior.tau, a2p = -1 / prior.tau, w1 = (PLANT_NOISE_C / a1p) ** 2, w2 = (PLANT_NOISE_C / (0.3 * a2p)) ** 2;
+  const P = A.map(row => row.slice()), vp = v.slice();
+  P[1][1] += w1; vp[1] += w1 * a1p;
+  P[2][2] += w2; vp[2] += w2 * a2p;
+  const got = solve(P, vp);
+  if (!got || !(got.a[1] > 0 && got.a[2] < 0)) return back;
+  const tau = -1 / got.a[2], lift = got.a[1] * tau;
+  if (!(tau >= 30 && tau <= 7200 && lift >= 0.3 && lift <= 60)) return back;
+  // Would the readings have said the same without the first guess, and firmly?
+  const alone = solve(A, v);
+  let sure = false;
+  if (alone && alone.a[1] > 0 && alone.a[2] < 0) {
+    const se = i => PLANT_NOISE_C * Math.sqrt(Math.max(0, alone.inv[i][i]));
+    sure = se(1) < 0.15 * alone.a[1] && se(2) < 0.2 * -alone.a[2];
+  }
+  return { lift, tau, sure, blocks: n };
+}
+// The room as the block feels it right now, given lift and tau: from the last
+// two minutes, so it follows the room through the day.
+function roomNow(rows, lift, tau) {
+  const w = rows.slice(-120);
+  if (w.length < 30) return null;
+  const k = Math.min(5, Math.floor(w.length / 4)), avg = list => list.reduce((a, r) => a + r.blk, 0) / list.length;
+  const first = (k - 1) / 2 | 0, rate = (avg(w.slice(-k)) - avg(w.slice(0, k))) / (w[w.length - 1 - first].x - w[first].x);
+  return avg(w) + tau * rate - lift * w.reduce((a, r) => a + r.duty, 0) / w.length;
+}
+// The first guess: what the real stage taught last time, or failing that the
+// figures measured on the first stage built (2026-12-18, at 0.5 A). Lift goes
+// with the square of the supply current, so it is scaled to the current typed
+// in under Preferences.
+const PLANT_KEY = 'autooptics.plant.v1', PLANT_FIRST = { lift: 3.76, tau: 400, amps: 0.5 };
+function plantPrior() {
+  const amps = +prefs.supplyA > 0 ? +prefs.supplyA : PLANT_FIRST.amps;
+  let from = PLANT_FIRST;
+  if (onStage()) {
+    const kept = readJson(PLANT_KEY);
+    if (kept && kept.lift >= 0.3 && kept.lift <= 60 && kept.tau >= 30 && kept.tau <= 7200 && kept.amps > 0) from = kept;
+  }
+  return { lift: Math.min(60, Math.max(0.3, from.lift * (amps / from.amps) ** 2)), tau: from.tau };
+}
+// What is known about the stage now, worked out again every ten readings from
+// the last half hour of this run. On the real stage a firm result is kept for
+// next time.
+let plantSeen = { q: -Infinity, seg: null, fit: null }, plantSavedMs = -Infinity;
+function plantNow() {
+  const last = samples[samples.length - 1];
+  if (!last) return null;
+  const rows = recentRun(1800);
+  if (!plantSeen.fit || last.seg !== plantSeen.seg || last.q - plantSeen.q >= 10 || last.q < plantSeen.q) {
+    const fit = fitPlant(rows, plantPrior());
+    plantSeen = { q: last.q, seg: last.seg, fit };
+    if (fit.sure && onStage() && performance.now() - plantSavedMs > 60000) {
+      plantSavedMs = performance.now();
+      writeJson(PLANT_KEY, { lift: +fit.lift.toFixed(3), tau: +fit.tau.toFixed(1), amps: +prefs.supplyA > 0 ? +prefs.supplyA : PLANT_FIRST.amps, at: new Date().toISOString() });
+    }
+  }
+  const room = roomNow(rows, plantSeen.fit.lift, plantSeen.fit.tau);
+  return room === null ? null : { lift: plantSeen.fit.lift, tau: plantSeen.fit.tau, room, sure: plantSeen.fit.sure };
+}
+// How long until the block is within 0.05 °C of the setpoint. {s} in seconds.
+// If it will not get there: {limit}, the temperature it is heading for, with
+// `clear` set when the setpoint is beyond that by more than the model could be
+// wrong (a quarter of lift). That is only said once this run's readings are
+// firm, never on the first guess. {long} if it would take more than three
+// hours; null when there is nothing to go on.
+const REACH_BAND = 0.05, REACH_MOST_S = 3 * 3600;
+function reachEstimate() {
+  const s = latest;
+  if (!s || !cfg || s.mode !== 'pi' || s.blk === null || s.sp === null) return null;
+  if (Math.abs(s.sp - s.blk) <= REACH_BAND) return { s: 0 };
+  const p = plantNow();
+  if (!p) return null;
+  const maxduty = num(cfg.maxduty) === null ? 1 : cfg.maxduty;
+  const st = { integ: integSeen !== null ? Math.min(maxduty, integSeen) : Math.min(s.duty, Math.max(0, s.duty - cfg.kp * (s.sp - s.blk))) };
+  let T = s.blk;
+  for (let t = 1; t <= REACH_MOST_S; t++) {
+    T += (p.room + p.lift * piStep(st, s.sp - T, cfg.kp, cfg.ki, maxduty) - T) / p.tau;
+    if (Math.abs(s.sp - T) <= REACH_BAND) return { s: t };
+  }
+  const heating = s.sp > s.blk, limit = heating ? p.room + p.lift * maxduty : p.room;
+  if (heating ? limit < s.sp - REACH_BAND : limit > s.sp + REACH_BAND) {
+    const slack = 0.25 * p.lift * (heating ? maxduty : 1);
+    return p.sure ? { limit, heating, clear: heating ? limit + slack < s.sp : limit - slack > s.sp } : null;
+  }
+  return { long: true };
+}
+function reachText() {
+  const r = reachEstimate();
+  if (!r || r.s === 0) return '';
+  if (r.long) return ' · more than 3 hours';
+  if (r.limit !== undefined) {
+    return r.heating ? (r.clear ? ` · will level off near ${r.limit.toFixed(1)} °C` : ' · may not get there at this power')
+      : (r.clear ? ` · won’t go below about ${r.limit.toFixed(1)} °C` : ' · may not cool that far');
+  }
+  const min = Math.round(r.s / 60);
+  return r.s < 45 ? ' · under a minute' : min < 60 ? ` · about ${min} min` : ` · about ${Math.floor(min / 60)} h ${pad2(min % 60)} min`;
+}
+
 function renderPower() {
   const s = latest, now = performance.now();
   if (heaterPending && now - heaterPending.at > 3000) heaterPending = null;
@@ -1967,7 +2148,7 @@ function renderReadouts() {
     else {
       const d = Math.abs(s.blk - s.sp);
       if (d <= 0.05) holding = true; else if (d > 0.15) holding = false;
-      doing = holding ? `Holding ${sp}` : s.blk < s.sp ? `Heating to ${sp}` : `Cooling to ${sp}`;
+      doing = holding ? `Holding ${sp}` : (s.blk < s.sp ? `Heating to ${sp}` : `Cooling to ${sp}`) + reachText();
     }
   } else {
     holding = false;
@@ -2928,7 +3109,7 @@ const TIPS = [
   ['#installBtn', 'Install this screen as an app with its own icon.'],
   ['#updateNotes, #dlgNotes', 'See what is new.'],
   ['#clearBtn', 'The fault has cleared. Click to use the heater again.'],
-  ['#heatTile', 'Whether the heater is on, what it is doing, and how hard it is working. 100 % is full power.'],
+  ['#heatTile', 'Whether the heater is on, what it is doing, and how hard it is working. 100 % is full power. The time to reach the setpoint is an estimate from how the stage has responded so far.'],
   ['#blkErr', 'How far the block is from the setpoint.'],
   ['#heatSub', 'Heater power, with a rough current and wattage worked out from it. Not measured.'],
   ['#rangeSeg', 'How much time the plots show.'],
@@ -3045,7 +3226,8 @@ APP.dev = { get samples() { return samples; }, get latest() { return latest; }, 
             csvText, csvCell, measErr, withErr, trend, sigma, axisTime, checkForUpdate, matchesCsv, renderAll,
             indexErr, idxText, groupStats, diffErr, twoVz, calErrAt, get cal() { return cal; },
             get oil() { return oil; }, oilProblem, lightMatches, parseCsv, matchesFromCsv, loadMatchesText,
-            get kept() { return { loaded: keptLoaded, on: !!keep.db }; } };
+            get kept() { return { loaded: keptLoaded, on: !!keep.db }; },
+            piStep, fitPlant, roomNow, plantNow, plantPrior, reachEstimate, reachText };
 
 if (demo !== null) {
   $('simSpeed').value = '60';

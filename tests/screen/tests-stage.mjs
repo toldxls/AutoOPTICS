@@ -1118,8 +1118,8 @@ test('the page as it really is', async t => {
     return { status: $('statusText'), head: $('heatVal'), doing: $('modeSub'), n: D.samples.length, blk: D.latest.blk, ver: $('verTag'), serial: 'serial' in navigator,
              kit: typeof window.__kit, oil: $('oilVal'), update: $('updateStatus') };
   });
-  t.check('E ?demo=hold on the real clock: simulation running, heater on and heating to 25.00 °C', s.kit === 'undefined' && s.status === 'Simulation, no hardware' && s.head === 'On'
-    && s.doing === 'Heating to 25.00 °C' && s.n > 100 && s.blk > 22.05 && /^\d\d\.\d\d\(\d+\)$/.test(s.oil), s);
+  t.check('E ?demo=hold on the real clock: simulation running, heater on and heating to 25.00 °C, with a time to get there', s.kit === 'undefined' && s.status === 'Simulation, no hardware' && s.head === 'On'
+    && /^Heating to 25\.00 °C · about \d+ min$/.test(s.doing) && s.n > 100 && s.blk > 22.05 && /^\d\d\.\d\d\(\d+\)$/.test(s.oil), s);
   t.check('E the start-up update check runs against the stand-in server and reports "Up to date"', /^Up to date\. Checked at /.test(s.update) && p.site.hits.join() === 'api', [s.update, p.site.hits]);
 });
 
@@ -1428,4 +1428,102 @@ test('leaving while a recording would be lost', async t => {
   });
   await p.load();                                       // the browser asks; the test answers "leave"
   t.check('I a simulator recording is only in memory, so closing the window asks first', p.dialogs.length === 1 && p.dialogs[0] === 'beforeunload', p.dialogs);
+});
+
+// The simulator and the pretend board are the same stage: room 22 °C, full power lifts the block 3.55 °C, tau 381 s.
+test('time to reach the setpoint', async t => {
+  const run = `async (D, sp, marks) => {
+    const tile = () => __kit.text('modeSub');
+    __kit.change('spInput', String(sp)); await __kit.go(50);
+    if (D.latest.mode === 'off') { __kit.click('powerBtn'); await __kit.go(50); }
+    const seen = []; let t = 0, arrived = null;
+    while (t < 5400 && arrived === null) {
+      D.link.step(10); t += 10;
+      if (Math.abs(D.latest.sp - D.latest.blk) <= 0.05) arrived = t;
+      else if (marks.includes(t)) { const r = D.reachEstimate(); seen.push({ t, s: r && r.s, text: tile() }); }
+    }
+    for (const m of seen) m.left = arrived === null ? null : arrived - m.t;
+    return { arrived, seen, after: tile(), mode: D.latest.mode };
+  }`;
+  const p = await t.open({ kit: { granted: false } });
+  const s = await p.fn(async run => {
+    const out = {}, D = AUTOOPTICS.dev, move = eval(`(${run})`);
+    __kit.click('simBtn'); await __kit.go(200);
+    document.querySelector('#tuning').open = true;
+    D.link.step(150);                                  // at rest first
+    out.idle = __kit.text('modeSub');
+    out.gentle = await move(D, 23.5, [40, 100, 200, 400]);          // the firmware's own gains: slow, carried in by the integrator
+    __kit.change('kp', '4'); __kit.change('ki', '0.016'); await __kit.go(50);
+    out.firm = await move(D, 24.5, [30, 60, 120]);                   // firm gains: full power most of the way
+    D.link.step(60);
+    out.holding = __kit.text('modeSub');
+    out.cooling = await move(D, 23.6, [30, 60, 100]);                // nothing to do but wait for it to cool
+    out.learned = D.plantNow();
+    __kit.change('spInput', '27'); await __kit.go(50);               // more than full power can do: it tops out at 25.55
+    D.link.step(60);
+    out.tooFar = { text: __kit.text('modeSub'), r: D.reachEstimate() };
+    __kit.change('spInput', '25.8'); await __kit.go(50);             // a little past what it can do: not clear either way
+    D.link.step(30);
+    out.edge = __kit.text('modeSub');
+    __kit.change('spInput', '21'); await __kit.go(50);               // below the room
+    D.link.step(60);
+    out.tooCold = __kit.text('modeSub');
+    out.tip = __kit.$('heatTile').title;
+    out.stored = localStorage.getItem('autooptics.plant.v1');
+    return out;
+  }, run);
+  const close = m => m.s !== null && Math.abs(m.s - m.left) <= Math.max(30, 0.2 * m.left);
+  t.check('J with the heater off there is no estimate', s.idle === '\u00a0', s.idle);
+  t.check('J heating with the firmware’s own gains: each estimate is within 20 % (or 30 s) of what then happened', s.gentle.arrived > 200 && s.gentle.seen.length >= 3 && s.gentle.seen.every(close), s.gentle);
+  t.check('J the Heater tile says it: "Heating to 23.50 °C · about N min"', s.gentle.seen.every(m => /^Heating to 23\.50 °C · (about \d+ min|under a minute)$/.test(m.text)), s.gentle.seen.map(m => m.text));
+  t.check('J with firm gains too', s.firm.arrived > 100 && s.firm.seen.length >= 2 && s.firm.seen.every(close), s.firm);
+  t.check('J once it is holding the estimate is gone: "Holding 24.50 °C"', s.holding === 'Holding 24.50 °C', s.holding);
+  t.check('J cooling to a lower setpoint is estimated as well: "Cooling to 23.60 °C · about N min"', s.cooling.arrived > 100 && s.cooling.seen.length >= 2 && s.cooling.seen.every(close)
+    && s.cooling.seen.every(m => /^Cooling to 23\.60 °C · (about \d+ min|under a minute)$/.test(m.text)), s.cooling);
+  t.check('J after a warm-up and a cool-down the screen knows the stage: lift within 15 % of 3.55 °C, tau within 20 % of 381 s, the room within 0.1 °C',
+    s.learned.sure && Math.abs(s.learned.lift / 3.55 - 1) < 0.15 && Math.abs(s.learned.tau / 381 - 1) < 0.2 && Math.abs(s.learned.room - 22) < 0.1, s.learned);
+  t.check('J a setpoint full power cannot reach: "Heating to 27.00 °C · will level off near 25.5 °C"', /^Heating to 27\.00 °C · will level off near 25\.[3-8] °C$/.test(s.tooFar.text), s.tooFar);
+  t.check('J one only just out of reach is not called either way: "… · may not get there at this power"', s.edge === 'Heating to 25.80 °C · may not get there at this power', s.edge);
+  t.check('J a setpoint below the room: "Cooling to 21.00 °C · won’t go below about 22.0 °C"', /^Cooling to 21\.00 °C · won’t go below about 2[12]\.\d °C$/.test(s.tooCold), s.tooCold);
+  t.check('J the Heater tile’s tip says where the time comes from', /The time to reach the setpoint is an estimate from how the stage has responded so far\.$/.test(s.tip), s.tip);
+  t.check('J nothing learned in the simulator is kept for the real stage', s.stored === null, s.stored);
+
+  // A first guess that is badly off: the supply current typed in as 0.8 A makes it expect 9.6 °C of lift.
+  const p2 = await t.open({ kit: { granted: false }, before: `localStorage.setItem('autooptics.prefs.v1', '{"supplyA":0.8}');` });
+  const w = await p2.fn(async run => {
+    const out = {}, D = AUTOOPTICS.dev, move = eval(`(${run})`);
+    __kit.click('simBtn'); await __kit.go(200);
+    D.link.step(150);
+    out.guess = D.plantPrior();
+    __kit.change('spInput', '27'); await __kit.go(50);
+    __kit.click('powerBtn'); await __kit.go(50);
+    D.link.step(40);
+    out.unsure = { text: __kit.text('modeSub'), plant: D.plantNow() };          // the guess says 27 is easy; nothing has contradicted it yet
+    D.link.step(200);
+    const pl = D.plantNow();
+    out.after4min = { rate: pl.lift / pl.tau, sure: pl.sure, text: __kit.text('modeSub') };
+    return out;
+  }, run);
+  t.check('J the first guess scales with the square of the supply current under Preferences', Math.abs(w.guess.lift - 3.76 * (0.8 / 0.5) ** 2) < 0.01 && w.guess.tau === 400, w.guess);
+  t.check('J four minutes of heating teach it how fast full power really warms the block (within 20 %)', Math.abs(w.after4min.rate / (3.55 / 381) - 1) < 0.2, w.after4min);
+  t.check('J while it is still going on a guess it never says the setpoint is out of reach', !w.unsure.plant.sure && !/level off|may not/.test(w.unsure.text) && !w.after4min.sure && !/level off|may not/.test(w.after4min.text), [w.unsure, w.after4min]);
+
+  // On the real stage (the pretend board), what was learned is kept for next time.
+  const p3 = await t.open({ kit: { granted: true } });
+  const b = await p3.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    await __kit.go(60000);
+    __kit.change('spInput', '24.2'); await __kit.go(100);
+    __kit.click('powerBtn');
+    await __kit.go(40000);
+    out.early = { text: __kit.text('modeSub'), stored: localStorage.getItem('autooptics.plant.v1') };
+    await __kit.go(15 * 60000);
+    __kit.click('powerBtn');                           // off, and let it cool
+    await __kit.go(8 * 60000);
+    out.stored = JSON.parse(localStorage.getItem('autooptics.plant.v1'));
+    return out;
+  });
+  t.check('J on the stage the estimate shows within a minute of starting, from the first guess', /^(Heating|Cooling) to 24\.20 °C · (about \d+ min|under a minute)$/.test(b.early.text) && b.early.stored === null, b.early);
+  t.check('J after a hold and a cool-down the stage’s numbers are kept for next time, with the supply current they go with',
+    b.stored && Math.abs(b.stored.lift / 3.55 - 1) < 0.15 && Math.abs(b.stored.tau / 381 - 1) < 0.2 && b.stored.amps === 0.5 && typeof b.stored.at === 'string', b.stored);
 });
