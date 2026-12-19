@@ -377,13 +377,18 @@ tells you in plain words what looks wrong.
   25.00 °C · about 4 min". The screen learns three things about the stage from
   its own readings (the room temperature, how far full power lifts the block
   above it, and how sluggish the block is), then runs the board's control rule
-  forward on those numbers to see when the block gets within 0.05 °C. It
+  forward on those numbers to see when a reading lands within 0.05 °C. It
   starts from the figures measured on the first stage, scaled to the supply
-  current under Preferences, and corrects them as readings come in. Once it
-  has seen the stage warm up and cool down it will also say when a setpoint is
-  out of reach: "will level off near 26.5 °C". Replayed over a real hold, its
-  estimates were within about 15 seconds of what happened. It's an estimate
-  all the same, and the oil lags the block by a little.
+  current under Preferences, and corrects them as readings come in.
+
+  What the readings pin down quickly is how fast full power warms the block.
+  How far it would finally go takes a warm-up and a cool-down to learn, and a
+  setpoint near that ceiling is reached in five minutes or never depending on
+  it. So the forecast is run for a slower and a quicker stage as well. Where
+  they agree you get one time; where they don't you get a range ("10 to
+  25 min") or "12 min or more", and "may not get there at this power" when
+  none of them arrives. The time shown counts down steadily and doesn't jump
+  about with each reading. It's the block's time; the oil lags a little.
 - **Heater current and watts** on the Heater tile are estimates, worked out
   from the power setting (the fraction of each second the heater is on), the
   supply's current limit and the heater resistance, both of which you set

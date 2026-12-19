@@ -136,7 +136,10 @@
     tick() {
       const s = this.s;
       s.t += 1;
-      s.tb += (0.317 * s.duty - 0.0893 * (s.tb - 22)) / 34;
+      // Like the real block (and the screen's own simulator), it answers a change in power ten seconds late.
+      if (!s.late) s.late = new Array(10).fill(s.duty);
+      s.late.push(s.duty);
+      s.tb += (0.317 * s.late.shift() - 0.0893 * (s.tb - 22)) / 34;
       s.to += ((22 + 0.6 * (s.tb - 22)) - s.to) / 20;
       const wob = 0.0004 * Math.sin(s.t * 1.7);
       let blk = +(s.tb + wob).toFixed(4), oil = +(s.to - wob).toFixed(4);

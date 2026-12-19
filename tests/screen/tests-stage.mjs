@@ -1119,7 +1119,7 @@ test('the page as it really is', async t => {
              kit: typeof window.__kit, oil: $('oilVal'), update: $('updateStatus') };
   });
   t.check('E ?demo=hold on the real clock: simulation running, heater on and heating to 25.00 °C, with a time to get there', s.kit === 'undefined' && s.status === 'Simulation, no hardware' && s.head === 'On'
-    && /^Heating to 25\.00 °C · about \d+ min$/.test(s.doing) && s.n > 100 && s.blk > 22.05 && /^\d\d\.\d\d\(\d+\)$/.test(s.oil), s);
+    && /^Heating to 25\.00 °C · (about \d+ min|\d+ to \d+ min|\d+ min or more)$/.test(s.doing) && s.n > 100 && s.blk > 22.05 && /^\d\d\.\d\d\(\d+\)$/.test(s.oil), s);
   t.check('E the start-up update check runs against the stand-in server and reports "Up to date"', /^Up to date\. Checked at /.test(s.update) && p.site.hits.join() === 'api', [s.update, p.site.hits]);
 });
 
@@ -1458,7 +1458,7 @@ test('time to reach the setpoint', async t => {
     D.link.step(60);
     out.holding = __kit.text('modeSub');
     out.cooling = await move(D, 23.6, [30, 60, 100]);                // nothing to do but wait for it to cool
-    out.learned = D.plantNow();
+    out.learned = (({ lift, tau, room, sure }) => ({ lift, tau, room, sure }))(D.plantNow());
     __kit.change('spInput', '27'); await __kit.go(50);               // more than full power can do: it tops out at 25.55
     D.link.step(60);
     out.tooFar = { text: __kit.text('modeSub'), r: D.reachEstimate() };
@@ -1483,7 +1483,7 @@ test('time to reach the setpoint', async t => {
   t.check('J after a warm-up and a cool-down the screen knows the stage: lift within 15 % of 3.55 °C, tau within 20 % of 381 s, the room within 0.1 °C',
     s.learned.sure && Math.abs(s.learned.lift / 3.55 - 1) < 0.15 && Math.abs(s.learned.tau / 381 - 1) < 0.2 && Math.abs(s.learned.room - 22) < 0.1, s.learned);
   t.check('J a setpoint full power cannot reach: "Heating to 27.00 °C · will level off near 25.5 °C"', /^Heating to 27\.00 °C · will level off near 25\.[3-8] °C$/.test(s.tooFar.text), s.tooFar);
-  t.check('J one only just out of reach is not called either way: "… · may not get there at this power"', s.edge === 'Heating to 25.80 °C · may not get there at this power', s.edge);
+  t.check('J one only just out of reach is not called either way: "Heating to 25.80 °C · N min or more"', /^Heating to 25\.80 °C · \d+ min or more$/.test(s.edge), s.edge);
   t.check('J a setpoint below the room: "Cooling to 21.00 °C · won’t go below about 22.0 °C"', /^Cooling to 21\.00 °C · won’t go below about 2[12]\.\d °C$/.test(s.tooCold), s.tooCold);
   t.check('J the Heater tile’s tip says where the time comes from', /The time to reach the setpoint is an estimate from how the stage has responded so far\.$/.test(s.tip), s.tip);
   t.check('J nothing learned in the simulator is kept for the real stage', s.stored === null, s.stored);
@@ -1498,7 +1498,7 @@ test('time to reach the setpoint', async t => {
     __kit.change('spInput', '27'); await __kit.go(50);
     __kit.click('powerBtn'); await __kit.go(50);
     D.link.step(40);
-    out.unsure = { text: __kit.text('modeSub'), plant: D.plantNow() };          // the guess says 27 is easy; nothing has contradicted it yet
+    out.unsure = { text: __kit.text('modeSub'), plant: { sure: D.plantNow().sure } };          // the guess says 27 is easy; nothing has contradicted it yet
     D.link.step(200);
     const pl = D.plantNow();
     out.after4min = { rate: pl.lift / pl.tau, sure: pl.sure, text: __kit.text('modeSub') };
@@ -1506,7 +1506,8 @@ test('time to reach the setpoint', async t => {
   }, run);
   t.check('J the first guess scales with the square of the supply current under Preferences', Math.abs(w.guess.lift - 3.76 * (0.8 / 0.5) ** 2) < 0.01 && w.guess.tau === 400, w.guess);
   t.check('J four minutes of heating teach it how fast full power really warms the block (within 20 %)', Math.abs(w.after4min.rate / (3.55 / 381) - 1) < 0.2, w.after4min);
-  t.check('J while it is still going on a guess it never says the setpoint is out of reach', !w.unsure.plant.sure && !/level off|may not/.test(w.unsure.text) && !w.after4min.sure && !/level off|may not/.test(w.after4min.text), [w.unsure, w.after4min]);
+  t.check('J while it is still going on a guess it never says flatly where the block will level off, only that it may not get there',
+    !w.unsure.plant.sure && !/level off/.test(w.unsure.text) && !w.after4min.sure && w.after4min.text === 'Heating to 27.00 °C · may not get there at this power', [w.unsure, w.after4min]);
 
   // On the real stage (the pretend board), what was learned is kept for next time.
   const p3 = await t.open({ kit: { granted: true } });

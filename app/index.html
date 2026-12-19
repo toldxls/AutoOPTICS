@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.7.0';
+  var BUILT_IN = '0.7.1';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -1282,11 +1282,12 @@ async function connectClicked() {
 // ---- simulated board, so the screen can be tried with nothing attached -------
 // Same line protocol and the same refusals as the firmware; plant numbers are
 // the ones measured on the real stage (see README.md): 34 J/K, 11 K/W, 0.32 W
-// at full power.
+// at full power, answering about 10 s late.
 function makeSim() {
   const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, sense: 0, link: 10,
               integ: 0, duty: 0, man: 0, trip: 0, live: 0, tb: 22, to: 22, t: 0, open: false };
   let timer = null;
+  const late = new Array(PLANT_DELAY_S).fill(0);
   const emit = obj => setTimeout(() => onLine(JSON.stringify(obj)), 0);
   const cfgOut = () => emit({ cfg: 1, fw: 'simulated', sp: s.sp, kp: s.kp, ki: s.ki, maxduty: s.maxduty,
                               tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap, sense: s.sense, wdt: 0 });
@@ -1295,7 +1296,9 @@ function makeSim() {
   const ohm = T => T === null ? null : +(10000 * Math.exp(3435 * (1 / (T + 273.15) - 1 / 298.15))).toFixed(1);
   function tick() {
     s.t += 1;
-    s.tb += (0.317 * s.duty - 0.0893 * (s.tb - 22)) / 34;
+    // Like the real block, it answers a change in power about ten seconds late.
+    late.push(s.duty);
+    s.tb += (0.317 * late.shift() - 0.0893 * (s.tb - 22)) / 34;
     s.to += ((22 + 0.6 * (s.tb - 22)) - s.to) / 20;
     // What the two inputs see, then which of them the board calls block and oil.
     const a0 = s.open ? null : s.tb + noise(), a1 = s.to + noise();
@@ -1940,6 +1943,7 @@ function recentRun(most) {
 // alone hold a1 to 15 % and a2 to 20 %, which on the real stage took a hold
 // followed by a few minutes of cooling.
 const PLANT_NOISE_C = 0.02;          // how far a 20-second rise strays from the model on the real stage
+const PLANT_DELAY_S = 10;            // the block answers a change in power about this much later (fitted: 6 to 15 s)
 function fitPlant(rows, prior) {
   const B = 20, n = Math.floor((rows.length - 1) / B), back = { lift: prior.lift, tau: prior.tau, sure: false, blocks: Math.max(0, n) };
   if (n < 3) return back;
@@ -1951,7 +1955,7 @@ function fitPlant(rows, prior) {
     let su = 0, st = 0;
     for (let j = i0; j < i1; j++) {
       const dt = rows[j + 1].x - rows[j].x;
-      su += rows[j].duty * dt;
+      su += rows[Math.max(0, j - PLANT_DELAY_S)].duty * dt;
       st += ((rows[j].blk + rows[j + 1].blk) / 2 - mean) * dt;
     }
     const X = [rows[i1].x - rows[i0].x, su, st], y = smooth(i1) - smooth(i0);
@@ -1966,8 +1970,11 @@ function fitPlant(rows, prior) {
     }));
     return { inv, a: inv.map(row => row[0] * w[0] + row[1] * w[1] + row[2] * w[2]) };
   };
-  // The first guess enters as if it were readings: tau known to 30 %, the warming rate to 100 %.
-  const a1p = prior.lift / prior.tau, a2p = -1 / prior.tau, w1 = (PLANT_NOISE_C / a1p) ** 2, w2 = (PLANT_NOISE_C / (0.3 * a2p)) ** 2;
+  // The first guess enters as if it were readings: tau and the warming rate each known to 30 %.
+  // (The rate was first left much looser. With only a minute or two of readings the fit then swung
+  // lift between 3 and 5 every ten seconds, and the estimate swung with it.) Turning the heater on
+  // from rest still overrides it within a couple of minutes.
+  const a1p = prior.lift / prior.tau, a2p = -1 / prior.tau, w1 = (PLANT_NOISE_C / (0.3 * a1p)) ** 2, w2 = (PLANT_NOISE_C / (0.3 * a2p)) ** 2;
   const P = A.map(row => row.slice()), vp = v.slice();
   P[1][1] += w1; vp[1] += w1 * a1p;
   P[2][2] += w2; vp[2] += w2 * a2p;
@@ -1987,11 +1994,13 @@ function fitPlant(rows, prior) {
 // The room as the block feels it right now, given lift and tau: from the last
 // two minutes, so it follows the room through the day.
 function roomNow(rows, lift, tau) {
-  const w = rows.slice(-120);
+  const from = Math.max(0, rows.length - 120), w = rows.slice(from);
   if (w.length < 30) return null;
   const k = Math.min(5, Math.floor(w.length / 4)), avg = list => list.reduce((a, r) => a + r.blk, 0) / list.length;
   const first = (k - 1) / 2 | 0, rate = (avg(w.slice(-k)) - avg(w.slice(0, k))) / (w[w.length - 1 - first].x - w[first].x);
-  return avg(w) + tau * rate - lift * w.reduce((a, r) => a + r.duty, 0) / w.length;
+  let power = 0;                                       // the power that was acting on the block over those two minutes
+  for (let i = from; i < rows.length; i++) power += rows[Math.max(0, i - PLANT_DELAY_S)].duty;
+  return avg(w) + tau * rate - lift * power / w.length;
 }
 // The first guess: what the real stage taught last time, or failing that the
 // figures measured on the first stage built (2026-12-18, at 0.5 A). Lift goes
@@ -2024,15 +2033,46 @@ function plantNow() {
     }
   }
   const room = roomNow(rows, plantSeen.fit.lift, plantSeen.fit.tau);
-  return room === null ? null : { lift: plantSeen.fit.lift, tau: plantSeen.fit.tau, room, sure: plantSeen.fit.sure };
+  return room === null ? null : { lift: plantSeen.fit.lift, tau: plantSeen.fit.tau, room, sure: plantSeen.fit.sure, rows };
 }
-// How long until the block is within 0.05 °C of the setpoint. {s} in seconds.
-// If it will not get there: {limit}, the temperature it is heading for, with
-// `clear` set when the setpoint is beyond that by more than the model could be
-// wrong (a quarter of lift). That is only said once this run's readings are
-// firm, never on the first guess. {long} if it would take more than three
-// hours; null when there is nothing to go on.
+// How long until a reading of the block is within 0.05 °C of the setpoint,
+// which is when the Heater tile starts to say "Holding".
+//
+// Two things make this harder than distance ÷ speed, and both are in the
+// forecast. A firm controller brings the block most of the way quickly and
+// then closes the last tenth of a degree slowly. And the stage is not a clean
+// model: it answers about ten seconds late (so the block coasts on after the
+// power is cut back), and its readings wander by a hundredth or so, so one of
+// them lands inside 0.05 °C while their average is still outside.
+//
+// What the readings pin down well is how fast full power warms the block.
+// How far it would finally go is much less certain until the stage has been
+// seen to warm up and cool down, and a setpoint near that ceiling is reached
+// in five minutes or never depending on it. So the forecast is run three
+// times: as fitted, and for a stage a third slower and a third quicker to
+// settle with the same warming rate (15 % once the fit is firm). Where the
+// three agree one time is shown; where they do not, the screen says so with a
+// range, and does not pretend to know.
+//
+// Returns null when there is nothing to go on, {s: 0} when it is there, else
+// {s, lo, hi} in seconds: s as fitted, lo and hi the quickest and slowest of
+// the three; s and hi are Infinity where that forecast never arrives (within
+// three hours). With all three at Infinity, {limit, heating, clear, sure}
+// says where it is heading instead.
 const REACH_BAND = 0.05, REACH_MOST_S = 3 * 3600;
+function reachRun(s, p, maxduty, band) {
+  const st = { integ: integSeen !== null ? Math.min(maxduty, integSeen) : Math.min(s.duty, Math.max(0, s.duty - cfg.kp * (s.sp - s.blk))) };
+  // The power of the last ten seconds has not finished acting on the block yet.
+  const tail = p.rows.slice(-(PLANT_DELAY_S + 1)).map(r => r.duty);
+  while (tail.length < PLANT_DELAY_S + 1) tail.unshift(tail[0]);
+  let T = s.blk;
+  for (let t = 1; t <= REACH_MOST_S; t++) {
+    T += (p.room + p.lift * tail.shift() - T) / p.tau;
+    tail.push(piStep(st, s.sp - T, cfg.kp, cfg.ki, maxduty));
+    if (Math.abs(s.sp - T) <= band) return t;
+  }
+  return Infinity;
+}
 function reachEstimate() {
   const s = latest;
   if (!s || !cfg || s.mode !== 'pi' || s.blk === null || s.sp === null) return null;
@@ -2040,29 +2080,54 @@ function reachEstimate() {
   const p = plantNow();
   if (!p) return null;
   const maxduty = num(cfg.maxduty) === null ? 1 : cfg.maxduty;
-  const st = { integ: integSeen !== null ? Math.min(maxduty, integSeen) : Math.min(s.duty, Math.max(0, s.duty - cfg.kp * (s.sp - s.blk))) };
-  let T = s.blk;
-  for (let t = 1; t <= REACH_MOST_S; t++) {
-    T += (p.room + p.lift * piStep(st, s.sp - T, cfg.kp, cfg.ki, maxduty) - T) / p.tau;
-    if (Math.abs(s.sp - T) <= REACH_BAND) return { s: t };
-  }
+  // A reading lands inside the band when the block itself is within the band plus about one and a half
+  // times the scatter of its readings. The scatter is the quietest the last ten minutes have shown,
+  // because the figure for the last minute alone swells while the block is on the move.
+  let quiet = Infinity;
+  for (const r of p.rows.slice(-600)) if (num(r.eb) !== null && r.eb < quiet) quiet = r.eb;
+  const band = REACH_BAND + 1.5 * Math.min(0.03, isFinite(quiet) ? quiet : 0);
+  const f = p.sure ? 1.15 : 1.33;
+  const times = [1, 1 / f, f].map(k => {
+    const room = roomNow(p.rows, p.lift * k, p.tau * k);
+    return room === null ? Infinity : reachRun(s, { lift: p.lift * k, tau: p.tau * k, room, rows: p.rows }, maxduty, band);
+  });
+  const lo = Math.min(...times), hi = Math.max(...times);
+  if (isFinite(lo)) return { s: times[0], lo, hi };
   const heating = s.sp > s.blk, limit = heating ? p.room + p.lift * maxduty : p.room;
-  if (heating ? limit < s.sp - REACH_BAND : limit > s.sp + REACH_BAND) {
-    const slack = 0.25 * p.lift * (heating ? maxduty : 1);
-    return p.sure ? { limit, heating, clear: heating ? limit + slack < s.sp : limit - slack > s.sp } : null;
-  }
-  return { long: true };
+  const slack = 0.25 * p.lift * (heating ? maxduty : 1);
+  return { limit, heating, sure: p.sure, clear: p.sure && (heating ? limit + slack < s.sp : limit - slack > s.sp) };
 }
+// What the tile shows is steadier than the raw forecast: each time counts
+// down a second a second and is pulled toward the new forecast a little at a
+// time (about six seconds to follow a real change), and a single "about N
+// min" only changes once the time has moved clear of the figure shown.
+let reachShown = null;
 function reachText() {
-  const r = reachEstimate();
-  if (!r || r.s === 0) return '';
-  if (r.long) return ' · more than 3 hours';
+  const s = latest, r = reachEstimate();
+  if (!r || r.s === 0 || !s) { reachShown = null; return ''; }
   if (r.limit !== undefined) {
+    reachShown = null;
     return r.heating ? (r.clear ? ` · will level off near ${r.limit.toFixed(1)} °C` : ' · may not get there at this power')
       : (r.clear ? ` · won’t go below about ${r.limit.toFixed(1)} °C` : ' · may not cool that far');
   }
-  const min = Math.round(r.s / 60);
-  return r.s < 45 ? ' · under a minute' : min < 60 ? ` · about ${min} min` : ` · about ${Math.floor(min / 60)} h ${pad2(min % 60)} min`;
+  // The three times, steadied. A forecast that never arrives counts as three hours here.
+  const want = { lo: r.lo, mid: Math.min(r.s, REACH_MOST_S), hi: Math.min(r.hi, REACH_MOST_S) };
+  const key = `${s.sp}|${s.seg}`;
+  if (!reachShown || reachShown.key !== key || s.q < reachShown.q) reachShown = Object.assign({ key, q: s.q, min: null }, want);
+  else if (s.q !== reachShown.q) {
+    for (const k of ['lo', 'mid', 'hi']) { const counted = Math.max(0, reachShown[k] - (s.q - reachShown.q)); reachShown[k] = counted + 0.15 * (want[k] - counted); }
+    reachShown.q = s.q;
+  }
+  const v = reachShown, span = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad2(m % 60)} min`;
+  // One time if the three agree to within a minute and a half or 60 %; "or more" if the slowest is
+  // out of sight; otherwise a range.
+  const kind = v.hi <= Math.max(v.lo + 90, 1.6 * v.lo) ? 'one' : v.hi > Math.max(3 * v.lo, v.lo + 1800) ? 'more' : 'range';
+  const first = kind === 'one' ? v.mid : v.lo;
+  if (v.min === null || Math.abs(first / 60 - v.min) > 0.65) v.min = Math.round(first / 60);
+  const a = Math.max(1, v.min);
+  if (kind === 'more') return ` · ${span(a)} or more`;
+  if (kind === 'range') { const b = Math.max(a + 1, Math.round(v.hi / 60)); return a < 60 && b < 60 ? ` · ${a} to ${b} min` : ` · ${span(a)} to ${span(b)}`; }
+  return first < 45 || v.min < 1 ? ' · under a minute' : ` · about ${span(a)}`;
 }
 
 function renderPower() {
@@ -3227,7 +3292,7 @@ APP.dev = { get samples() { return samples; }, get latest() { return latest; }, 
             indexErr, idxText, groupStats, diffErr, twoVz, calErrAt, get cal() { return cal; },
             get oil() { return oil; }, oilProblem, lightMatches, parseCsv, matchesFromCsv, loadMatchesText,
             get kept() { return { loaded: keptLoaded, on: !!keep.db }; },
-            piStep, fitPlant, roomNow, plantNow, plantPrior, reachEstimate, reachText };
+            piStep, fitPlant, roomNow, plantNow, plantPrior, reachEstimate, reachText, get integ() { return integSeen; } };
 
 if (demo !== null) {
   $('simSpeed').value = '60';
