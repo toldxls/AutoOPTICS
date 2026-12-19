@@ -138,7 +138,7 @@ function wrapPage(page) {
             update: (document.getElementById('updateStatus') || {}).textContent,
             stored: Object.keys(localStorage).filter(k => k.includes('update')).map(k => k + '=' + String(localStorage.getItem(k)).slice(0, 60)),
             session: Object.keys(sessionStorage).map(k => k + '=' + String(sessionStorage.getItem(k)).slice(0, 60)),
-            log: (window.__kit && __kit.logText ? __kit.logText() : '').split('\\n').slice(-6) })`);
+            log: [].concat(window.__kit && __kit.logText ? __kit.logText() : []).slice(-8) })`);
         } catch (e) { seen = 'the page did not answer: ' + e.message; }
         throw new Error(`timed out waiting for: ${expression}${last ? ' (' + last.message + ')' : ''}\n          page: ${seen}`);
       }
