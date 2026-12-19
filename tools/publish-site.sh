@@ -18,8 +18,14 @@ if ! git remote get-url "$REMOTE" >/dev/null 2>&1; then
   echo "no git remote called '$REMOTE'; see the note at the top of this script" >&2
   exit 1
 fi
-if ! git diff --quiet HEAD -- app; then
+if [ -n "$(git status --porcelain -- app)" ]; then
   echo "app/ has uncommitted changes; commit them first" >&2
+  exit 1
+fi
+# Copies of the screen install an update only if its signature checks out, so
+# never publish a page whose signature is missing or out of date.
+if [ ! -f app/index.html.sig ] || ! node tools/sign-update.mjs verify >/dev/null; then
+  echo "app/index.html.sig is missing or does not match app/index.html; tools/release.sh signs it" >&2
   exit 1
 fi
 git subtree push --prefix app "$REMOTE" gh-pages

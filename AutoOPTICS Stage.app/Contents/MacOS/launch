@@ -3,17 +3,44 @@
 #
 # Looks for app/index.html next to this .app (a checkout of the repository),
 # and otherwise uses the copy packed inside the bundle (a downloaded release).
-# If Python is available the page is served on a fixed local address, so Chrome
-# remembers the USB permission between sessions; if not, the page is opened
-# straight from disk, which works too but asks for the port each time.
+# If Python is available the page is served on a fixed local address, so the
+# browser remembers the USB permission between sessions; if not, the page is
+# opened straight from disk, which works too but asks for the port each time.
+#
+# The small local server is left running after the window closes (there is no
+# reliable way to tell when the browser window has gone). It listens on this
+# computer only and serves nothing but the screen's own folder.
 HERE="$(cd "$(dirname "$0")" && pwd)"
-PAGE_DIR="$(cd "$HERE/../../.." && pwd)/app"
-[ -f "$PAGE_DIR/index.html" ] || PAGE_DIR="$(cd "$HERE/../Resources/app" && pwd)"
-PORT=8765
-URL="http://127.0.0.1:$PORT/"
 
-if [ ! -d "/Applications/Google Chrome.app" ]; then
-  /usr/bin/osascript -e 'display alert "AutoOPTICS Stage needs Google Chrome" message "The screen talks to the board over Web Serial, which Safari does not support. Install Google Chrome and open this again."'
+alert() {
+  /usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv)' \
+    -e 'end run' "$1" "$2" >/dev/null 2>&1
+}
+notify() {
+  /usr/bin/osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+    -e 'end run' "$1" "$2" >/dev/null 2>&1
+}
+
+# ---- the screen's folder: never go on without one
+PAGE_DIR="$(cd "$HERE/../../.." 2>/dev/null && pwd)/app"
+if [ ! -f "$PAGE_DIR/index.html" ]; then
+  PAGE_DIR="$(cd "$HERE/../Resources/app" 2>/dev/null && pwd)" || PAGE_DIR=""
+fi
+if [ -z "$PAGE_DIR" ] || [ ! -f "$PAGE_DIR/index.html" ]; then
+  alert "AutoOPTICS Stage cannot find its screen" \
+    "This app has been separated from its files. Download AutoOPTICS Stage again, or put the app back in its original folder."
+  exit 1
+fi
+
+# ---- a browser that can talk to USB serial ports
+BROWSER=""
+for candidate in "/Applications/Google Chrome.app" "$HOME/Applications/Google Chrome.app" \
+                 "/Applications/Microsoft Edge.app" "$HOME/Applications/Microsoft Edge.app"; do
+  if [ -d "$candidate" ]; then BROWSER="$candidate"; break; fi
+done
+if [ -z "$BROWSER" ]; then
+  alert "AutoOPTICS Stage needs Google Chrome or Microsoft Edge" \
+    "The screen talks to the board over Web Serial, which Safari and Firefox do not support. Install Chrome or Edge and open this again."
   exit 1
 fi
 
@@ -25,15 +52,54 @@ done
 # without them, running it pops up an installer instead.
 if [ -z "$PY" ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then PY=/usr/bin/python3; fi
 
-if ! /usr/bin/curl -s -o /dev/null --max-time 1 "$URL"; then
-  if [ -n "$PY" ]; then
-    nohup "$PY" -m http.server "$PORT" --bind 127.0.0.1 --directory "$PAGE_DIR" >/dev/null 2>&1 &
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      /usr/bin/curl -s -o /dev/null --max-time 1 "$URL" && break
-      sleep 0.3
-    done
-  fi
-fi
-/usr/bin/curl -s -o /dev/null --max-time 1 "$URL" || URL="file://$PAGE_DIR/index.html"
+# ---- find or start a server that is really serving THIS copy of the screen
+answers()   { /usr/bin/curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$1/"; }
+serves_us() { /usr/bin/curl -fs --max-time 2 "http://127.0.0.1:$1/index.html" | /usr/bin/cmp -s - "$PAGE_DIR/index.html"; }
+# A server this launcher started earlier, from a folder that has since changed
+# (an older copy, a moved or re-downloaded one). Recognised by its exact
+# command line; anything else on the port is left alone.
+stale_own_server() {
+  local pid cmd
+  pid="$(/usr/sbin/lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  [ -n "$pid" ] || return 1
+  cmd="$(/bin/ps -o command= -p "$pid" 2>/dev/null)"
+  case "$cmd" in
+    *"-m http.server $1 --bind 127.0.0.1 --directory "*) echo "$pid"; return 0 ;;
+  esac
+  return 1
+}
 
-/usr/bin/open -na "Google Chrome" --args --app="$URL"
+FIRST_PORT=8765          # first choice, so the browser keeps the USB permission it was given
+URL=""
+for PORT in $FIRST_PORT 8766 8767 8768; do
+  if serves_us "$PORT"; then URL="http://127.0.0.1:$PORT/"; break; fi
+  if answers "$PORT"; then
+    OLD="$(stale_own_server "$PORT")" || OLD=""
+    [ -n "$OLD" ] || continue                    # somebody else's: try the next port
+    kill "$OLD" 2>/dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do answers "$PORT" || break; sleep 0.2; done
+    answers "$PORT" && continue
+  fi
+  [ -n "$PY" ] || break
+  nohup "$PY" -m http.server "$PORT" --bind 127.0.0.1 --directory "$PAGE_DIR" >/dev/null 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    serves_us "$PORT" && break
+    sleep 0.3
+  done
+  if serves_us "$PORT"; then URL="http://127.0.0.1:$PORT/"; break; fi
+done
+
+if [ -z "$URL" ]; then
+  # No Python, or no usable port: open the page straight from disk. The few
+  # characters that would break a file address are percent-encoded.
+  FILE="$PAGE_DIR/index.html"
+  FILE="${FILE//\%/%25}"; FILE="${FILE//\#/%23}"; FILE="${FILE//\?/%3F}"; FILE="${FILE// /%20}"
+  URL="file://$FILE"
+  if [ -n "$PY" ]; then
+    notify "AutoOPTICS Stage" "Other programs are using this screen's usual addresses, so it opened straight from disk. The browser will ask for the USB port each time."
+  fi
+elif [ "$PORT" != "$FIRST_PORT" ]; then
+  notify "AutoOPTICS Stage" "Another program is using this screen's usual address, so it opened on a different one. The browser will ask for the USB port again."
+fi
+
+/usr/bin/open -na "$BROWSER" --args --app="$URL"

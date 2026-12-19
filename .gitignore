@@ -6,3 +6,7 @@ dist/
 *.kicad_prl
 fp-info-cache
 *-backups/
+# Signing keys never belong in the repository. The real one lives in
+# ~/.autooptics/ on the release machine.
+*.pem
+*.key

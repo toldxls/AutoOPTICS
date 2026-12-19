@@ -1,3 +1,10 @@
 *.bat text eol=crlf
 *.sh text eol=lf
 *.png binary
+# The update signature is made over the exact bytes of app/index.html, and
+# running copies fetch those bytes from GitHub. Keep the page and its
+# signature the same on every computer, whatever its line-ending settings.
+app/index.html text eol=lf
+*.sig text eol=lf
+*.mjs text eol=lf
+"AutoOPTICS Stage.app/Contents/MacOS/launch" text eol=lf
