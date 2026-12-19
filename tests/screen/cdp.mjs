@@ -79,7 +79,7 @@ export async function launch() {
   // cannot see each other, each new tab empties the storage the first time it
   // loads a page; tests run one at a time.
   const FRESH = `try { if (!sessionStorage.getItem('__fresh')) { localStorage.clear(); sessionStorage.setItem('__fresh', '1'); } } catch (e) {}\n`;
-  async function newPage({ width = 1380, height = 900, dark = false, before = '' } = {}) {
+  async function newPage({ width = 1380, height = 900, dark = false, before = '', clean = true } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
@@ -98,7 +98,7 @@ export async function launch() {
     await call('Runtime.enable');
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
-    await call('Page.addScriptToEvaluateOnNewDocument', { source: FRESH + before });
+    if (clean || before) await call('Page.addScriptToEvaluateOnNewDocument', { source: (clean ? FRESH : '') + before });
 
     const page = {
       errors, call,
