@@ -2249,7 +2249,12 @@ async function fetchUpdate(found) {
 }
 function restartInto(version) {
   session.set(APPLIED_KEY, version);
-  location.reload();
+  // A short pause first: the copy just stored has to reach the place the
+  // reloaded page reads it from, and a reload straight away can get there first.
+  setTimeout(() => {
+    if (busyReason()) { updateStatus = `Version ${version} is ready. It will be used the next time the screen starts.`; renderUpdate(); return; }
+    location.reload();
+  }, 400);
 }
 function downloadFailed(found, e) {
   updateStatus = e && e.unverified
@@ -2326,15 +2331,17 @@ async function checkForUpdate(manual, atStart) {
       if (manual) {
         showUpdateDialog(found);
       } else if (prefs.update === 'auto') {
-        if (store.get(BAD_KEY) === version || session.get(APPLIED_KEY) === version) {
-          // It was tried and this older build is still what is running.
+        // tried: a restart into it was made in this window and this older build
+        // is still what is running. Never restart for it a second time.
+        const tried = session.get(APPLIED_KEY) === version;
+        if (store.get(BAD_KEY) === version || (tried && HOSTED)) {
           updateStatus = HOSTED
             ? `Version ${version} has been released, but this address is still serving ${APP.version}.`
             : `Version ${version} did not start properly when tried, so it was not installed again. Check now tries once more.`;
         } else {
           const got = downloaded();
           if (!(got && got.version === version)) await fetchUpdate(found);
-          if (atStart && quietStart()) { restartInto(version); return; }
+          if (atStart && !tried && quietStart()) { restartInto(version); return; }
           if (!HOSTED) updateStatus = `Version ${version} is ready. It will be used the next time the screen starts.`;
         }
       }

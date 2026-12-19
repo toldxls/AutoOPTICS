@@ -5,6 +5,9 @@ import { test, BUILT_IN, KEY, OTHER_KEY, sign, buildCopy, newSite } from './harn
 
 const NEW = '9.9.9';
 const STATUS = `document.getElementById('updateStatus').textContent`;
+// After a restart the screen pauses for a moment (on its own clock) before it
+// reloads, so this wait moves that clock along while it watches.
+const restarted = (p, v) => p.until(`(window.__kit && __kit.go(100), ${RUNNING(v)})`);
 const RUNNING = v => `!!window.AUTOOPTICS && AUTOOPTICS.started === true && AUTOOPTICS.version === '${v}'`;
 // Some build or other has started. Tests wait for this and then check which one,
 // so that the wrong build running shows up as a named failure, not as a time-out.
@@ -38,7 +41,7 @@ test('update: a signed release installs by itself', async t => {
   const p = await t.open({ site, kit: { granted: false } });
   const before = await state(p);
   await p.fn(async () => { await __kit.go(3100); });
-  await p.until(RUNNING(NEW));
+  await restarted(p, NEW);
   const s = await state(p);
   const notes = await p.run(`document.getElementById('updateNotes').href`);
   t.check('A it starts on the built-in version', before.version === BUILT_IN && before.tag === `v${BUILT_IN}` && before.ran.length === 0, before);
@@ -162,9 +165,29 @@ test('update: arriving from 0.3.4', async t => {
   await p.open(p.url);
   await p.until(STARTED);
   await p.fn(async () => { await __kit.go(3100); });
-  await p.until(RUNNING(NEW));
+  await restarted(p, NEW);
   const next = await state(p);
   t.check('A and a later signed release installs on top of it', next.version === NEW && next.installed === '0.3.4' && next.stored && next.stored.sig === 'string', next);
+});
+
+test('update: a restart that does not bring the new version in', async t => {
+  // As if the screen had restarted for 9.9.9 and come back up on the old copy
+  // (the stored download had not arrived in time): it must not restart again.
+  const site = newSite();
+  release(site);
+  const p = await t.open({ site, kit: { granted: false },
+    before: `try { if (!sessionStorage.getItem('__once')) { sessionStorage.setItem('__once', '1'); sessionStorage.setItem('autooptics.update.applied', '${NEW}'); } } catch (e) {}` });
+  await p.fn(async () => { await __kit.go(3100); });
+  await p.until(`${STATUS}.startsWith('Version ${NEW} is ready')`);
+  await p.fn(async () => { await __kit.go(2000); });
+  const s = await state(p);
+  t.check('A it does not restart a second time for the same version', s.version === BUILT_IN && s.ran.length === 0, s);
+  t.check('A it downloads the version and says it will be used at the next start', s.stored && s.stored.version === NEW && s.stored.sig === 'string'
+    && s.status.includes('It will be used the next time the screen starts') && s.bad === null, s);
+  await p.open(p.url);
+  await p.until(RUNNING(NEW));
+  const next = await state(p);
+  t.check('A the next start runs it', next.version === NEW && next.ran.join() === 'release', next);
 });
 
 test('update: older versions are never installed', async t => {
@@ -225,7 +248,7 @@ test('update: "Ask me first"', async t => {
   const d = await p.fn(() => ({ title: __kit.text('dlgTitle'), text: __kit.text('dlgText'), install: __kit.$('dlgInstall').disabled }));
   t.check('A "Check now" opens a box offering to install and restart', d.title === `Version ${NEW} is available` && d.text.includes(`You have version ${BUILT_IN}`) && !d.install, d);
   await p.fn(() => { __kit.click('dlgInstall'); });
-  await p.until(RUNNING(NEW));
+  await restarted(p, NEW);
   const after = await state(p);
   t.check('A saying yes installs it', after.version === NEW && after.ran.join() === 'release' && after.bar && after.bar[0] === `Updated to ${NEW}.`, after);
 });
