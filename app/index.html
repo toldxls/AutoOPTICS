@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.4.2';
+  var BUILT_IN = '0.5.0';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -276,7 +276,8 @@
   .field { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
   .field label { flex: 1; min-width: 96px; }
   .field .unit { color: var(--text2); width: 30px; white-space: nowrap; }
-  #nRef, #dndt, #nTol, #nTarget { width: 128px; }
+  #nRef, #dndt, #nTol, #nTarget, #calOil { width: 128px; }
+  #calGaBtn { width: 100%; }
   input[type=range] { flex: 1; min-width: 120px; accent-color: var(--duty); }
   details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
   details[open] summary { margin-bottom: 4px; }
@@ -513,6 +514,16 @@
       </section>
 
       <section class="card">
+        <details id="calBox">
+          <summary>Calibrate the oil sensor</summary>
+          <div class="muted small" style="margin-top:8px">Put a sealed speck of gallium where the grain sits and warm the stage slowly. The moment it melts, click the button or press G. Gallium melts at 29.7646 °C.</div>
+          <div class="field"><button id="calGaBtn" disabled>Gallium melted now</button></div>
+          <div class="field"><label for="calOil">Correction</label><input id="calOil" type="number" step="0.01" value="0"><span class="unit small">°C</span></div>
+          <div class="muted small" id="calNote" style="margin-top:6px"></div>
+        </details>
+      </section>
+
+      <section class="card">
         <details id="tuning">
           <summary>Tuning and limits</summary>
           <div class="field"><label for="kp">Kp</label><input id="kp" type="number" step="0.05" min="0" max="100" data-cmd="kp" disabled><span class="unit small">/°C</span></div>
@@ -522,6 +533,8 @@
           <div class="field"><label for="link">Link timeout</label><input id="link" type="number" step="1" min="3" max="3600" data-cmd="link" disabled><span class="unit small">s</span></div>
           <div class="field"><label for="swap">Block sensor is on</label>
             <select id="swap" disabled><option value="0">A0 (oil on A1)</option><option value="1">A1 (oil on A0)</option></select></div>
+          <div class="field" id="senseRow" hidden><label for="sense">Sensors read against</label>
+            <select id="sense" disabled><option value="0">the board’s ground</option><option value="1">their own sense wire</option></select></div>
           <div class="field"><button id="diagBtn" disabled>Check sensor wiring</button></div>
           <div class="muted small" style="margin-top:10px">These are remembered here and sent again each time the board connects. The cutoff turns the heater off if either sensor goes above it. If this screen stops talking for longer than the link timeout, the board turns the heater off.</div>
         </details>
@@ -620,7 +633,12 @@ const SOURCE = {
 };
 let prefs = Object.assign({}, PREF_DEFAULTS, readJson(PREFS_KEY) || {});
 if (prefs.update !== 'auto') prefs.update = 'notify';
-const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'];
+// The carrier board has a sense wire for the sensors' ground, and firmware
+// 0.3.1 can read against it. The stage in use is hand-wired and has no such
+// wire, so the setting is left out of the screen for now. Change this to true
+// when a carrier is in use; everything else is already in place.
+const SENSE_WIRE = false;
+const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'].concat(SENSE_WIRE ? ['sense'] : []);
 const NEED_BOARD = 'Connect to the board first.';
 
 // ---- state ------------------------------------------------------------------
@@ -739,6 +757,8 @@ function renderHint() {
 function plainRefusal(text) {
   if (/setpoint/.test(text)) return setpointLimitText();
   if (/fault active/.test(text)) return 'The heater stays off until the fault is cleared.';
+  if (/A3 is not tied/.test(text)) return 'This board has no sense wire, so the sensors stay read against the board’s ground.';
+  if (/could not test the sense wire/.test(text)) return 'Couldn’t check the sense wire. Try again.';
   if (/not in manual/.test(text)) return 'Power can only be set while the heater is in Manual.';
   if (/turn the heater off/.test(text)) return 'Turn the heater off first, then try again.';
   if (/no measurement yet/.test(text)) return 'There’s no temperature reading yet. Try again in a moment.';
@@ -811,6 +831,7 @@ function onMessage(text) {
     flashHint(plainRefusal(text));
     renderPower();
   }
+  if (/^sense wire lost/.test(text)) flashHint('The sense wire came loose, so the sensors are being read against the board’s ground again.');
   showConfig();
 }
 
@@ -850,6 +871,9 @@ function showConfig() {
   }
   $('tmax').max = cfg.hardmax;
   $('swap').value = String(cfg.swap ? 1 : 0);
+  // Only firmware that knows about the carrier's sense wire reports this.
+  $('senseRow').hidden = !SENSE_WIRE || !(cfg.sense === 0 || cfg.sense === 1);
+  $('sense').value = String(cfg.sense ? 1 : 0);
   $('spInput').max = cfg.tmax - 1;
 }
 
@@ -934,7 +958,8 @@ function onTelemetry(m) {
   }
   lastT = t;
   const mode = m.mode === 'pi' || m.mode === 'man' ? m.mode : 'off';
-  const s = { x: t + xBase, seg: segment, wall, t, oil: num(m.oil), blk: num(m.blk), ro: num(m.ro), rb: num(m.rb),
+  const oilRaw = num(m.oil), corr = onStage() ? cal.oil : 0;
+  const s = { x: t + xBase, seg: segment, wall, t, oil: oilRaw === null ? null : oilRaw + corr, oilRaw, corr, blk: num(m.blk), ro: num(m.ro), rb: num(m.rb),
               sp: num(m.sp), duty: num(m.duty) || 0, mode, fault: m.fault | 0, live: m.live | 0, trip: m.trip | 0 };
   s.n = indexAt(s.oil, oilSettings());
   if (latest && latest.mode !== s.mode) log(`Heater: ${MODE_TEXT[s.mode]}`);
@@ -1122,12 +1147,12 @@ async function connectClicked() {
 // the ones measured on the real stage (see README.md): 34 J/K, 11 K/W, 0.32 W
 // at full power.
 function makeSim() {
-  const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, link: 10,
+  const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, sense: 0, link: 10,
               integ: 0, duty: 0, man: 0, trip: 0, live: 0, tb: 22, to: 22, t: 0, open: false };
   let timer = null;
   const emit = obj => setTimeout(() => onLine(JSON.stringify(obj)), 0);
   const cfgOut = () => emit({ cfg: 1, fw: 'simulated', sp: s.sp, kp: s.kp, ki: s.ki, maxduty: s.maxduty,
-                              tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap, wdt: 0 });
+                              tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap, sense: s.sense, wdt: 0 });
   const off = () => { s.mode = 'off'; s.duty = 0; s.man = 0; s.integ = 0; };
   const noise = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.0006;
   const ohm = T => T === null ? null : +(10000 * Math.exp(3435 * (1 / (T + 273.15) - 1 / 298.15))).toFixed(1);
@@ -1186,6 +1211,11 @@ function makeSim() {
         s.swap = +arg;
         return cfgOut();
       }
+      if (cmd === 'sense') {                       // the simulated stage has the carrier's sense wire
+        if (s.mode !== 'off') return say('refused: turn the heater off before changing the sense wire setting');
+        if (arg !== '0' && arg !== '1') return say('sense needs 0 or 1');
+        s.sense = +arg; return cfgOut();
+      }
       if (!['sp', 'duty', 'kp', 'ki', 'maxduty', 'tmax', 'link'].includes(cmd)) return say('refused: unknown command');
       if (arg === undefined || !isFinite(v)) return say('refused: that command needs a number');
       if (cmd === 'sp') { if (v < 0 || v > s.tmax - 1) return say('refused: setpoint must be 0 .. cutoff - 1 C'); s.sp = v; }
@@ -1230,7 +1260,7 @@ function twoStep(btn, armedText, o) {
 function tipHolder(el) { return el.dataset.tip ? el : (el.closest('.field[data-tip]') || el); }
 function updateEnabled() {
   const on = !!link, ready = on && !!cfg;
-  for (const el of document.querySelectorAll('#modeSeg button, #spInput, #spDown, #spUp, #dutyRange, #tuning input, #swap, #diagBtn')) {
+  for (const el of document.querySelectorAll('#modeSeg button, #spInput, #spDown, #spUp, #dutyRange, #tuning input, #swap, #sense, #diagBtn')) {
     el.disabled = !ready;
     const holder = tipHolder(el);
     holder.title = on ? (holder.dataset.tip || '') : NEED_BOARD;
@@ -1363,6 +1393,7 @@ for (const el of document.querySelectorAll('input[data-cmd]')) {
   };
 }
 $('swap').onchange = e => send(`swap ${e.target.value}`);
+$('sense').onchange = e => send(`sense ${e.target.value}`);
 $('diagBtn').onclick = () => send('diag');
 $('rangeSeg').onclick = e => {
   if (e.target.dataset.range === undefined) return;
@@ -1375,10 +1406,10 @@ $('rangeSeg').onclick = e => {
 // ---- capture ----------------------------------------------------------------
 function csvText(rows) {
   const n = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : v.toFixed(d);
-  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C'];
+  const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C'];
   for (const s of rows) {
     out.push([s.wall.toISOString(), s.x.toFixed(3), s.t.toFixed(3), n(s.oil, 4), n(s.blk, 4), n(s.ro, 1), n(s.rb, 1),
-              n(s.sp, 3), n(s.duty, 4), csvCell(s.mode), s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4)].join(','));
+              n(s.sp, 3), n(s.duty, 4), csvCell(s.mode), s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4), n(s.corr || 0, 4)].join(','));
   }
   return out.join('\n') + '\n';
 }
@@ -1520,10 +1551,62 @@ function withErr(v, err, decimals) {
   return `${text}(${Math.ceil(counts - 1e-9)})`;
 }
 
+// ---- oil sensor calibration ---------------------------------------------------
+// A correction added to every oil reading from the real stage. It comes from
+// a fixed point: a sealed speck of gallium on the stage, watched through the
+// microscope, melts at 29.7646 degC, and whatever the sensor reads at that
+// moment is what it calls 29.7646 degC at the grain's position. The block
+// sensor needs none: it only steers the heater and never enters the index.
+// Kept in this browser, like the oil's numbers.
+const CAL_KEY = 'autooptics.cal.v1';
+const GALLIUM_C = 29.7646;
+let cal = { oil: 0, at: null, how: null };
+{
+  const saved = readJson(CAL_KEY);
+  if (saved && typeof saved.oil === 'number' && isFinite(saved.oil)) cal = { oil: saved.oil, at: saved.at || null, how: saved.how || null };
+}
+const onStage = () => !!link && !link.sim;
+// How far a reading may still be from the truth. Uncorrected, a 1 % NTC at
+// room temperature is 0.01 x T^2 / B = 0.26 degC. Corrected at one point, what
+// is left is how well that point was caught (taken as 0.03 degC: the melt is
+// judged by eye on a slowly warming stage) plus the sensor's 1 % slope
+// tolerance over the distance from that point. Neither averages away.
+const SENSOR_CAL_C = 0.26, CAL_POINT_C = 0.03, CAL_SLOPE = 0.01;
+function calErrAt(tC) {
+  if (!onStage() || !cal.at || tC === null || tC === undefined) return SENSOR_CAL_C;
+  return Math.hypot(CAL_POINT_C, CAL_SLOPE * (tC - GALLIUM_C));
+}
+function setCal(offset, how) {
+  cal = { oil: offset, at: offset === 0 ? null : new Date().toISOString(), how: offset === 0 ? null : how };
+  writeJson(CAL_KEY, cal);
+  renderCal();
+}
+const signed = v => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}`;
+function renderCal() {
+  const box = $('calOil');
+  if (document.activeElement !== box) box.value = +cal.oil.toFixed(4);
+  const ready = onStage() && !!latest && latest.oilRaw !== null && latest.oilRaw !== undefined && !isStale();
+  $('calGaBtn').disabled = !ready;
+  $('calGaBtn').title = ready ? 'Click the moment the gallium melts. Saves the difference from 29.7646 °C as the oil sensor’s correction. Shortcut: G.'
+    : link && link.sim ? 'This needs the real stage.' : !link ? NEED_BOARD : 'Waiting for a fresh oil temperature.';
+  const when = cal.at ? new Date(cal.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  setText($('calNote'), !cal.at ? 'No correction yet. The sensor is used as it comes, good to about ±0.26 °C.'
+    : (cal.how === 'gallium' ? `Set from gallium on ${when}.` : `Typed in on ${when}.`) + ' It is added to every oil reading from the stage.');
+}
+function calibrateOnGallium() {
+  if ($('calGaBtn').disabled) return;
+  const raw = latest.oilRaw, off = GALLIUM_C - raw;
+  if (Math.abs(off) > 2) {
+    flashHint(`The oil sensor reads ${raw.toFixed(2)} °C, too far from gallium’s 29.76 °C for this to be the melt, so nothing was changed.`);
+    return;
+  }
+  const tr = trend('oil');
+  setCal(+off.toFixed(4), 'gallium');
+  log(`Calibrated on gallium: the sensor read ${raw.toFixed(3)} °C` + (tr.word === 'steady' || tr.rate === null ? '' : ` while ${tr.word} ${Math.abs(tr.rate).toFixed(2)} °C/min`) + `, correction ${signed(off)} °C`);
+  flashHint(`Oil sensor correction set to ${signed(off)} °C.`);
+}
+
 // ---- oil index ----------------------------------------------------------------
-// How far the oil sensor may be from the true temperature: a 1 % NTC at room
-// temperature is 0.01 x T^2 / B = 0.26 degC. It does not average away.
-const SENSOR_CAL_C = 0.26;
 function oilSettings() {
   const read = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; };
   const tol = read('nTol');
@@ -1536,10 +1619,10 @@ function oilSettings() {
 //         the tolerance printed on the bottle, combined.
 // Judging the match by eye is not in either; it shows as scatter between
 // repeated matches, which the means below pick up.
-function indexErr(dndt, tErr, tol) {
+function indexErr(dndt, tErr, tol, calC) {
   const k = Math.abs(dndt);
   const rand = tErr === null || tErr === undefined || !isFinite(tErr) ? null : k * tErr;
-  return { rand, abs: Math.hypot(rand || 0, k * SENSOR_CAL_C, tol || 0) };
+  return { rand, abs: Math.hypot(rand || 0, k * (typeof calC === 'number' ? calC : SENSOR_CAL_C), tol || 0) };
 }
 // An index with its uncertainty, to as many decimals (five at most) as leave
 // one digit in the brackets: 1.7012(3), or 0.00890(2) for a small one.
@@ -1560,7 +1643,7 @@ function renderIndex() {
   const o = oilSettings(), t = latest ? latest.oil : null;
   const n = indexAt(t, o);
   const tErr = latest ? latest.eo : null;
-  const text = n === null ? '–' : idxText(n, indexErr(o.dndt, tErr, o.nTol).abs);
+  const text = n === null ? '–' : idxText(n, indexErr(o.dndt, tErr, o.nTol, calErrAt(t)).abs);
   putErr($('nNow'), text);
   putErr($('oilIdx'), text);
   $('oilIdxRow').hidden = n === null;
@@ -2013,7 +2096,8 @@ function recordMatch() {
   if (!matchReady()) return;
   const s = latest;
   const o = oilSettings(), n = indexAt(s.oil, o), tr = trend('oil');
-  const e = n === null ? { rand: null, abs: null } : indexErr(o.dndt, s.eo, o.nTol);
+  const calC = calErrAt(s.oil);
+  const e = n === null ? { rand: null, abs: null } : indexErr(o.dndt, s.eo, o.nTol, calC);
   const m = {
     id: ++matchSeq,
     time: new Date().toISOString(),
@@ -2021,7 +2105,7 @@ function recordMatch() {
     oil: s.oil, oilErr: s.eo, blk: s.blk, sp: s.mode === 'pi' ? s.sp : null,
     n, nErr: e.abs, nRand: e.rand,
     approach: tr.word, rate: tr.rate,
-    nRef: o.nRef, tRef: o.tRef, dndt: o.dndt, nTol: n === null ? null : o.nTol,
+    nRef: o.nRef, tRef: o.tRef, dndt: o.dndt, nTol: n === null ? null : o.nTol, calC, corr: s.corr || 0,
     x: s.x, plot: plotKey(), sim: !!link.sim,
   };
   matches.push(m);
@@ -2067,12 +2151,13 @@ function groupStats(dir, list) {
   const dndt = list.reduce((a, m) => a + (typeof m.dndt === 'number' ? m.dndt : 0), 0) / k;
   const tol = Math.max(...list.map(m => typeof m.nTol === 'number' ? m.nTol : 0));
   const oils = new Set(list.map(m => `${m.nRef}/${m.tRef}/${m.dndt}`));
-  return { dir: dir || 'n', mean, k, rand, dndt, tol, oil: oils.size === 1 ? [...oils][0] : null,
-           abs: Math.hypot(rand, Math.abs(dndt) * SENSOR_CAL_C, tol) };
+  const calC = Math.max(...list.map(m => typeof m.calC === 'number' ? m.calC : SENSOR_CAL_C));
+  return { dir: dir || 'n', mean, k, rand, dndt, tol, calC, oil: oils.size === 1 ? [...oils][0] : null,
+           abs: Math.hypot(rand, Math.abs(dndt) * calC, tol) };
 }
 function diffErr(a, b) {
   const sameOil = a.oil !== null && a.oil === b.oil;
-  return Math.hypot(a.rand, b.rand, (a.dndt - b.dndt) * SENSOR_CAL_C, sameOil ? 0 : a.tol, sameOil ? 0 : b.tol);
+  return Math.hypot(a.rand, b.rand, (a.dndt - b.dndt) * Math.max(a.calC, b.calC), sameOil ? 0 : a.tol, sameOil ? 0 : b.tol);
 }
 // 2V about Z from the three principal indices, in degrees.
 function twoVz(al, be, ga) {
@@ -2159,6 +2244,7 @@ function renderMatchHint() {
     : 'Press M the moment the grain’s outline disappears.');
 }
 function renderMatches(force) {
+  renderCal();
   const ready = matchReady();
   $('matchBtn').disabled = !ready;
   $('matchBtn').title = ready ? 'Click the moment the grain’s outline disappears. Saves the oil temperature and index. Shortcut: M.'
@@ -2206,15 +2292,23 @@ function renderMatches(force) {
 }
 function matchesCsv() {
   const f = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '' : (+v).toFixed(d);
-  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance'];
+  const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance,oil_correction_C'];
   for (const m of matches) {
     out.push([m.id, csvCell(m.time), csvCell(m.grain), csvCell(m.dir), csvCell(m.wave), f(m.oil, 4), f(m.oilErr, 4), f(m.n, 6), f(m.nErr, 6),
               csvCell(m.approach), f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), f(m.dndt, 6), csvCell(m.note),
-              m.sim ? 'simulator' : 'stage', f(m.nRand, 6), f(m.nTol, 5)].join(','));
+              m.sim ? 'simulator' : 'stage', f(m.nRand, 6), f(m.nTol, 5), f(m.corr || 0, 4)].join(','));
   }
   return out.join('\n') + '\n';
 }
 $('matchBtn').onclick = recordMatch;
+$('calGaBtn').onclick = calibrateOnGallium;
+$('calOil').addEventListener('change', e => {
+  const v = parseFloat(e.target.value);
+  if (!isFinite(v) || Math.abs(v) > 2) { flashHint('The correction has to be a number between −2 and 2 °C.'); e.target.value = +cal.oil.toFixed(4); return; }
+  setCal(+v.toFixed(4), 'typed');
+  log(v === 0 ? 'Oil sensor correction removed' : `Oil sensor correction typed in: ${signed(v)} °C`);
+});
+$('calBox').addEventListener('toggle', renderCal);
 $('matchCard').addEventListener('focusin', renderMatchHint);
 $('matchCard').addEventListener('focusout', renderMatchHint);
 document.addEventListener('keydown', e => {
@@ -2222,6 +2316,9 @@ document.addEventListener('keydown', e => {
   const typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
   // Enter finishes a field in the Matches box, so that M is a shortcut again.
   if (e.key === 'Enter' && t && t.tagName === 'INPUT' && $('matchCard').contains(t)) { t.blur(); return; }
+  // G is the gallium melt, but only while the calibration box is open.
+  if ((e.key === 'g' || e.key === 'G') && $('calBox').open && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing
+      && !$('viewStage').hidden && !$('updateDialog').open) { e.preventDefault(); calibrateOnGallium(); return; }
   if (e.key !== 'm' && e.key !== 'M') return;
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing) return;     // a held key is one match, not thirty
   if ($('viewStage').hidden || $('updateDialog').open || $('matchBtn').disabled) return;
@@ -2241,7 +2338,7 @@ $('matchFillBtn').onclick = () => {
   for (const m of matches) {
     if ((m.n !== null && m.n !== undefined) || num(m.oil) === null) continue;
     m.n = indexAt(m.oil, o);
-    const e = indexErr(o.dndt, num(m.oilErr), o.nTol);
+    const e = indexErr(o.dndt, num(m.oilErr), o.nTol, m.calC);
     m.nErr = e.abs; m.nRand = e.rand;
     m.nRef = o.nRef; m.tRef = o.tRef; m.dndt = o.dndt; m.nTol = o.nTol;
   }
@@ -2527,6 +2624,8 @@ const TIPS = [
   ['#nErr', 'The number in brackets is how uncertain the last digit is.'],
   ['#nTol', 'The tolerance printed on the bottle, such as ±0.0002. It is included in the index uncertainty.', 'row'],
   ['#nTarget', 'The index you want. Shows the oil temperature needed to reach it.', 'row'],
+  ['#calBox summary', 'Correct the oil sensor against the melting point of gallium.'],
+  ['#calOil', 'Added to every oil reading from the stage. Type 0 to remove it.', 'row'],
   ['#tuning summary', 'Settings kept on the board. Change with care.'],
   ['#kp', 'How hard the heater reacts when the block is off target. Higher is faster but can overshoot.', 'row'],
   ['#ki', 'How quickly a small lasting error is removed. Too high causes overshoot.', 'row'],
@@ -2534,6 +2633,7 @@ const TIPS = [
   ['#tmax', 'The heater turns off if either sensor goes above this.', 'row'],
   ['#link', 'The heater turns off if this screen stops talking to the board for this long.', 'row'],
   ['#swap', 'Which input the block sensor is wired to.', 'row'],
+  ['#sense', 'Read each sensor against its own return wire, which cancels voltage drops in the ground wiring. Needs the carrier board.', 'row'],
   ['#diagBtn', 'Measure the sensor wiring and say what looks wrong. The heater must be off.'],
   ['#log', 'Notes from the board and from this screen. Newest first.'],
   ['#prefTheme', 'Light or dark colours.', 'row'],
@@ -2600,7 +2700,7 @@ if (HOSTED) {
 APP.dev = { get samples() { return samples; }, get latest() { return latest; }, get cfg() { return cfg; },
             get prefs() { return prefs; }, get link() { return link; }, get matches() { return matches; },
             csvText, csvCell, measErr, withErr, trend, sigma, axisTime, checkForUpdate, matchesCsv, renderAll,
-            indexErr, idxText, groupStats, diffErr, twoVz };
+            indexErr, idxText, groupStats, diffErr, twoVz, calErrAt, get cal() { return cal; } };
 
 // index.html?demo starts the simulator straight away; ?demo=hold also starts a hold at 25 °C.
 const demo = new URLSearchParams(location.search).get('demo');

@@ -55,7 +55,7 @@
     knobs: { silent: false, ignoreGet: 0, deaf: false, holdSp: false, forceLive: 0 },
     s: null,
     reset() {
-      this.s = { t: 100, mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, hardmax: 60, link: 10, swap: 0,
+      this.s = { t: 100, mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, hardmax: 60, link: 10, swap: 0, sense: 0,
                  integ: 0, duty: 0, man: 0, live: 0, trip: 0, tb: 23, to: 22.6, lastCmd: 100 };
     },
     emit(obj) {
@@ -66,7 +66,7 @@
     cfg() {
       const s = this.s;
       this.emit({ cfg: 1, fw: '0.9.9-test', sp: s.sp, kp: s.kp, ki: s.ki, maxduty: s.maxduty, tmax: s.tmax, hardmax: s.hardmax,
-                  link: s.link, swap: s.swap, wdt: this.knobs.wdt ? 1 : 0 });
+                  link: s.link, swap: s.swap, ...(this.knobs.oldFirmware ? {} : { sense: s.sense }), wdt: this.knobs.wdt ? 1 : 0 });
     },
     off() { const s = this.s; s.mode = 'off'; s.duty = 0; s.man = 0; s.integ = 0; },
     receive(text) {
@@ -81,7 +81,7 @@
       const s = this.s, say = msg => this.emit({ msg });
       const [cmd, arg] = line.split(/\s+/);
       const v = Number(arg);
-      const known = ['ping', 'off', 'get', 'clear', 'diag', 'mode', 'swap', 'sp', 'duty', 'kp', 'ki', 'maxduty', 'tmax', 'link'];
+      const known = ['ping', 'off', 'get', 'clear', 'diag', 'mode', 'swap', 'sense', 'sp', 'duty', 'kp', 'ki', 'maxduty', 'tmax', 'link'];
       if (known.includes(cmd)) s.lastCmd = s.t;              // only real commands feed the link watchdog
       if (cmd === 'ping') return;
       if (cmd === 'off') { this.off(); return say('heater off'); }
@@ -103,6 +103,13 @@
         if (s.mode !== 'off') return say('refused: turn the heater off before swapping channels');
         if (arg !== '0' && arg !== '1') return say('swap needs 0 or 1');
         s.swap = +arg; return this.cfg();
+      }
+      if (cmd === 'sense') {
+        if (this.knobs.oldFirmware) return say('refused: unknown command');
+        if (s.mode !== 'off') return say('refused: turn the heater off before changing the sense wire setting');
+        if (arg !== '0' && arg !== '1') return say('sense needs 0 or 1');
+        if (arg === '1' && this.knobs.noSenseWire) return say('refused: A3 is not tied to the sensor ground, so the sense wire cannot be used');
+        s.sense = +arg; return this.cfg();
       }
       if (!['sp', 'duty', 'kp', 'ki', 'maxduty', 'tmax', 'link'].includes(cmd)) return say('refused: unknown command');
       if (arg === undefined || !isFinite(v)) return say('refused: that command needs a number');
@@ -128,6 +135,7 @@
       s.to += ((22 + 0.6 * (s.tb - 22)) - s.to) / 20;
       const wob = 0.0004 * Math.sin(s.t * 1.7);
       let blk = +(s.tb + wob).toFixed(4), oil = +(s.to - wob).toFixed(4);
+      if (typeof this.knobs.fixOil === 'number') oil = +(this.knobs.fixOil - wob).toFixed(4);   // hold the oil sensor's reading where a test wants it
       if (this.knobs.nullOil) oil = null;
       if (this.knobs.nullBlk) blk = null;
       s.live = this.knobs.forceLive | (oil === null ? 1 : 0) | (blk === null ? 2 : 0)
@@ -151,6 +159,8 @@
   board.reset();
   board.knobs.ignoreGet = +opt.ignoreGet || 0;
   board.knobs.wdt = opt.wdt ? 1 : 0;
+  board.knobs.oldFirmware = !!opt.oldFirmware;      // firmware from before the sense wire: no "sense" in its settings
+  board.knobs.noSenseWire = !!opt.noSenseWire;      // a board without the carrier's sense wire
   window.setInterval(() => board.tick(), 1000);
 
   // ---- pretend Web Serial ---------------------------------------------------------

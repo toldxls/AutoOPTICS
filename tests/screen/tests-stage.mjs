@@ -663,6 +663,120 @@ test('matches', async t => {
   t.check('21 the table gives the approach in the same plain words as the tile', k3.approach.every(a => /^(steady|warming \d\.\d\d °C\/min|cooling \d\.\d\d °C\/min)$/.test(a)), k3.approach);
 });
 
+test('calibrating the oil sensor on gallium', async t => {
+  const p = await t.open({ kit: { granted: true } });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, K = __kit.board.knobs;
+    const tile = () => __kit.text('oilVal');
+    __kit.type('nRef', '1.7'); __kit.type('tRef', '25'); __kit.type('dndt', '-0.00068'); __kit.$('dndt').blur();
+    K.fixOil = 29.64;                                     // the sensor reads 0.1246 low at the melt
+    await __kit.go(70000);
+    out.start = { btn: __kit.$('calGaBtn').disabled, note: __kit.text('calNote'), box: __kit.$('calOil').value, tile: tile(), index: __kit.text('nNow'), open: __kit.$('calBox').open };
+    out.before = D.latest.oil;
+    await __kit.go(100);
+    return out;
+  });
+  await p.key('g');                                       // the box is shut: G does nothing
+  const shut = await p.fn(async () => { await __kit.go(200); return { corr: AUTOOPTICS.dev.cal.oil }; });
+  await p.fn(() => { __kit.$('calBox').open = true; });
+  await p.key('g');
+  const g = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, K = __kit.board.knobs;
+    await __kit.go(100);
+    out.corr = D.cal.oil; out.how = D.cal.how; out.hint = __kit.text('hint'); out.log = __kit.logText().filter(l => /gallium/i.test(l));
+    out.stored = JSON.parse(localStorage.getItem('autooptics.cal.v1'));
+    await __kit.go(70000);
+    out.after = { oil: D.latest.oil, raw: D.latest.oilRaw, tile: __kit.text('oilVal'), index: __kit.text('nNow'), note: __kit.text('calNote'), box: __kit.$('calOil').value };
+    out.calErr = [D.calErrAt(29.7646), D.calErrAt(24.7646)];
+    out.csv = D.csvText(D.samples.slice(-1)).split('\n')[1].split(',').pop();
+    __kit.click('matchBtn'); await __kit.go(100);
+    out.match = { corr: D.matches[0].corr, calC: D.matches[0].calC, cell: document.querySelector('#matchBody tr td:nth-child(7)').textContent };
+    // Far from the melt: refused.
+    K.fixOil = 24.2; await __kit.go(5000);
+    __kit.click('calGaBtn'); await __kit.go(100);
+    out.far = { corr: D.cal.oil, hint: __kit.text('hint') };
+    // Typed in by hand, then removed.
+    __kit.change('calOil', '0.2'); await __kit.go(100);
+    out.typed = { corr: D.cal.oil, how: D.cal.how, note: __kit.text('calNote') };
+    __kit.change('calOil', '5'); await __kit.go(100);
+    out.tooBig = { corr: D.cal.oil, box: __kit.$('calOil').value };
+    __kit.change('calOil', '0'); await __kit.go(3000);
+    out.removed = { corr: D.cal.oil, at: D.cal.at, note: __kit.text('calNote'), oil: D.latest.oil, raw: D.latest.oilRaw, calErr: D.calErrAt(25) };
+    return out;
+  });
+  t.check('B the box starts shut, with no correction: "No correction yet. The sensor is used as it comes, good to about ±0.26 °C."',
+    !s.start.open && !s.start.btn && s.start.box === '0' && s.start.note === 'No correction yet. The sensor is used as it comes, good to about ±0.26 °C.' && /^29\.64\(\d\)$/.test(s.start.tile), s.start);
+  t.check('B G does nothing while the box is shut', shut.corr === 0, shut);
+  t.check('B with the box open, G at the melt stores 29.7646 minus the reading', Math.abs(g.corr - 0.1246) < 0.001 && g.how === 'gallium' && Math.abs(g.stored.oil - g.corr) < 1e-9, [g.corr, g.stored]);
+  t.check('B it says so: "Oil sensor correction set to +0.12 °C." and logs the reading it was taken from', g.hint === 'Oil sensor correction set to +0.12 °C.' && g.log.length === 1 && /sensor read 29\.6\d\d °C/.test(g.log[0]), [g.hint, g.log]);
+  t.check('B from then on every oil reading has the correction added, and the raw reading is kept', Math.abs(g.after.oil - 29.7646) < 0.002 && Math.abs(g.after.raw - 29.64) < 0.002 && /^29\.76\(\d\)$/.test(g.after.tile), g.after);
+  t.check('B the note says where it came from, and the box shows it', /^Set from gallium on .+\. It is added to every oil reading from the stage\.$/.test(g.after.note) && g.after.box === '0.1246', g.after);
+  t.check('B a corrected sensor is taken as good to 0.03 °C at the melt and 0.06 °C five degrees away', Math.abs(g.calErr[0] - 0.03) < 1e-9 && Math.abs(g.calErr[1] - Math.hypot(0.03, 0.05)) < 1e-9, g.calErr);
+  t.check('B so the index is quoted to the fifth decimal near the melt, where it was to the fourth before', /^1\.69\d{2}\(\d\)$/.test(s.start.index) && /^1\.69\d{3}\(\d\)$/.test(g.after.index), [s.start.index, g.after.index]);
+  t.check('B readings and matches both record the correction in use', g.csv === '0.1246' && Math.abs(g.match.corr - 0.1246) < 1e-9 && Math.abs(g.match.calC - 0.03) < 0.001 && /^1\.69\d{3}\(\d\)$/.test(g.match.cell), [g.csv, g.match]);
+  t.check('B far from 29.76 °C it is refused and nothing changes', Math.abs(g.far.corr - 0.1246) < 0.001 && /^The oil sensor reads 24\.\d\d °C, too far from gallium’s 29\.76 °C for this to be the melt, so nothing was changed\.$/.test(g.far.hint), g.far);
+  t.check('B a correction can be typed in, within ±2 °C', g.typed.corr === 0.2 && g.typed.how === 'typed' && /^Typed in on /.test(g.typed.note) && g.tooBig.corr === 0.2 && g.tooBig.box === '0.2', [g.typed, g.tooBig]);
+  t.check('B typing 0 removes it: readings are raw again and the sensor is back to ±0.26 °C', g.removed.corr === 0 && g.removed.at === null && g.removed.oil === g.removed.raw && g.removed.calErr === 0.26 && /^No correction yet/.test(g.removed.note), g.removed);
+
+  // The simulator has no sensor to correct.
+  const q = await t.open({ kit: { granted: false }, before: `try { localStorage.setItem('autooptics.cal.v1', '{"oil":0.5,"at":"2026-12-19T00:00:00.000Z","how":"gallium"}'); } catch (e) {}` });
+  const sim = await q.fn(async () => {
+    const D = AUTOOPTICS.dev;
+    await __kit.go(300); __kit.click('simBtn'); await __kit.go(5000);
+    __kit.$('calBox').open = true; await __kit.go(1100);
+    return { btn: __kit.$('calGaBtn').disabled, tip: __kit.$('calGaBtn').title, oil: D.latest.oil, raw: D.latest.oilRaw, corr: D.latest.corr, calErr: D.calErrAt(25), box: __kit.$('calOil').value };
+  });
+  t.check('B in the simulator the stored correction is left alone and not applied, and the button is off', sim.btn && sim.tip === 'This needs the real stage.' && sim.oil === sim.raw && sim.corr === 0 && sim.calErr === 0.26 && sim.box === '0.5', sim);
+});
+
+test('the sense wire setting', async t => {
+  // Left out of the screen for now: the stage in use has no sense wire.
+  const off = await t.open({ kit: { granted: true } });
+  const d = await off.fn(async () => {
+    localStorage.setItem('autooptics.tuning.v1', '{"sense":1}');
+    await __kit.go(3000); document.querySelector('#tuning').open = true;
+    return { shown: __kit.shown('senseRow'), sent: __kit.board.rx.map(r => r.line).filter(l => /^sense/.test(l)), cfg: AUTOOPTICS.dev.cfg.sense };
+  });
+  t.check('C as released the setting is not shown, and nothing is ever sent for it, even with firmware that has it', !d.shown && d.sent.length === 0 && d.cfg === 0, d);
+
+  // The rest is the screen with the setting switched on, as it will be with a carrier.
+  const old = await t.open({ copy: { senseWire: true }, kit: { granted: true, oldFirmware: true } });
+  const o = await old.fn(async () => { await __kit.go(3000); document.querySelector('#tuning').open = true; return { shown: __kit.shown('senseRow'), sent: __kit.board.rx.map(r => r.line).filter(l => /^sense/.test(l)) }; });
+  t.check('C firmware that does not know about the sense wire: the setting is not shown and nothing is sent', !o.shown && o.sent.length === 0, o);
+
+  const p = await t.open({ copy: { senseWire: true }, kit: { granted: true } });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    await __kit.go(3000); document.querySelector('#tuning').open = true;
+    out.start = { shown: __kit.shown('senseRow'), value: __kit.$('sense').value, tip: __kit.$('sense').closest('.field').title };
+    __kit.change('sense', '1'); await __kit.go(1500);
+    out.on = { sent: __kit.board.rx.map(r => r.line).filter(l => /^sense/.test(l)), cfg: D.cfg.sense, value: __kit.$('sense').value,
+               saved: JSON.parse(localStorage.getItem('autooptics.tuning.v1') || '{}').sense };
+    __kit.click('powerBtn'); await __kit.go(2500);
+    __kit.change('sense', '0'); await __kit.go(1500);
+    out.heating = { hint: __kit.text('hint'), value: __kit.$('sense').value, cfg: D.cfg.sense };
+    __kit.click('powerBtn'); await __kit.go(2500);
+    __kit.board.emit({ msg: 'sense wire lost: A3 is no longer tied to the sensor ground, so the sensors are read against the board ground again' });
+    __kit.board.s.sense = 0; __kit.board.cfg(); await __kit.go(300);
+    out.lost = { hint: __kit.text('hint'), value: __kit.$('sense').value };
+    return out;
+  });
+  t.check('C firmware that does: the setting appears under Tuning and limits, set to the board’s ground', s.start.shown && s.start.value === '0' && /return wire/.test(s.start.tip), s.start);
+  t.check('C choosing the sense wire sends "sense 1", shows what the board reports, and is remembered', s.on.sent.join() === 'sense 1' && s.on.cfg === 1 && s.on.value === '1' && s.on.saved === 1, s.on);
+  t.check('C while heating it is refused in plain words and the box goes back', s.heating.hint === 'Turn the heater off first, then try again.' && s.heating.value === '1' && s.heating.cfg === 1, s.heating);
+  t.check('C if the wire comes loose the screen says so and shows the board’s ground again',
+    s.lost.hint === 'The sense wire came loose, so the sensors are being read against the board’s ground again.' && s.lost.value === '0', s.lost);
+
+  const q = await t.open({ copy: { senseWire: true }, kit: { granted: true, noSenseWire: true } });
+  const n = await q.fn(async () => {
+    await __kit.go(3000); document.querySelector('#tuning').open = true;
+    __kit.change('sense', '1'); await __kit.go(1500);
+    return { hint: __kit.text('hint'), value: __kit.$('sense').value };
+  });
+  t.check('C on a board without the wire: "This board has no sense wire, so the sensors stay read against the board’s ground."',
+    n.hint === 'This board has no sense wire, so the sensors stay read against the board’s ground.' && n.value === '0', n);
+});
+
 test('match summary and saving', async t => {
   const mk = (id, grain, dir, n, extra) => Object.assign({ id, time: '2026-01-02T03:04:05.000Z', grain, dir, wave: '589', note: '', oil: 24.5, oilErr: 0.01, blk: 25, sp: 25,
     n, nErr: n === null ? null : 0.00001, approach: 'warming', rate: 0.05, nRef: 1.7, tRef: 25, dndt: -0.00068, x: 10, plot: 'old' }, extra || {});
@@ -706,7 +820,7 @@ test('match summary and saving', async t => {
   t.check('17 CSV cells: text starting with = + - @ tab or CR gets a leading apostrophe; commas and quotes are quoted',
     JSON.stringify(s.cells) === JSON.stringify(["'=1+1", "'+1", "'-1", "'@a", "'\tx", "\"'\rx\"", 'plain', '"a,b"', '"say ""x"""', '', '', '5', 'man']), s.cells);
   const row = s.csv.find(l => l.startsWith('11,'));
-  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.000680,"said ""hi"", twice",stage,,`, row);
+  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.000680,"said ""hi"", twice",stage,,,0.0000`, row);
   t.check('17 the saved file is that text, named autooptics_matches_…csv', s.saved && /^autooptics_matches_\d{8}_\d{6}\.csv$/.test(s.saved.name) && s.saved.text === s.csv.join('\n'), s.saved && s.saved.name);
   t.check('7 the first click on "Clear matches" only arms it, even right after loading', s.afterOne.left === 12 && s.afterOne.label === 'Click again to clear', s.afterOne);
   t.check('7 left alone for 4 s it goes back to "Clear matches"', s.lapsed.left === 12 && s.lapsed.label === 'Clear matches', s.lapsed);
@@ -843,7 +957,7 @@ test('recording and deleting readings', async t => {
   t.check('8 starting the simulator while recording is refused, with a hint', s.simRefused.status === 'Not connected' && /^Stop the recording first/.test(s.simRefused.hint) && s.simRefused.kept, s.simRefused);
   t.check('8 connecting the board over a simulator recording is refused too', s.boardRefused.status === 'Not connected' && /^Stop the recording first/.test(s.boardRefused.hint) && s.boardRefused.opens === 0, s.boardRefused);
   t.check('8 stopping saves the 20 recorded readings as CSV', s.saved && /^autooptics_\d{8}_\d{6}\.csv$/.test(s.saved.name) && s.saved.lines.length === 21
-    && s.saved.lines[0] === 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C' && /,off,0,/.test(s.saved.lines[1]), s.saved && s.saved.lines.slice(0, 2));
+    && s.saved.lines[0] === 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C' && /,off,0,/.test(s.saved.lines[1]), s.saved && s.saved.lines.slice(0, 2));
   t.check('8 simulator readings are cleared automatically when the real board connects', /^Connected/.test(s.board.status) && s.board.n <= 4 && s.board.x0 === 0 && !/simulator/.test(s.board.buf) && /simulator/.test(s.recording.buf), s.board);
   t.check('8 "Delete readings" needs two clicks', s.del1.n > 0 && s.del1.label === 'Click again to delete' && s.del2.n === 0 && s.del2.label === 'Delete readings' && s.del2.empty, [s.del1, s.del2]);
   t.check('8 after deleting, new readings start a fresh plot at zero', s.refilled.n >= 2 && s.refilled.x0 === 0, s.refilled);
@@ -918,7 +1032,7 @@ test('numbers', async t => {
   t.check('16 axis labels: 5:00 under an hour; 1h05, 0h55, 1h05:30, 10h00 once the axis passes an hour', s.axis.join() === '5:00,1:05,1h05,0h55,1h05:30,10h00', s.axis);
   t.check('16 on the plot, every label switches to the 1h05 form once any tick is past an hour', s.ticks5.length >= 3 && s.ticks5.every(x => /^1h\d\d$/.test(x))
     && s.ticksAll.length >= 3 && s.ticksAll.every(x => /^\dh\d\d$/.test(x)) && s.ticksAll.some(x => x.startsWith('0h')), [s.ticks5, s.ticksAll]);
-  t.check('22 CSV column names are unchanged (still "duty")', s.csv[0] === 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C', s.csv[0]);
+  t.check('22 CSV column names are unchanged (still "duty")', s.csv[0] === 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C', s.csv[0]);
   t.check('23 the heater-power plot is about 90 px tall', s.chartH[0] === 320 && s.chartH[1] === 90, s.chartH);
 });
 

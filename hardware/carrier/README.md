@@ -6,10 +6,11 @@ build.
 
 ![The carrier board](carrier_render.png)
 
-This is revision B. It's laid out and passes KiCad's design-rule check with no
+This is revision C. It's laid out and passes KiCad's design-rule check with no
 errors (there are five warnings, all for terminal-block outlines that reach the
 board edge on purpose). It hasn't been ordered, built or tested yet, so "Before
-ordering" below is worth reading first.
+ordering" below is worth reading first. "What changed in revision C", near the
+end, says how it differs from revision B.
 
 ## Files
 
@@ -40,8 +41,14 @@ There's no drawn schematic. The connection list in this file and the nets in
   standoffs, and the Feather is screwed to four standoffs. The two breakouts
   are held by their soldered pins, so nothing is screwed through them.
 - Carries the sensor network that was hand-wired before: the 100 Ω and 10 µF
-  excitation filter, the 100 kΩ 0.1 % divider resistors, and the Ref− to ground
-  connection. The board house fits all of it.
+  excitation filter and the 100 kΩ 0.1 % divider resistors. The board house
+  fits all of it.
+- Gives the sensors a ground of their own, with a sense wire back to the ADC,
+  so that the readings don't depend on what else is flowing in the board's
+  ground.
+- Puts a 1 kΩ resistor and a small capacitor between each sensor lead and the
+  ADC, which protects the inputs when the bare leads are handled and keeps
+  radio pickup out of the readings.
 - Gives each NTC, the supply and the gate signal a labelled screw terminal.
 - Adds what the first build lacked: a measured heater current, a place for a
   hardware thermal cutoff, and a fuse.
@@ -63,10 +70,11 @@ There's no drawn schematic. The connection list in this file and the nets in
 > `ANALOG PINS THIS EDGE`, which is the row nearer the NTC terminals; the names
 > printed on the breakout should match the names printed beside each socket.
 > If it does go in the wrong way round, the breakout's 3.3 V pin lands on the
-> Ref− contact. The carrier joins that contact to ground through 1 kΩ, so all
-> that flows is 3 mA and nothing is damaged, but the readings are meaningless
-> and can still look plausible. That's why the first power-up check at the end
-> of this file comes before the heater supply is switched on.
+> Ref− contact and its ground pin on the A3 contact. The carrier joins each of
+> those to the sensors' ground through 1 kΩ, so a milliamp or three flows and
+> nothing is damaged, but the readings are meaningless and can still look
+> plausible. That's why the first power-up check at the end of this file comes
+> before the heater supply is switched on.
 
 ### NTC leads
 
@@ -87,11 +95,19 @@ decides two things:
 ## Circuit
 
 ```
-ADC 3.3V pin --[100 Ω]--+-- Ref+ pin    (10 µF from this node to GND)
-                        +--[100 kΩ 0.1%]-- A0 pin -- NTC BLOCK terminal -- GND
-                        +--[100 kΩ 0.1%]-- A1 pin -- NTC OIL terminal ---- GND
-Ref- pin --[1 kΩ]-- GND   (100 nF from the pin to GND)
-A0 and A1 pins: 100 nF each to GND.   A2 and A3 pins: spare, each on a test pad
+ADC 3.3V pin --[100 Ω]--+-- Ref+ pin          (10 µF from this node to GND)
+                        |
+                        +--[100 kΩ 0.1%]--+--[1 kΩ]-- A0 pin --+
+                        |                 |                    [10 nF]
+                        |          NTC BLOCK terminal          |
+                        |                 |                    |
+                        +--[100 kΩ 0.1%]--+--[1 kΩ]-- A1 pin --[10 nF]--+-- A3 pin --[1 kΩ]-- SGND
+                        |                 |
+                        |           NTC OIL terminal           Ref- pin --[1 kΩ]-- SGND
+                        |                 |
+                        +--[100 nF]-- Ref- pin         both sensors' other wires -- SGND
+
+SGND -- one link -- GND, beside the ADC's ground pin          A2 pin: spare, on a test pad
 
 SUPPLY + --[fuse]--[current monitor shunt]--[THERMAL CUTOFF terminals]-- driver V+
 SUPPLY - ------------------------------------------------------------- driver GND
@@ -100,12 +116,46 @@ GATE terminal --[330 Ω]-- driver signal     (100 kΩ from GATE to GND)
 I²C: current monitor at 0x41 (the ADC uses 0x40)
 ```
 
-Sensor ground (the ADC's GND pin) and power ground (supply −) join at one
-point on the board, a net tie between the two ground pours on the back.
+There are three grounds on the board, and each meets the next at exactly one
+place. Power ground (supply −) joins the board's ground through a link between
+the two pours on the back, as before. The sensors' ground, SGND, is a track of
+its own on the top of the board; it joins the board's ground through a second
+link close to the ADC's ground pin, and nowhere else.
 
-The 1 kΩ on Ref− is there only for the turned-round case described above. The
-reference input draws about 10 nA (datasheet figure, not measured here), so in
-normal use it shifts Ref− by about 10 µV, which is about 0.0001 °C and constant.
+### The sense wire
+
+Each NTC's second wire goes to SGND, and SGND is wired back to the ADC's A3
+input. That lets the ADC measure each sensor between its own two wires (A0
+against A3, and A1 against A3) and take its reference between Ref+ and the same
+point. Any voltage between the sensors' ground and the ADC's own ground, from
+heater current, the I²C lines or an earth loop through the USB cable, is then
+common to both sides of the measurement and drops out. The only current in
+SGND is the sensors' own, about 30 µA each.
+
+Reading the sensors this way is a firmware setting that arrives in firmware
+0.3.1. The board doesn't depend on it. Older firmware reads A0 and A1 against
+the ADC's ground, and because SGND is linked to that ground the readings come
+out the same as on revision B.
+
+### The input resistors and capacitors
+
+A 1 kΩ resistor stands between each sensor terminal and its ADC pin, and
+another between SGND and A3. The ADC's inputs draw a few nanoamps, so each
+resistor shifts its pin by a few microvolts, which is under a thousandth of a
+degree and constant. What they buy is protection: the NTC leads are bare, and if one takes
+a static discharge from a finger, the resistor limits what reaches the ADC.
+
+On the ADC's side of those resistors, a 10 nF capacitor sits straight across
+each pair of inputs being measured (A0 to A3, A1 to A3). With the resistors
+they form a filter that keeps radio pickup on the leads out of the conversion.
+They're C0G parts, a kind of ceramic that doesn't drift with age or turn
+vibration into voltage. A 100 nF capacitor across Ref+ and Ref− does the same
+job for the reference.
+
+The 1 kΩ on Ref− is what makes a turned-round breakout harmless, as described
+above. The reference input draws about 10 nA (datasheet figure, not measured
+here), so in normal use it shifts Ref− by about 10 µV, which is about
+0.0001 °C and constant.
 
 ### Heater supply
 
@@ -114,8 +164,9 @@ normal use it shifts Ref− by about 10 µV, which is about 0.0001 °C and const
   add an estimated 0.2 to 0.3 Ω in series with the heater. The first build
   measured 0.70 V at 0.50 A; through the carrier the same current needs about
   0.85 V.
-- **Fuse.** It's a resettable fuse that holds 1.25 A and trips at 2.5 A, rated
-  16 V, which leaves room to run the heater at up to about 1 A. It's there for
+- **Fuse.** It's a resettable fuse that holds 1.1 A and trips at 2.2 A, rated
+  16 V. That's comfortable at 0.5 A; if the heater is ever run near 1 A in a
+  warm room it's close to its limit, and the next size up would suit better. It's there for
   a wiring short on a supply that can deliver several amps. With a bench supply
   in current limit it never acts, and it does nothing about a heater that's
   stuck on, because that current is the normal current. If the heater will
@@ -199,11 +250,14 @@ other holes touches neither ground.
    smallest hole 0.3 mm, thinnest printed line 0.15 mm, which any board house
    can make.
 2. For assembly, choose the top side and upload `fab/bom.csv` and
-   `fab/placement.csv`. These cover the 14 surface-mount parts.
-3. `fab/bom.csv` leaves the board house's own part number blank, so each line
-   has to be matched in the order form. Where a line gives only a value and
-   size, any part of that description will do; R2 and R3 (100 kΩ 0.1 %) and the
-   fuse should be the named parts or close equivalents.
+   `fab/placement.csv`. These cover the 17 surface-mount parts.
+3. `fab/bom.csv` carries the board house's part number for every
+   surface-mount part (looked up in December 2026). Stock comes and goes, so
+   check each line in the order form. If R2 or R3 (100 kΩ, 0.1 %, 10 ppm/°C
+   thin film) is out of stock, Yageo RT0603BRD07100KL (C122538, 25 ppm/°C) is
+   a fine stand-in. C2 and C3 should stay C0G (also sold as NP0) whichever
+   maker's part is used; the other parts can be any equivalent of the same
+   value and size.
 4. Look over the preview of where each part will sit, especially the rotation
    of U1: its pin 1 is at the top left, nearest the three long tracks.
 5. The sockets and screw terminals are through-hole parts, so they aren't in
@@ -223,11 +277,10 @@ Three things are worth checking before any money is spent.
    driver's long edge. On the real board, the printed labels on that row should
    read ground, supply, signal, output in the same order as the carrier's
    `GND V+ SIG OUT` marking.
-3. **The fuse.** The part named is Bourns MF-MSMF125/16X-2. Its hold, trip and
-   voltage figures above come from distributor listings and the Bourns family
-   table, not from a part in hand; the older 6 V version, MF-MSMF125-2, is
-   discontinued. It's worth confirming the figures on the datasheet of
-   whichever part the board house offers.
+3. **The fuse.** The part named is Bourns MF-MSMF110/16-2, chosen because the
+   board house stocks it. Its hold, trip and voltage figures come from the
+   distributor's listing, not from a part in hand, so it's worth a glance at
+   the datasheet.
 
 ## Putting it together
 
@@ -262,9 +315,12 @@ Three things are worth checking before any money is spent.
 
 ## Firmware still to write
 
-The carrier adds one piece of hardware the firmware doesn't use yet: the heater
-current monitor (INA226 at I²C address 0x41, 50 mΩ shunt). Remembering settings
-doesn't need a part, because the Feather can keep them in its own flash.
+The carrier has two things the firmware doesn't use yet. One is the heater
+current monitor (INA226 at I²C address 0x41, 50 mΩ shunt). The other is the
+sense wire on A3: reading each sensor against it is a setting that comes with
+firmware 0.3.1, and until then the board behaves like revision B. Remembering
+settings doesn't need a part, because the Feather can keep them in its own
+flash.
 
 ## Considered and not done
 
@@ -272,9 +328,9 @@ doesn't need a part, because the Feather can keep them in its own flash.
   shunt's pads at their centres, not at their inner edges. The solder joints'
   resistance is therefore inside the measurement, an estimated error of a
   percent or two that one comparison against the supply's ammeter removes.
-- **A separate ground return for the sensors.** The NTCs return through the
-  ground pour to the ADC's ground pin, not along a track of their own. The
-  sensor current is 30 µA, so the shared path costs well under a microvolt.
+- **Buffer amplifiers in front of the ADC.** The ADC's input current through
+  the divider shifts each reading by a few thousandths of a degree, and it's
+  constant. An amplifier would remove that and add its own offset and noise.
 - **A connector that only fits one way for the ADC breakout.** Its pin
   positions are fixed by Adafruit's board, which is symmetrical, so the carrier
   relies on its markings and on the 1 kΩ that makes a wrong fit harmless.
@@ -288,8 +344,29 @@ room change, and a room sensor only improves that to about 0.01 °C. What a room
 change really moves is the oil, which sits partly in the room's air: about
 0.2 °C for that same 0.5 °C, and no amount of holding the block fixes it. The
 cure for that is to trim the block setpoint from the oil sensor that is already
-there, which needs no extra hardware. A2 and A3 are on test pads if a third
-sensor is ever wanted.
+there, which needs no extra hardware. A2 is on a test pad if a third sensor is
+ever wanted.
+
+## What changed in revision C
+
+Revision C changes only the sensing corner of the board; the heater side, the
+sockets, the terminals and the board's size are as they were.
+
+- The sensors have their own ground, SGND, with one link to the board's ground
+  beside the ADC's ground pin. On revision B the NTCs' second wires went
+  straight into the ground pour.
+- A3 is now the sense input, wired to SGND through 1 kΩ, and Ref− follows SGND
+  too. A3's test pad has gone; A2 keeps its own.
+- Each sensor input has a 1 kΩ resistor in series, and the input capacitors
+  moved to the ADC's side of those resistors. They're now 10 nF C0G parts
+  across A0 to A3 and A1 to A3, where they were 100 nF from each input to
+  ground.
+- The 100 nF on Ref− now sits across Ref+ and Ref−.
+- Three resistors were added (R9, R10, R11), so the board house fits 17 parts,
+  not 14. Nothing was added to what you solder.
+
+The board works as it is with the firmware of today. The sense wire starts to
+matter once firmware 0.3.1 is on the Feather and its setting is switched on.
 
 ## What it doesn't change
 

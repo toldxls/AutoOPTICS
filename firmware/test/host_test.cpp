@@ -49,6 +49,7 @@ static bool supplyOn = true;             // heater supply switched on
 static double ambientRate = 0.0;         // room drift, C per second
 static double sensorOffset[2] = {0.0, 0.0};
 static bool plantFrozen = false;         // true: the test sets temperatures by hand
+static double heaterGroundMv = 0.0;      // heater current lifts the sensors' ground by this much while it flows
 static bool autoPing = true;
 static bool echo = false;                // feed the board's output straight back to it
 static size_t echoPos = 0;
@@ -72,6 +73,7 @@ static void advancePlant(uint32_t ms) {
     if (g_heaterPin) onMs++;
   }
   if (!blkLoose) tLoose = tBlock;
+  if (heaterGroundMv != 0.0) Wire.groundOffset = g_heaterPin ? heaterGroundMv * 1e-3 : 0.0;
   Wire.tempC[BLK] = (blkLoose ? tLoose : tBlock) + sensorOffset[BLK];
   Wire.tempC[OIL] = tOil + sensorOffset[OIL];
 }
@@ -163,6 +165,7 @@ static void reset(const Plant &p = CALC) {
   Wire.glitchSamples[0] = Wire.glitchSamples[1] = 0;
   Wire.latencyUs = 0; Wire.failEvery = 0; Wire.failCostMs = 0; Wire.stuck = false;
   Wire.excitation = 3.3; Wire.refFloating = false;
+  Wire.groundOffset = 0.0; Wire.senseWired = true; Wire.a3Float = 0.0; heaterGroundMv = 0.0;
   plant = p;
   plantFrozen = false; autoPing = true; echo = false; blkLoose = false; supplyOn = true;
   ambientRate = 0.0; sensorOffset[0] = sensorOffset[1] = 0.0;
@@ -195,7 +198,7 @@ static int groupMain() {
   }
   send("get"); run(0.1);
   t = lastLineWith("\"cfg\"");
-  check(t.find("\"fw\":\"0.3.0\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
+  check(t.find("\"fw\":\"0.3.1\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
   check(Wire.begins == 1, "the I2C peripheral is started once");
 
   section("channel swap");
@@ -204,6 +207,114 @@ static int groupMain() {
   send("swap 1"); run(3);
   check(fabs(field(telem(), "blk") - 23.0) < 0.002, "after swap 1, A1 reported as block");
   send("swap 0"); reset();
+
+  section("sense wire: reading each sensor against A3");
+  {
+    tBlock = 24.0; tOil = 23.0; plantFrozen = true; run(3);
+    send("get"); run(0.1);
+    std::string c = lastLineWith("\"cfg\"");
+    check(field(c, "sense") == 0 && c.find("\"swap\":0,\"sense\":0,\"wdt\"") != std::string::npos, "cfg reports sense 0 by default, after swap");
+    check(Wire.creg[0] == 0x85 || Wire.creg[0] == 0x95, "sense 0 reads A0 and A1 against the chip's ground (0x85, 0x95)");
+
+    // 1 mV between the sensors' ground and the chip's, as heater current in a shared return makes.
+    Wire.groundOffset = 0.001; run(3);
+    double shifted = field(telem(), "blk") - 24.0;
+    check(fabs(shifted + 0.091) < 0.01, "sense 0: 1 mV between the two grounds reads as about 0.1 C");
+    printf("        (block read %+.4f C from true)\n", shifted);
+
+    send("sense 1"); run(3);
+    c = lastLineWith("\"cfg\"");
+    check(field(c, "sense") == 1, "sense 1 is accepted on a board whose A3 is tied to the sensors' ground, and cfg says so");
+    check(Wire.creg[0] == 0x25 || Wire.creg[0] == 0x55, "sense 1 reads A0 - A3 and A1 - A3 (0x25, 0x55)");
+    check(Wire.creg[1] == 0x02 && Wire.reg[2] == 0x00 && Wire.reg[3] == 0x00, "after the wire test the ADC is back on the external reference with the current source off");
+    run(3);
+    double b1 = field(telem(), "blk"), o1 = field(telem(), "oil");
+    check(fabs(b1 - 24.0) < 0.0005 && fabs(o1 - 23.0) < 0.0005, "sense 1: the same 1 mV moves neither reading (under 0.0005 C)");
+    Wire.groundOffset = 0.010; run(3);
+    check(fabs(field(telem(), "blk") - 24.0) < 0.0005 && live() == 0, "sense 1: nor does 10 mV");
+    printf("        (block read %+.5f C from true with 10 mV)\n", field(telem(), "blk") - 24.0);
+
+    send("swap 1"); run(3);
+    check(fabs(field(telem(), "blk") - 23.0) < 0.0005 && fabs(field(telem(), "oil") - 24.0) < 0.0005
+          && field(lastLineWith("\"cfg\""), "sense") == 1, "swap still works in sense 1, and leaves it on");
+    send("swap 0"); run(3);
+
+    // Heater current lifting the sensors' ground only while it flows: the case the wire is for.
+    Wire.groundOffset = 0.0; heaterGroundMv = 1.0;
+    send("mode man"); send("duty 0.5"); Serial.out.clear(); run(20);
+    check(neverWrong("blk", 24.0, 0.0005) && neverWrong("oil", 23.0, 0.0005) && trip() == 0,
+          "sense 1 while heating: 1 mV that comes and goes with the heater does not show in either reading");
+    Serial.out.clear();
+    send("sense 0"); run(2);
+    check(Serial.out.find("refused: turn the heater off before changing the sense wire setting") != std::string::npos
+          && (Wire.creg[0] == 0x25 || Wire.creg[0] == 0x55) && modeIs("man"), "sense is refused while heating, and nothing changes");
+    Serial.out.clear(); run(120);
+    size_t lines = telemCount();
+    check(lines >= 116 && lines <= 120 && countOf("held up") == 0 && trip() == 0 && modeIs("man"),
+          "the wire is tested again every 30 s while heating without upsetting the measurement cycle");
+    check(fabs(onFraction(60) - 0.5) < 0.01, "and the heater's on-time is still the power asked for");
+    send("off"); run(2);
+    send("sense 0"); run(2);
+    send("mode man"); send("duty 0.5"); Serial.out.clear(); run(20);
+    {
+      double worst = 0.0;
+      size_t pos = 0;
+      while ((pos = Serial.out.find("\"blk\":", pos)) != std::string::npos) { worst = fmax(worst, fabs(atof(Serial.out.c_str() + pos + 6) - 24.0)); pos++; }
+      check(worst > 0.02 && worst < 0.1, "sense 0 with the same heater current: the block reading is pushed about by it");
+      printf("        (worst block error %.4f C)\n", worst);
+    }
+    send("off"); heaterGroundMv = 0.0; Wire.groundOffset = 0.0; run(2);
+
+    Serial.out.clear(); send("sense 2"); run(1.5);
+    check(Serial.out.find("sense needs 0 or 1") != std::string::npos, "sense takes 0 or 1 only");
+
+    // An open sensor still pins its input high and still trips.
+    send("sense 1"); run(3);
+    send("mode man"); send("duty 0.5"); run(3);
+    Wire.open[BLK] = true; run(3);
+    check((trip() & FAULT_BLOCK) && modeIs("off") && onFraction(5) == 0.0 && isNull(telem(), "blk"), "sense 1: an open block sensor still trips and turns the heater off");
+    Wire.open[BLK] = false; run(2); send("clear"); run(2);
+    Wire.shorted[OIL] = true; send("mode man"); run(3);
+    check((live() & FAULT_OIL) && !g_heaterPin, "sense 1: a shorted oil sensor is still a fault");
+    Wire.shorted[OIL] = false; send("off"); run(2); send("clear"); run(2);
+
+    // The wire comes off while in use: A3 floats. A tenth of a volt below
+    // ground makes both sensors read about 8 C cold, and nothing else notices.
+    Wire.senseWired = false; Wire.a3Float = -0.1; senseAge = 0; Serial.out.clear(); run(4);
+    double cold = field(telem(), "blk");
+    check(cold > 15.0 && cold < 17.5 && live() == 0, "a floating A3 gives a believable, wrong reading that no other check catches (24 C read as about 16 C)");
+    printf("        (block read %.2f C, fault %d)\n", cold, live());
+    run(32);
+    c = lastLineWith("\"cfg\"");
+    check(Serial.out.find("sense wire lost") != std::string::npos && field(c, "sense") == 0
+          && (Wire.creg[0] == 0x85 || Wire.creg[0] == 0x95), "within 30 s the wire test finds it and goes back to reading against the chip's ground");
+    run(3);
+    check(fabs(field(telem(), "blk") - 24.0) < 0.002 && live() == 0, "and the readings are right again");
+
+    // The builder's hand-wired stage: A3 not connected at all. Wherever it floats, sense 1 is refused.
+    const double floats[] = {0.0, 0.15, -0.1, 1.2};
+    bool allRefused = true;
+    for (double v : floats) {
+      Wire.a3Float = v; Serial.out.clear(); send("sense 1"); run(3);
+      c = lastLineWith("\"cfg\"");
+      if (Serial.out.find("refused: A3 is not tied to the sensor ground") == std::string::npos || !(Wire.creg[0] == 0x85 || Wire.creg[0] == 0x95)) allRefused = false;
+      send("get"); run(0.2);
+      if (field(lastLineWith("\"cfg\""), "sense") != 0) allRefused = false;
+    }
+    check(allRefused, "sense 1 is refused when A3 is not wired, wherever the pin happens to float (0, 0.15, -0.1, 1.2 V)");
+    run(3);
+    check(fabs(field(telem(), "blk") - 24.0) < 0.002 && live() == 0, "and the board carries on reading against the chip's ground");
+    // Something else on A3 (a third 10 k sensor on its own divider, say) is not a ground either.
+    Wire.senseWired = true; Wire.a3SeriesOhms = 20000.0; Serial.out.clear(); send("sense 1"); run(3);
+    check(Serial.out.find("refused: A3 is not tied") != std::string::npos, "nor is it accepted with 20 kohm between A3 and ground");
+    Wire.a3SeriesOhms = 1000.0;
+    Wire.present = false; Serial.out.clear(); send("sense 1"); run(3);
+    check(Serial.out.find("refused: could not test the sense wire") != std::string::npos, "with the ADC not answering, sense 1 is refused because the wire cannot be tested");
+    Wire.present = true; run(3); send("clear");
+  }
+  send("sense 0"); reset();
+  send("get"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "sense") == 0, "sense is back to 0 for the tests that follow");
 
   section("PI hold at 25 C");
   send("sp 25"); send("mode pi");

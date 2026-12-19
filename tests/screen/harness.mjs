@@ -110,6 +110,7 @@ export function buildCopy(site, o = {}) {
   rep('https://raw.githubusercontent.com/toldxls/AutoOPTICS/', `${site.url}/raw/`);
   rep('https://github.com/toldxls/AutoOPTICS/releases', `${site.url}/notes`);
   if (o.hosted) rep("var hosted = location.protocol === 'https:';", 'var hosted = true;');
+  if (o.senseWire) rep('const SENSE_WIRE = false;', 'const SENSE_WIRE = true;');
   if (o.allowed) rep('var ALLOWED_HOSTS = [];', `var ALLOWED_HOSTS = ${JSON.stringify(o.allowed)};`);
   if (o.breakStart) rep('APP.started = true;', "APP.started = true; throw new Error('this build is broken on purpose');");
   if (o.mark) rep('<title>', `<script>window.__ran = (window.__ran || []).concat(${JSON.stringify(o.mark)});</script><title>`);

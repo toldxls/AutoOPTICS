@@ -1,14 +1,15 @@
 Comment,Designator,Footprint,LCSC Part #,Part,Mounting,Used for
-10uF,C1,C_0805_2012Metric,,"10 uF, X7R, 10 V or more, 0805",surface-mount,
-100nF,"C2,C3,C5,C6",C_0603_1608Metric,,"100 nF, X7R, 16 V or more, 0603",surface-mount,
-PTC 1.25A,F1,Fuse_1812_4532Metric,,"Bourns MF-MSMF125/16X-2 (resettable fuse, 1.25 A hold, 2.5 A trip, 16 V, 1812)",surface-mount,
+10uF,C1,C_0805_2012Metric,C3039694,"Samsung CL21B106KAYQNNE (10 uF, X7R, 25 V, 0805)",surface-mount,
+10nF C0G,"C2,C3",C_0603_1608Metric,C20042067,"Murata GCM1885C1H103GA16D (10 nF, C0G, 50 V, 2 %, 0603)",surface-mount,
+100nF,"C5,C6",C_0603_1608Metric,C14663,"Yageo CC0603KRX7R9BB104 (100 nF, X7R, 50 V, 0603)",surface-mount,
+PTC 1.1A,F1,Fuse_1812_4532Metric,C210834,"Bourns MF-MSMF110/16-2 (resettable fuse, 1.1 A hold, 2.2 A trip, 16 V, 1812)",surface-mount,
 Socket 1x6,"J1,J2",PinSocket_1x06_P2.54mm_Vertical,,"1x6 socket strip, 2.54 mm pitch, 8.5 mm tall, through-hole",through-hole,J1 ADC analog; J2 ADC power/I2C
 Screw terminal 2-way,"J3,J4,J6,J8,J9","TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal",,"Phoenix Contact PT 1,5/2-3,5-H (1984617), 2-way screw terminal, 3.5 mm pitch, through-hole",through-hole,J3 NTC block; J4 NTC oil; J6 SUPPLY; J8 CUTOFF; J9 GATE
 Socket 1x4,J7,PinSocket_1x04_P2.54mm_Vertical,,"1x4 socket strip, 2.54 mm pitch, 8.5 mm tall, through-hole",through-hole,J7 MOSFET driver
-100R,R1,R_0603_1608Metric,,"100 ohm, 1 %, 0603",surface-mount,
-100k 0.1%,"R2,R3",R_0603_1608Metric,,"Yageo RT0603BRD07100KL (100 k, 0.1 %, 25 ppm/C, 0603)",surface-mount,
-330R,R5,R_0603_1608Metric,,"330 ohm, 1 %, 0603",surface-mount,
-100k,R6,R_0603_1608Metric,,"100 k, 1 %, 0603",surface-mount,
-0R05 1%,R7,R_1206_3216Metric,,"50 milliohm, 1 %, 0.5 W or more, 1206 current-sense resistor",surface-mount,
-1k,R8,R_0603_1608Metric,,"1 k, 1 %, 0603",surface-mount,
-INA226,U1,MSOP-10_3x3mm_P0.5mm,,Texas Instruments INA226AIDGSR,surface-mount,
+100R,R1,R_0603_1608Metric,C22775,"Uniroyal 0603WAF1000T5E (100 ohm, 1 %, 0603)",surface-mount,
+100k 0.1%,"R2,R3",R_0603_1608Metric,C394537,"RESI PTFR0603B100KN9 (100 k, 0.1 %, 10 ppm/C thin film, 0603)",surface-mount,
+330R,R5,R_0603_1608Metric,C23138,"Uniroyal 0603WAF3300T5E (330 ohm, 1 %, 0603)",surface-mount,
+100k,R6,R_0603_1608Metric,C25803,"Uniroyal 0603WAF1003T5E (100 k, 1 %, 0603)",surface-mount,
+0R05 1%,R7,R_1206_3216Metric,C912768,"TA-I RLM12FTCMR050 (50 milliohm, 1 %, 1 W, 1206 current-sense resistor)",surface-mount,
+1k,"R8,R9,R10,R11",R_0603_1608Metric,C21190,"Uniroyal 0603WAF1001T5E (1 k, 1 %, 0603)",surface-mount,
+INA226,U1,MSOP-10_3x3mm_P0.5mm,C49851,Texas Instruments INA226AIDGSR,surface-mount,

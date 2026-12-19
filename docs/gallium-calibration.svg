@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 900" width="1500" height="900" font-family="-apple-system, Helvetica, Arial, sans-serif">
+<rect width="1500" height="900" fill="#fbfbf8"/>
+<line x1="750" y1="40" x2="750" y2="860" stroke="#dddddd"/>
+<text x="40" y="56" font-size="22" text-anchor="start" fill="#1c1c1c" font-weight="600">A. A built-in cell the oil sensor is dipped into</text>
+<text x="40" y="82" font-size="15" text-anchor="start" fill="#555" font-weight="400">A sealed tube of gallium with its own heater. The oil sensor goes down a well in the middle.</text>
+<rect x="170" y="150" width="260" height="370" rx="18" fill="#ecece6" stroke="#bdbdb4"/>
+<rect x="235" y="182" width="130" height="304" rx="24" fill="#ffffff" stroke="#555" stroke-width="2"/>
+<path d="M240,262 L360,262 L360,462 Q360,481 341,481 L259,481 Q240,481 240,462 Z" fill="#aeb8c3"/>
+<path d="M286,132 L286,416 Q286,430 300,430 Q314,430 314,416 L314,132" fill="#ffffff" stroke="#555" stroke-width="1.6"/>
+<path d="M288,392 L312,392 L312,416 Q312,428 300,428 Q288,428 288,416 Z" fill="#f6e9b0"/>
+<line x1="297" y1="408" x2="297" y2="112" stroke="#257de0" stroke-width="1.6"/><line x1="303" y1="408" x2="303" y2="112" stroke="#257de0" stroke-width="1.6"/>
+<circle cx="300" cy="412" r="6.5" fill="#257de0"/>
+<path d="M219,266 L229,280 L219,294 L229,308 L219,322 L229,336 L219,350 L229,364 L219,378 L229,392 L219,406 L229,420 L219,434 L229,448" fill="none" stroke="#e2572b" stroke-width="3" stroke-linejoin="round"/>
+<path d="M371,266 L381,280 L371,294 L381,308 L371,322 L381,336 L371,350 L381,364 L371,378 L381,392 L371,406 L381,420 L371,434 L381,448" fill="none" stroke="#e2572b" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="372" cy="226" r="6.5" fill="#1a9e55"/>
+<line x1="304" y1="112" x2="455" y2="112" stroke="#9a9a9a" stroke-width="1"/>
+<text x="462" y="108" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">oil sensor, dipped in</text>
+<text x="462" y="128" font-size="15" text-anchor="start" fill="#555" font-weight="400">when you want to calibrate</text>
+<line x1="379" y1="226" x2="455" y2="226" stroke="#9a9a9a" stroke-width="1"/>
+<text x="462" y="222" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">third NTC on the outside wall</text>
+<text x="462" y="242" font-size="15" text-anchor="start" fill="#555" font-weight="400">keeps the cell about 1 °C above melting</text>
+<line x1="356" y1="330" x2="455" y2="330" stroke="#9a9a9a" stroke-width="1"/>
+<text x="462" y="326" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">gallium, sealed in</text>
+<text x="462" y="346" font-size="15" text-anchor="start" fill="#555" font-weight="400">sits at 29.7646 °C while it melts</text>
+<line x1="314" y1="405" x2="455" y2="405" stroke="#9a9a9a" stroke-width="1"/>
+<text x="462" y="401" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">well: a thin closed tube</text>
+<text x="462" y="421" font-size="15" text-anchor="start" fill="#555" font-weight="400">with a drop of oil at the bottom</text>
+<line x1="160" y1="360" x2="217" y2="360" stroke="#9a9a9a" stroke-width="1"/>
+<text x="154" y="365" font-size="16" text-anchor="end" fill="#1c1c1c" font-weight="400">heater winding</text>
+<line x1="160" y1="200" x2="172" y2="200" stroke="#9a9a9a" stroke-width="1"/>
+<text x="154" y="205" font-size="16" text-anchor="end" fill="#1c1c1c" font-weight="400">insulation</text>
+<line x1="160" y1="470" x2="238" y2="470" stroke="#9a9a9a" stroke-width="1"/>
+<text x="154" y="466" font-size="16" text-anchor="end" fill="#1c1c1c" font-weight="400">sealed tube,</text>
+<text x="154" y="486" font-size="15" text-anchor="end" fill="#555" font-weight="400">glass or PTFE</text>
+<text x="40" y="582" font-size="17" text-anchor="start" fill="#1c1c1c" font-weight="600">What the recording looks like</text>
+<line x1="110" y1="612" x2="110" y2="790" stroke="#888"/><line x1="110" y1="790" x2="680" y2="790" stroke="#888"/>
+<line x1="110" y1="700" x2="680" y2="700" stroke="#bbb" stroke-dasharray="5 5"/>
+<polyline points="120,775 180,735 235,704 255,700 500,700 520,696 580,660 660,628" fill="none" stroke="#257de0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="100" y="704" font-size="14" text-anchor="end" fill="#555" font-weight="400">29.7646 °C</text>
+<text x="378" y="684" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="400">flat while the gallium melts</text>
+<text x="262" y="746" font-size="15" text-anchor="start" fill="#555" font-weight="400">the sensor’s reading here, minus 29.7646, is its correction</text>
+<text x="680" y="812" font-size="14" text-anchor="end" fill="#555" font-weight="400">time</text>
+<text x="120" y="606" font-size="14" text-anchor="start" fill="#555" font-weight="400">oil sensor reading</text>
+<text x="40" y="856" font-size="15" text-anchor="start" fill="#555" font-weight="400">Corrects the oil sensor itself. Needs the cell, a second heater output and the third NTC.</text>
+<text x="780" y="56" font-size="22" text-anchor="start" fill="#1c1c1c" font-weight="600">B. Gallium on the stage, watched through the microscope</text>
+<text x="780" y="82" font-size="15" text-anchor="start" fill="#555" font-weight="400">A sealed speck of gallium sits where the grain normally does. You watch it melt.</text>
+<polygon points="1082,128 1158,128 1144,214 1096,214" fill="#dcdcdc" stroke="#555" stroke-width="1.6"/>
+<line x1="1120" y1="214" x2="1120" y2="470" stroke="#9a9a9a" stroke-dasharray="4 5"/>
+<line x1="1158" y1="168" x2="1205" y2="168" stroke="#9a9a9a" stroke-width="1"/>
+<text x="1212" y="173" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">objective</text>
+<rect x="900" y="338" width="172" height="92" fill="#cdd1d6" stroke="#666" stroke-width="1.6"/><rect x="1168" y="338" width="172" height="92" fill="#cdd1d6" stroke="#666" stroke-width="1.6"/>
+<path d="M916,398 L930,408 L944,398 L958,408 L972,398 L986,408 L1000,398 L1014,408 L1028,398 L1042,408 L1056,398" fill="none" stroke="#e2572b" stroke-width="3" stroke-linejoin="round"/>
+<path d="M1184,398 L1198,408 L1212,398 L1226,408 L1240,398 L1254,408 L1268,398 L1282,408 L1296,398 L1310,408 L1324,398" fill="none" stroke="#e2572b" stroke-width="3" stroke-linejoin="round"/>
+<path d="M1046,331 Q1120,262 1194,331 Z" fill="#f6e9b0" stroke="#c9b458" stroke-width="1.4"/>
+<rect x="978" y="331" width="284" height="7" fill="#cfe8f5" stroke="#6f9db5" stroke-width="1.2"/>
+<rect x="1096" y="313" width="48" height="13" rx="6.5" fill="#ffffff" stroke="#444" stroke-width="1.4"/>
+<circle cx="1120" cy="319.5" r="4.2" fill="#8f9aa6"/>
+<line x1="1168" y1="316" x2="1296" y2="286" stroke="#257de0" stroke-width="1.6"/><line x1="1168" y1="321" x2="1297" y2="292" stroke="#257de0" stroke-width="1.6"/>
+<circle cx="1165" cy="319" r="5.5" fill="#257de0"/>
+<text x="1304" y="294" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">oil sensor</text>
+<circle cx="1210" cy="364" r="6" fill="#f47230"/>
+<line x1="1216" y1="364" x2="1348" y2="364" stroke="#9a9a9a" stroke-width="1"/>
+<text x="1354" y="369" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">block sensor</text>
+<line x1="1012" y1="262" x2="1104" y2="312" stroke="#9a9a9a" stroke-width="1"/>
+<text x="780" y="232" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">sealed glass capillary</text>
+<text x="780" y="252" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">with a speck of gallium,</text>
+<text x="780" y="272" font-size="16" text-anchor="start" fill="#1c1c1c" font-weight="400">where the grain normally sits</text>
+<line x1="896" y1="326" x2="1050" y2="326" stroke="#9a9a9a" stroke-width="1"/>
+<text x="890" y="322" font-size="16" text-anchor="end" fill="#1c1c1c" font-weight="400">oil drop on</text>
+<text x="890" y="342" font-size="16" text-anchor="end" fill="#1c1c1c" font-weight="400">the cover slip</text>
+<text x="985" y="458" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="400">aluminium block and heater</text>
+<text x="1254" y="458" font-size="15" text-anchor="middle" fill="#555" font-weight="400">(light passes between)</text>
+<text x="780" y="582" font-size="17" text-anchor="start" fill="#1c1c1c" font-weight="600">What you see</text>
+<circle cx="960" cy="690" r="78" fill="#ffffff" stroke="#555" stroke-width="1.6"/><circle cx="1280" cy="690" r="78" fill="#ffffff" stroke="#555" stroke-width="1.6"/>
+<polygon points="932,668 968,650 998,676 986,722 940,716" fill="#8f9aa6" stroke="#5f6a75" stroke-width="1.4"/>
+<circle cx="1280" cy="690" r="33" fill="#8f9aa6" stroke="#5f6a75" stroke-width="1.4"/><ellipse cx="1269" cy="678" rx="9" ry="6" fill="#d5dbe1"/>
+<line x1="1058" y1="690" x2="1180" y2="690" stroke="#444" stroke-width="2"/><polygon points="1180,683 1194,690 1180,697" fill="#444"/>
+<text x="1120" y="676" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="400">melts</text>
+<text x="1120" y="716" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="600">press Match now</text>
+<text x="960" y="792" font-size="15" text-anchor="middle" fill="#555" font-weight="400">solid: a faceted fragment</text>
+<text x="1280" y="792" font-size="15" text-anchor="middle" fill="#555" font-weight="400">liquid: a round drop</text>
+<text x="780" y="832" font-size="15" text-anchor="start" fill="#1c1c1c" font-weight="400">The oil sensor’s reading at that moment is what it calls 29.7646 °C at the grain’s position.</text>
+<text x="780" y="856" font-size="15" text-anchor="start" fill="#555" font-weight="400">Corrects the sensor and the gap between sensor and grain. Needs no extra electronics.</text>
+</svg>

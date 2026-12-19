@@ -67,8 +67,38 @@ decimal, not the fifth. The difference between two matches made in the same oil
 is another matter: the sensor and bottle errors are the same for both and
 cancel, leaving only the noise, so a birefringence can still be good to the
 fifth decimal. How well you judge the match by eye isn't in the bracket at all;
-it shows up as scatter between repeated matches. The oil hasn't yet been
-calibrated against a known standard.
+it shows up as scatter between repeated matches.
+
+## Calibrating the oil sensor
+
+Out of the box the oil sensor is a 1 % part, good to about ±0.26 °C, and that is
+most of the uncertainty in an index. A fixed point takes it out. Gallium melts
+at 29.7646 °C, which sits right in the range the stage works in.
+
+![Two ways to calibrate on gallium; the screen uses the one on the right](docs/gallium-calibration.png)
+
+Seal a speck of gallium in a glass capillary and lay it in the oil drop where
+the grain normally sits, with the oil sensor beside it as usual. Keep gallium
+itself well away from the aluminium block and the microscope: liquid gallium
+ruins aluminium. Open **Calibrate the oil sensor** on the screen and warm the
+stage slowly. Through the microscope the gallium goes from a faceted fragment
+to a round drop as it melts; click **Gallium melted now**, or press G, at that
+moment. The screen stores the difference between 29.7646 °C and what the sensor
+read, and adds it to every oil reading from then on.
+
+Because the gallium sits where the grain does, this corrects for the sensor and
+for any small difference in temperature between the sensor and the grain. Use
+the melt, not the freeze: gallium supercools and will stay liquid well below
+its melting point. The stage has to reach nearly 30 °C, which at 0.5 A it can
+only do in a warm room; from 23 °C it needs something like 0.9 A.
+
+Once a correction is in place the screen treats the sensor as good to 0.03 °C
+at the melting point, widening by 1 % of the distance from it (about 0.06 °C
+five degrees away), and the index uncertainty shrinks to match. Those two
+figures are estimates, not measurements. The correction is kept in the browser,
+so it has to be typed into the **Correction** box on any other computer you
+use. Only the oil sensor needs it: the block sensor just steers the heater and
+never enters the index.
 
 ## Status
 
@@ -78,7 +108,7 @@ anything here.
 | | |
 |---|---|
 | Sensing, USB, fault interlocks | Working on hardware (firmware 0.2.4) |
-| Firmware 0.3.0 (this version) | Passes its simulated tests. **Not yet run on the real board** |
+| Firmware 0.3.1 (this version) | Passes its simulated tests. **Not yet run on the real board**, which is still on 0.2.4 |
 | Both temperature sensors | Reading on hardware. A0 is the block, A1 the oil |
 | Screen on macOS (Chrome) | Working with the real board |
 | Screen on Windows | Has been run on a Windows PC. The launcher in this version is **not yet tested on Windows** |
@@ -87,7 +117,8 @@ anything here.
 | Closed-loop hold | Run once: held ±0.03 °C after a 0.27 °C overshoot. The default gains are still placeholders |
 | Heater resistance | Calculated from the wire (1.27 Ω), not measured |
 | Signed updates | From screen 0.4.0 on |
-| Carrier board | Designed, not built |
+| Carrier board, rev C | Designed, not built. Adds a sense wire for the sensors' ground and protection on the inputs |
+| Oil sensor calibration on gallium | In the screen from 0.5.0. Tried against the test board only, not yet with real gallium |
 | Index calibration (setpoint → refractive index) | Not started. Matches can be recorded |
 
 **Safety.** This drives a heater under a flammable liquid, and the arsenic /
@@ -446,6 +477,7 @@ The host sends one command per line:
 | `tmax <°C>` | over-temperature cutoff, 20 to 60 |
 | `link <3..3600>` | host-link timeout in seconds. It can't be turned off |
 | `swap 0\|1` | 0 = A0 block, A1 oil; 1 = reversed. Only while off |
+| `sense 0\|1` | 0 = read the sensors against the board's ground; 1 = against A3, the carrier's sense wire. Only while off, and 1 is refused unless A3 really is tied to the sensors' ground. From firmware 0.3.1. The screen doesn't offer this setting yet, because the stage in use has no sense wire |
 | `clear` | clear a latched trip |
 | `get` | report the configuration |
 | `ping` | heartbeat |

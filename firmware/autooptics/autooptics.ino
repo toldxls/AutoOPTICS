@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include "bootloader.h"
 
-#define FW_VERSION "0.3.0"
+#define FW_VERSION "0.3.1"
 
 // ---- hardware ---------------------------------------------------------------
 const uint8_t HEATER_PIN = 6;
@@ -34,7 +34,7 @@ const double R_SERIES = 100000.0;  // divider top leg; put the measured value he
 const double R25 = 10000.0;        // B57541G1103F000 nominal at 25 C
 const double BETA = 3435.0;        // B25/85
 const double FULL_SCALE = 8388608.0;  // 2^23
-const double GAIN_NUM = 4.0;          // must match the gain bits in REG0_CH below
+const double GAIN_NUM = 4.0;          // must match the gain bits in REG0_GND and REG0_SENSE below
 
 // With gain 4 the ADC saturates at Vin = Vref/4, i.e. a divider ratio of 0.25
 // (33.3 kohm, about -3 C). An OPEN NTC therefore reads as positive full scale,
@@ -70,9 +70,19 @@ const uint8_t CMD_START = 0x08;
 const uint8_t CMD_RDATA = 0x10;
 const uint8_t CMD_RREG = 0x20;
 const uint8_t CMD_WREG = 0x40;
-// REG0: MUX[7:4] | GAIN[3:1] | PGA_BYPASS[0].  AINx vs AVSS, gain 4, PGA bypassed.
-// The PGA cannot be used single-ended, which also caps the gain at 4.
-const uint8_t REG0_CH[2] = {0x85, 0x95};  // A0, A1
+// REG0: MUX[7:4] | GAIN[3:1] | PGA_BYPASS[0], always gain 4 with the PGA
+// bypassed. The PGA cannot be used with an input at ground, which also caps the
+// gain at 4.
+//
+// There are two ways to read each sensor. Against the chip's own ground (mux
+// 1000 and 1001: AIN0 and AIN1 vs AVSS) is what a hand-wired stage needs. On a
+// board that brings the point where the two NTC returns meet to A3, reading
+// against that instead (mux 0010 and 0101: AIN0 - AIN3 and AIN1 - AIN3) leaves
+// out any voltage between the sensors' ground and the chip's, which heater
+// current in a shared return would otherwise add to the reading: 1 mV there
+// looks like 0.1 C. The `sense` command chooses; see senseWire below.
+const uint8_t REG0_GND[2] = {0x85, 0x95};    // A0, A1 against AVSS
+const uint8_t REG0_SENSE[2] = {0x25, 0x55};  // A0 - A3, A1 - A3
 // REG1: 20 SPS, normal mode, single-shot, external reference (Ref+/Ref-).
 const uint8_t REG1_CFG = 0x02;
 
@@ -163,6 +173,7 @@ double ki = 0.004;         // duty per C per s
 double maxDuty = 1.0;
 double tmax = 40.0;        // over-temperature cutoff, C
 bool swapChannels = false; // false: A0 = block, A1 = oil (as built)
+bool senseWire = false;    // true: read each sensor against A3 (see REG0_SENSE)
 uint32_t linkTimeoutMs = 10000;  // host-link watchdog; always on, LINK_MIN_S..LINK_MAX_S
 
 double manualDuty = 0.0;
@@ -205,6 +216,9 @@ int32_t lastAvg[2] = {0, 0};
 int32_t lastMin[2] = {0, 0};
 int32_t lastMax[2] = {0, 0};
 bool diagRequested = false;
+bool senseRequested = false;  // a `sense` command is waiting for the gap between measurements
+bool senseWanted = false;
+uint8_t senseAge = 0;         // cycles since the sense wire was last proved
 const uint8_t PROBE_MAX = 16;
 uint8_t probeQueue[PROBE_MAX][4];
 uint8_t probeCount = 0;
@@ -269,6 +283,8 @@ static void sendConfig() {
   jsonNum("link", linkTimeoutMs / 1000.0, 0); Serial.print(',');
   Serial.print("\"swap\":");
   Serial.print(swapChannels ? 1 : 0);
+  Serial.print(",\"sense\":");
+  Serial.print(senseWire ? 1 : 0);
   Serial.print(",\"wdt\":");
   Serial.print(wdtReset ? 1 : 0);
   Serial.println('}');
@@ -330,17 +346,19 @@ static bool adcReadData(int32_t &code) {
   return true;
 }
 
+static uint8_t reg0For(uint8_t ch) { return senseWire ? REG0_SENSE[ch] : REG0_GND[ch]; }
+
 static bool adcInit() {
   if (!adcCommand(CMD_RESET)) return false;
   delay(2);
-  if (!adcWriteReg(0, REG0_CH[0])) return false;
+  if (!adcWriteReg(0, reg0For(0))) return false;
   if (!adcWriteReg(1, REG1_CFG)) return false;
   if (!adcWriteReg(2, 0x00)) return false;
   if (!adcWriteReg(3, 0x00)) return false;
   // Read back, so a board that ACKs but did not take the config is caught.
   uint8_t r0 = 0, r1 = 0;
   if (!adcReadReg(0, r0) || !adcReadReg(1, r1)) return false;
-  return r0 == REG0_CH[0] && r1 == REG1_CFG;
+  return r0 == reg0For(0) && r1 == REG1_CFG;
 }
 
 // REG1 is written again before every conversion. If the chip is ever reset
@@ -348,7 +366,7 @@ static bool adcInit() {
 // where the same code means a temperature about 13 C too cold and the loop
 // would answer with full power. Rewriting it costs 0.3 ms per conversion.
 static bool convStart(uint8_t ch, uint32_t now) {
-  if (!adcWriteReg(0, REG0_CH[ch])) return false;
+  if (!adcWriteReg(0, reg0For(ch))) return false;
   if (!adcWriteReg(1, REG1_CFG)) return false;
   if (!adcCommand(CMD_START)) return false;
   convStartMs = now;
@@ -513,6 +531,38 @@ static void runProbes() {
   adcWriteReg(2, 0x00);
   adcWriteReg(3, 0x00);
   adcOk = false;
+}
+
+// ---- sense wire -------------------------------------------------------------
+// Reading against A3 is only right if A3 really is tied to the sensors' ground.
+// Left unconnected it floats, and every temperature is then off by whatever
+// voltage it floats at, both sensors together, with nothing else to notice: a
+// tenth of a volt below ground reads about 8 C too cold, and the loop would
+// heat to make up for it. So the wire is proved before it is used, and proved
+// again every SENSE_RECHECK_CYCLES while it is in use.
+//
+// The proof is the same trick the wiring check plays on Ref+: source 50 uA into
+// the pin and look at it. Tied to ground, even through a few kilohms, it stays
+// within a fraction of a volt. Floating, it is carried to the top of the range.
+const uint8_t SENSE_RECHECK_CYCLES = 30;
+const double SENSE_TIED_BELOW_V = 0.5;
+// Plain numbers, not an enum: the Arduino build writes this function's
+// prototype above the place an enum would be declared.
+const uint8_t SENSE_TIED = 0, SENSE_FLOATING = 1, SENSE_NO_ANSWER = 2;
+
+static uint8_t checkSenseWire() {
+  double scratch = NAN, a3 = NAN;
+  bool ok = adcWriteReg(1, 0x00)             // internal reference, so the result is in volts
+            && adcWriteReg(3, 0x80)          // route IDAC1 to A3
+            && adcWriteReg(2, 0x02)          // IDAC = 50 uA
+            && diagConvert(0xB1, 1.0, scratch)   // A3 vs AVSS; the first after a change is unsettled
+            && diagConvert(0xB1, 1.0, a3);
+  adcWriteReg(2, 0x00);
+  adcWriteReg(3, 0x00);
+  IWatchdog.reload();
+  adcOk = false;  // forces a reset and full re-configuration before the next burst
+  if (!ok) return SENSE_NO_ANSWER;
+  return a3 < SENSE_TIED_BELOW_V ? SENSE_TIED : SENSE_FLOATING;
 }
 
 // ---- control ----------------------------------------------------------------
@@ -762,6 +812,20 @@ static bool handleLine(char *line) {
     return true;
   }
 
+  if (!strcmp(cmd, "sense")) {
+    if (mode != MODE_OFF) {
+      sendMsg("refused: turn the heater off before changing the sense wire setting");
+    } else if (arg != NULL && (!strcmp(arg, "0") || !strcmp(arg, "1"))) {
+      // Acted on between measurements (see loop), because turning it on means
+      // testing the wire with the ADC first. The config line follows then.
+      senseRequested = true;
+      senseWanted = (arg[0] == '1');
+    } else {
+      sendMsg("sense needs 0 or 1");
+    }
+    return true;
+  }
+
   // Everything below takes one number.
   static const char *const NUMERIC[] = {"sp", "duty", "kp", "ki", "maxduty", "tmax", "link"};
   bool known = false;
@@ -886,6 +950,46 @@ void setup() {
   burstBegin(tickMs);
 }
 
+// Runs in the gap between two measurement bursts. Acts on a waiting `sense`
+// command, and while the sense wire is in use proves it again every so often.
+// Returns true if it used the ADC, which takes about a tenth of a second.
+static bool serviceSenseWire() {
+  if (senseRequested) {
+    senseRequested = false;
+    if (mode != MODE_OFF) {  // the heater was started in the moment since the command
+      sendMsg("refused: turn the heater off before changing the sense wire setting");
+      return false;
+    }
+    if (!senseWanted) {
+      senseWire = false;
+      sendConfig();
+      return false;
+    }
+    uint8_t found = checkSenseWire();
+    if (found == SENSE_TIED) {
+      senseWire = true;
+      senseAge = 0;
+      sendConfig();
+    } else if (found == SENSE_FLOATING) {
+      sendMsg("refused: A3 is not tied to the sensor ground, so the sense wire cannot be used");
+    } else {
+      sendMsg("refused: could not test the sense wire");
+    }
+    return true;
+  }
+  if (!senseWire || ++senseAge < SENSE_RECHECK_CYCLES) return false;
+  senseAge = 0;
+  // Whatever the heater is doing, it holds that for the tenth of a second this
+  // takes. Reading against the board's ground is a sound measurement on any
+  // board, so losing the wire means going back to that, not shutting down.
+  if (checkSenseWire() == SENSE_FLOATING) {
+    senseWire = false;
+    sendMsg("sense wire lost: A3 is no longer tied to the sensor ground, so the sensors are read against the board ground again");
+    sendConfig();
+  }
+  return true;
+}
+
 void loop() {
   IWatchdog.reload();
   uint32_t now = millis();
@@ -934,6 +1038,11 @@ void loop() {
       }
       diagRequested = false;
       probeCount = 0;
+    }
+    if (serviceSenseWire()) {
+      now = millis();
+      tickMs = now;  // the test used part of this cycle; start it again
+      lastLoopMs = now;
     }
     burstBegin(now);
   }

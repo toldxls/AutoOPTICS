@@ -12,6 +12,15 @@ struct WireSim {
   int glitchSamples[2] = {0, 0};  // this many of the next samples on a channel read as open
   double excitation = 3.3;   // volts on the Ref+ node
   bool refFloating = false;  // Ref+ pin not actually connected to that node
+  // The sensors' ground (where the two NTC returns meet) and the chip's ground
+  // are joined by a conductor that can carry other current. groundOffset is the
+  // voltage of the first above the second. On a board with a sense wire, A3 and
+  // Ref- are tied to the sensors' ground; without one, A3 is left unconnected
+  // and floats at a3Float, and Ref- is at the chip's ground.
+  double groundOffset = 0.0;
+  bool senseWired = true;    // A3 and Ref- tied to the sensors' ground
+  double a3Float = 0.0;      // where an unconnected A3 sits, volts above the chip's ground
+  double a3SeriesOhms = 1000.0;  // resistance between a wired A3 and the sensors' ground
 
   // ---- the bus ----
   uint32_t latencyUs = 0;    // time every transaction takes
@@ -54,7 +63,7 @@ struct WireSim {
   int32_t sample() {
     const uint8_t *r = creg;
     if (r[1] & 0x01) return (int32_t)(25.0 / 0.03125) << 10;  // internal temperature sensor, 25 C
-    int mux = r[0] >> 4;              // 8, 9 -> AIN0, AIN1 vs AVSS; 12, 13 -> monitors
+    int mux = r[0] >> 4;              // 8, 9 -> AIN0, AIN1 vs AVSS; 2, 5 -> AIN0, AIN1 vs AIN3; 12, 13 -> monitors
     double gain = (double)(1 << ((r[0] >> 1) & 7));
     int vref = (r[1] >> 1) & 3;       // 0 internal 2.048 V, 1 external, 2 and 3 the supply
     double vin;
@@ -65,10 +74,12 @@ struct WireSim {
       if (vref >= 2) vin = 3.3 / 4;      // monitor follows the selected reference
       if (vref == 0) vin = 0.0012;       // internal selected: nothing useful
     }
-    else if (mux == 10 || mux == 11) vin = 0.0;
+    else if (mux == 10) vin = 0.0;
+    else if (mux == 11) vin = vA3(r);
     else if (mux == 13) { vin = 3.3 / 4; gain = 1; }
-    else if (mux == 8 || mux == 9) {
-      int ch = mux - 8;
+    else if (mux == 8 || mux == 9 || mux == 2 || mux == 5) {
+      bool againstA3 = mux < 8;
+      int ch = againstA3 ? (mux == 2 ? 0 : 1) : mux - 8;
       double ratio;
       bool glitch = glitchSamples[ch] > 0;
       if (glitch) glitchSamples[ch]--;
@@ -78,12 +89,28 @@ struct WireSim {
         double res = 10000.0 * exp(3435.0 * (1.0 / (tempC[ch] + 273.15) - 1.0 / 298.15));
         ratio = res / (res + 100000.0);
       }
-      vin = ratio * excitation;
+      // The divider stands between the Ref+ node and the sensors' ground.
+      vin = groundOffset + ratio * (excitation - groundOffset);
+      if (againstA3) vin -= vA3(r);
     } else return 0;                  // firmware picked an input we did not wire
-    double ref = vref == 1 ? (refFloating ? 0.01 : excitation) : (vref == 0 ? 2.048 : 3.3);
+    // The external reference is Ref+ minus Ref-, and Ref- follows the sensors' ground when it is wired to it.
+    double external = refFloating ? 0.01 : excitation - (senseWired ? groundOffset : 0.0);
+    double ref = vref == 1 ? external : (vref == 0 ? 2.048 : 3.3);
     if (mux == 12 || mux == 13) ref = 2.048;           // monitors always use the internal reference
     double code = ref > 0.01 ? vin * gain / ref * 8388608.0 : 8388607.0;
-    return code > 8388607.0 ? 8388607 : (int32_t)code;
+    if (code > 8388607.0) return 8388607;
+    if (code < -8388608.0) return -8388608;
+    return (int32_t)code;
+  }
+
+  // The voltage on A3 above the chip's ground. With 50 uA or so sourced into it
+  // (IDAC routed to AIN3), a pin tied to ground barely moves and a floating one
+  // is carried up to the current source's limit.
+  double vA3(const uint8_t *r) const {
+    static const double idacA[8] = {0, 10e-6, 50e-6, 100e-6, 250e-6, 500e-6, 1000e-6, 1500e-6};
+    double i = (r[3] >> 5) == 4 ? idacA[r[2] & 7] : 0.0;
+    if (!senseWired) return i > 0 ? 2.4 : a3Float;
+    return groundOffset + i * a3SeriesOhms;
   }
 
   // Every transaction takes time, and some do not get through.

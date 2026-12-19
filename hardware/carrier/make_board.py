@@ -20,7 +20,7 @@ import sys
 import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REV = "B"
+REV = "C"
 
 
 def find_footprints():
@@ -252,86 +252,134 @@ def assign_by_position(fp, wanted):
             pad.SetNet(net(match[0]))
 
 
-# Ref- reaches ground through R8 instead of directly. If the breakout is ever
-# plugged in turned end for end, this contact receives its 3.3 V supply pin;
-# through 1 kohm that is 3 mA and harmless, where a direct connection would put
-# 3.3 V on the ground plane. In normal use the reference input draws about
-# 10 nA (it is buffered inside the chip), so R8 shifts Ref- by 10 uV.
+# Ref- and the sense input A3 each reach the sensors' ground (SGND) through
+# 1 kohm, never directly. If the breakout is ever plugged in turned end for
+# end, the Ref- contact receives its 3.3 V supply pin; through 1 kohm that is
+# 3 mA and harmless, where a direct connection would put 3.3 V on the ground
+# plane. In normal use these inputs draw a few nanoamps, so each resistor
+# shifts its pin by microvolts.
 assign_by_position(J1, [(X_REFP, "REFP"), (X_A0, "A0"), (X_A1, "A1"), (X_A2, "A2"), (X_A3, "A3"), (X_REFN, "REFN")])
 assign_by_position(J2, [(X_3V3, "3V3"), (X_GND, "GND"), (X_SCL, "SCL"), (X_SDA, "SDA"), (X_DRDY, ""), (X_RST, "")])
 
 # ---------------------------------------------------------------- NTC terminals, top edge, wire entry upward
+# Each sensor has two wires. One goes to its input node (NTC0, NTC1). The other
+# goes to SGND, the sensors' own ground, which is separate copper from the
+# ground plane and meets it at one point only (NT2, further down).
 TERM2 = ("TerminalBlock_Phoenix", "TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal")
 T2 = "Phoenix Contact PT 1,5/2-3,5-H (1984617), 2-way screw terminal, 3.5 mm pitch, through-hole"
 TV = "Screw terminal 2-way"
 TY = 5.2
-J3 = place(*TERM2, "J3", TV, 16.0, TY, 180, {1: "A0", 2: "GND"}, part=T2, function="NTC block")
-J4 = place(*TERM2, "J4", TV, 25.0, TY, 180, {1: "A1", 2: "GND"}, part=T2, function="NTC oil")
+J3 = place(*TERM2, "J3", TV, 16.0, TY, 180, {1: "NTC0", 2: "SGND"}, part=T2, function="NTC block")
+J4 = place(*TERM2, "J4", TV, 25.0, TY, 180, {1: "NTC1", 2: "SGND"}, part=T2, function="NTC oil")
 
-# ---------------------------------------------------------------- excitation network, under the breakout
+# ---------------------------------------------------------------- sensing network, rev C
+#
+#   Ref+ --+--[100k R2]-- NTC0 --[1k R9 ]-- A0 pin --+
+#          |               |                          [10n C2]
+#          |             sensor                       |
+#          +--[100k R3]-- NTC1 --[1k R10]-- A1 pin --[10n C3]--+-- A3 pin --[1k R11]-- SGND
+#          |               |                                                             |
+#          |             sensor                               Ref- pin --[1k R8]--------+
+#          +--[100n C6]-- Ref- pin                      both sensor returns ------------+
+#                                                       SGND --(NT2)-- ground plane
+#
+# Why it is arranged this way:
+#  * A3 is the sense input. Firmware 0.3.1 can read A0 - A3 and A1 - A3, so any
+#    voltage between the sensors' ground and the converter's own ground drops
+#    out of the result. Ref- follows the same node, so the ratio is taken
+#    entirely between Ref+ and SGND. Older firmware reads A0 and A1 against the
+#    converter's ground and still works, because NT2 ties SGND to it.
+#  * Only the excitation current (about 30 uA a sensor) flows in SGND, and it
+#    leaves through NT2. Nothing else may connect SGND to ground: no vias.
+#  * R9, R10 and R11 stand between the outside world and the converter's pins.
+#    The inputs draw nanoamps, so 1 kohm costs microvolts; it limits the current
+#    if a bare sensor lead takes a static discharge. C2 and C3 sit on the
+#    converter's side of them, straight across the two inputs being measured,
+#    and keep radio pickup on the leads out of the conversion. They are C0G, a
+#    dielectric that neither ages nor turns vibration into voltage.
+#
+# Above the socket row: the terminals, the sensor nodes, the two dividers'
+# upper ends and the series resistors. Below it, under the breakout: the
+# reference filter, the input capacitors and the tie to ground. The sensor
+# nodes never pass between socket pins.
 R0603 = ("Resistor_SMD", "R_0603_1608Metric")
 C0603 = ("Capacitor_SMD", "C_0603_1608Metric")
 C0805 = ("Capacitor_SMD", "C_0805_2012Metric")
-BUS_Y = 23.1                                      # the Ref+ node runs along here
-PREC = "Yageo RT0603BRD07100KL (100 k, 0.1 %, 25 ppm/C, 0603)"
-DIV_Y = 20.9                                      # low enough to leave a line of pin names under the socket
-R2 = place(*R0603, "R2", "100k 0.1%", X_A0, DIV_Y, 90, {1: "REFP", 2: "A0"}, part=PREC)
-R3 = place(*R0603, "R3", "100k 0.1%", X_A1, DIV_Y, 90, {1: "REFP", 2: "A1"}, part=PREC)
-R1 = place(*R0603, "R1", "100R", X_REFP, 25.3, 90, {1: "3V3", 2: "REFP"}, part="100 ohm, 1 %, 0603")
-C1 = place(*C0805, "C1", "10uF", 28.4, BUS_Y, 0, {1: "REFP", 2: "GND"}, part="10 uF, X7R, 10 V or more, 0805")
-R8 = place(*R0603, "R8", "1k", X_REFN, DIV_Y, 90, {1: "GND", 2: "REFN"}, part="1 k, 1 %, 0603")
-# A2 and A3 are spare inputs, each brought to a test pad.
-TP_Y = 20.6
-TP1 = place("TestPoint", "TestPoint_Pad_D1.5mm", "TP1", "A3", X_A3, TP_Y, 0, {1: "A3"})
-TP2 = place("TestPoint", "TestPoint_Pad_D1.5mm", "TP2", "A2", X_A2, TP_Y, 0, {1: "A2"})
+PREC = "RESI PTFR0603B100KN9 (100 k, 0.1 %, 10 ppm/C thin film, 0603)"
+ONE_K = "Uniroyal 0603WAF1001T5E (1 k, 1 %, 0603)"
+CAP = "Yageo CC0603KRX7R9BB104 (100 nF, X7R, 50 V, 0603)"
+CIN = "Murata GCM1885C1H103GA16D (10 nF, C0G, 50 V, 2 %, 0603)"
+BUS_Y = 23.1                                      # the Ref+ node runs along here, under the breakout
+RS_Y = 13.1                                       # the row of upright resistors just above the socket
+CAP_Y = 20.35                                     # the row of upright capacitors just below it
+GAP_X = (X_A3 + X_REFN) / 2                       # Ref+ comes up between the A3 and Ref- pins
 
-for r, xa, name in ((R2, X_A0, "A0"), (R3, X_A1, "A1")):
-    for n in (1, 2):
-        px, py = pad_xy(r, n)
-        if py < DIV_Y:                             # upper pad goes up to the header pin
-            track(name, [(px, py), (xa, ANALOG_Y)])
-            assert r.FindPadByNumber(str(n)).GetNetname() == name, f"{r.GetReference()} is upside down"
-        else:                                      # lower pad joins the Ref+ node
-            track("REFP", [(px, py), (px, BUS_Y)])
-track("REFP", [(X_REFP, ANALOG_Y), (X_REFP, BUS_Y), (pad_xy(C1, 1)[0], BUS_Y)])
+
+def upright(kind, ref, value, x, y, top, bottom, part):
+    """An 0603 standing on a socket column; returns its (top, bottom) pad centres."""
+    fp = place(*kind, ref, value, x, y, 90, {2: top, 1: bottom}, part=part)
+    t, b = pad_xy(fp, 2), pad_xy(fp, 1)
+    assert t[1] < b[1], f"{ref} is upside down"
+    return t, b
+
+
+# series resistors and the upper ends, above the row
+r9t, r9b = upright(R0603, "R9", "1k", X_A0, RS_Y, "NTC0", "A0", ONE_K)
+r10t, r10b = upright(R0603, "R10", "1k", X_A1, RS_Y, "NTC1", "A1", ONE_K)
+r3t, r3b = upright(R0603, "R3", "100k 0.1%", X_A2, RS_Y, "NTC1", "REFP", PREC)
+r11t, r11b = upright(R0603, "R11", "1k", X_A3, RS_Y, "SGND", "A3", ONE_K)
+r8t, r8b = upright(R0603, "R8", "1k", X_REFN, RS_Y, "SGND", "REFN", ONE_K)
+R2 = place(*R0603, "R2", "100k 0.1%", X_REFP - 0.825, 11.0, 0, {1: "NTC0", 2: "REFP"}, part=PREC)
+r2n, r2r = pad_xy(R2, 1), pad_xy(R2, 2)
+assert r2n[0] < r2r[0] and abs(r2r[0] - X_REFP) < 0.01, "R2 is the wrong way round"
+for (x, y), name in ((r9b, "A0"), (r10b, "A1"), (r11b, "A3"), (r8b, "REFN")):
+    track(name, [(x, y), (x, ANALOG_Y)])
+# block sensor: terminal -> R2 and, over the top of the Ref+ column, -> R9
+NTC0_Y = 9.7
+track("NTC0", [(16.0, TY), (16.0, r2n[1]), r2n])
+track("NTC0", [(16.0, NTC0_Y), (X_A0, NTC0_Y), r9t])
+# oil sensor: terminal -> R10 and R3
+track("NTC1", [(25.0, TY), (25.0, r10t[1])])
+track("NTC1", [r10t, r3t])
+# Ref+ : up from its own pin to R2; and from under the breakout, up between the
+# A3 and Ref- pins and under R11's body, to R3
+track("REFP", [(X_REFP, ANALOG_Y), r2r])
+track("REFP", [(GAP_X, BUS_Y), (GAP_X, RS_Y), (27.1, RS_Y), (27.1, r3b[1]), r3b], KELVIN)
+# the sensors' ground: the two return terminals joined above their pads, then
+# east to R11 and R8 (the sense taps, which carry no current), and down the
+# left-hand edge to its one tie to the ground plane beside the ADC's ground pin
+SG_Y = 2.4
+SG_X = 10.8
+track("SGND", [(12.5, TY), (12.5, SG_Y), (21.5, SG_Y), (21.5, TY)])
+track("SGND", [(21.5, SG_Y), (GAP_X, SG_Y), (GAP_X, 11.2)])
+track("SGND", [r11t, (r11t[0], 11.2), (r8t[0], 11.2), r8t])
+NT2 = place("NetTie", "NetTie-2_SMD_Pad0.5mm", "NT2", "SGND-GND", 15.6, 23.5, 0, {1: "SGND", 2: "GND"})
+track("SGND", [(12.5, TY), (SG_X, TY), (SG_X, 23.5), pad_xy(NT2, 1)])
+track("GND", [pad_xy(NT2, 2), (17.2, 23.5)]); via("GND", 17.2, 23.5)
+
+# under the breakout: input capacitors across A0 - A3 and A1 - A3
+c2t, c2b = upright(C0603, "C2", "10nF C0G", X_A0, CAP_Y, "A0", "A3", CIN)
+c3t, c3b = upright(C0603, "C3", "10nF C0G", X_A1, CAP_Y, "A1", "A3", CIN)
+c6t, c6b = upright(C0603, "C6", "100nF", X_REFN, CAP_Y, "REFN", "REFP", CAP)
+for (x, y), name in ((c2t, "A0"), (c3t, "A1"), (c6t, "REFN")):
+    track(name, [(x, ANALOG_Y), (x, y)])
+track("A3", [c2b, c3b, (X_A3, c3b[1]), (X_A3, ANALOG_Y)])
+# A2 is a spare input, brought to a test pad.
+TP2 = place("TestPoint", "TestPoint_Pad_D1.5mm", "TP2", "A2", X_A2, 20.0, 0, {1: "A2"})
+track("A2", [(X_A2, ANALOG_Y), (X_A2, 20.0)])
+# reference filter: 3.3 V -> R1 -> Ref+, 10 uF to ground, 100 nF straight across Ref+ and Ref-
+R1 = place(*R0603, "R1", "100R", X_REFP, 25.3, 90, {1: "3V3", 2: "REFP"}, part="Uniroyal 0603WAF1000T5E (100 ohm, 1 %, 0603)")
+C1 = place(*C0805, "C1", "10uF", 26.5, 24.9, 0, {1: "REFP", 2: "GND"}, part="Samsung CL21B106KAYQNNE (10 uF, X7R, 25 V, 0805)")
 r1_top = min((pad_xy(R1, 1), pad_xy(R1, 2)), key=lambda p: p[1])
 r1_bot = max((pad_xy(R1, 1), pad_xy(R1, 2)), key=lambda p: p[1])
 assert R1.FindPadByNumber("2").GetPosition().y < R1.FindPadByNumber("1").GetPosition().y, "R1 is upside down"
-track("REFP", [(X_REFP, BUS_Y), r1_top])
+c1p, c1g = pad_xy(C1, 1), pad_xy(C1, 2)
+track("REFP", [(X_REFP, ANALOG_Y), (X_REFP, BUS_Y), r1_top])
+track("REFP", [(X_REFP, BUS_Y), (GAP_X, BUS_Y)])
+track("REFP", [(c1p[0], BUS_Y), c1p])
+track("REFP", [(GAP_X, c6b[1]), c6b])
 track("3V3", [r1_bot, (X_3V3, DIGITAL_Y)])
-c1g = pad_xy(C1, 2)
 track("GND", [c1g, (c1g[0] + 1.5, c1g[1])]); via("GND", c1g[0] + 1.5, c1g[1])
-r8_top = min((pad_xy(R8, 1), pad_xy(R8, 2)), key=lambda p: p[1])
-r8_bot = max((pad_xy(R8, 1), pad_xy(R8, 2)), key=lambda p: p[1])
-assert R8.FindPadByNumber("2").GetPosition().y < R8.FindPadByNumber("1").GetPosition().y, "R8 is upside down"
-track("REFN", [(X_REFN, ANALOG_Y), r8_top])
-track("GND", [r8_bot, (r8_bot[0], c1g[1]), (c1g[0] + 1.5, c1g[1])])
-track("A3", [(X_A3, ANALOG_Y), (X_A3, TP_Y)])
-
-# ---------------------------------------------------------------- sensor inputs: header pin -> filter cap -> terminal
-CAP = "100 nF, X7R, 16 V or more, 0603"
-C2 = place(*C0603, "C2", "100nF", 18.2, 11.6, 90, {1: "A0", 2: "GND"}, part=CAP)
-C3 = place(*C0603, "C3", "100nF", X_A1 - 0.82, 13.0, 0, {1: "GND", 2: "A1"}, part=CAP)
-C6 = place(*C0603, "C6", "100nF", X_REFN + 0.82, 13.0, 0, {1: "REFN", 2: "GND"}, part=CAP)
-track("REFN", [(X_REFN, ANALOG_Y), pad_xy(C6, 1)])
-c6g = pad_xy(C6, 2)
-track("GND", [c6g, (c6g[0], c6g[1] - 1.3)]); via("GND", c6g[0], c6g[1] - 1.3)
-track("A0", [(X_A0, ANALOG_Y), (X_A0, 13.0), (16.0, 13.0), (16.0, TY)])
-track("A1", [(X_A1, ANALOG_Y), (X_A1, 10.5), (25.0, 10.5), (25.0, TY)])
-track("A2", [(X_A2, ANALOG_Y), (X_A2, TP_Y)])
-for cap, sig in ((C2, "A0"), (C3, "A1")):
-    for n in (1, 2):
-        px, py = pad_xy(cap, n)
-        name = cap.FindPadByNumber(str(n)).GetNetname()
-        if name == "GND":
-            if cap is C2:
-                track("GND", [(px, py), (px, py - 1.2)]); via("GND", px, py - 1.2)
-            elif cap is C3:
-                track("GND", [(px, py), (px, py - 1.3)]); via("GND", px, py - 1.3)
-            else:
-                track("GND", [(px, py), (px, py + 1.2)]); via("GND", px, py + 1.2)
-        elif cap is C2:
-            track("A0", [(px, py), (px, 13.0)])
 
 # ---------------------------------------------------------------- I2C and 3.3 V run east to the current monitor
 # 3.3 V leaves its pin on the back of the board to get past the two I2C lines.
@@ -373,10 +421,10 @@ J8 = place(*TERM2, "J8", TV, 86.8, 46.5, 90, {1: "VHEAT", 2: "VSENSE"}, part=T2,
 # leaves room to run the heater at about 1 A, and trips at 2.5 A. It does not
 # protect against a MOSFET stuck on (that current is the normal current): the
 # thermal cutoff does.
-F1 = place("Fuse", "Fuse_1812_4532Metric", "F1", "PTC 1.25A", 79.0, 36.0, 0, {1: "VFUSE", 2: "SUP+"},
-           part="Bourns MF-MSMF125/16X-2 (resettable fuse, 1.25 A hold, 2.5 A trip, 16 V, 1812)")
+F1 = place("Fuse", "Fuse_1812_4532Metric", "F1", "PTC 1.1A", 79.0, 36.0, 0, {1: "VFUSE", 2: "SUP+"},
+           part="Bourns MF-MSMF110/16-2 (resettable fuse, 1.1 A hold, 2.2 A trip, 16 V, 1812)")
 RS = place("Resistor_SMD", "R_1206_3216Metric", "R7", "0R05 1%", 73.0, 36.0, 0, {1: "VSENSE", 2: "VFUSE"},
-           part="50 milliohm, 1 %, 0.5 W or more, 1206 current-sense resistor")
+           part="TA-I RLM12FTCMR050 (50 milliohm, 1 %, 1 W, 1206 current-sense resistor)")
 j6p, j6n = pad_xy(J6, 1), pad_xy(J6, 2)
 j8out, j8in = pad_xy(J8, 1), pad_xy(J8, 2)
 assert j6n[1] < j6p[1] and j8in[1] < j8out[1], "right-edge terminals are not oriented as expected"
@@ -402,8 +450,8 @@ J7 = place("Connector_PinSocket_2.54mm", "PinSocket_1x04_P2.54mm_Vertical", "J7"
 assign_by_position(J7, [(X_DGND, "PGND"), (X_DVIN, "VHEAT"), (X_DSIG, "GATE_OUT"), (X_DOUT, "")])
 BY = 60.8
 J9 = place(*TERM2, "J9", TV, 61.5, BY, 0, {1: "GATE_IN", 2: "GND"}, part=T2, function="GATE")
-R5 = place(*R0603, "R5", "330R", 67.5, 53.6, 0, {1: "GATE_IN", 2: "GATE_OUT"}, part="330 ohm, 1 %, 0603")
-R6 = place(*R0603, "R6", "100k", 60.68, 52.6, 0, {1: "GND", 2: "GATE_IN"}, part="100 k, 1 %, 0603")
+R5 = place(*R0603, "R5", "330R", 67.5, 53.6, 0, {1: "GATE_IN", 2: "GATE_OUT"}, part="Uniroyal 0603WAF3300T5E (330 ohm, 1 %, 0603)")
+R6 = place(*R0603, "R6", "100k", 60.68, 52.6, 0, {1: "GND", 2: "GATE_IN"}, part="Uniroyal 0603WAF1003T5E (100 k, 1 %, 0603)")
 # Heater supply from the cutoff terminal up to the driver socket, on the back
 # of the board: up the right-hand edge, then in under the driver.
 track("VHEAT", [j8out, (89.8, j8out[1]), (89.8, 28.0), (X_DVIN, 28.0), (X_DVIN, DRV_Y)], PWR, B)
@@ -455,8 +503,12 @@ for i, (dx, dy) in enumerate(((2.54, 2.54), (2.54, 15.24), (22.86, 2.54), (22.86
 # there for the moment of fitting, to be matched against the names printed on
 # each breakout.
 SILK = pcbnew.F_SilkS
-box(SILK, AX, AY, AX + 25.4, AY + 17.78)
-text("ADC BREAKOUT", 25.6, 25.7, 1.0)
+# The breakout's outline. Its top edge is left open over the row of resistors
+# that stand just above the analog socket, so no ink lands on their pads.
+for a, b in (((AX, AY), (X_REFP - 0.9, AY)), ((X_REFN + 0.9, AY), (AX + 25.4, AY)),
+             ((AX + 25.4, AY), (AX + 25.4, AY + 17.78)), ((AX + 25.4, AY + 17.78), (AX, AY + 17.78)), ((AX, AY + 17.78), (AX, AY))):
+    line(SILK, a[0], a[1], b[0], b[1])
+text("ADC BREAKOUT", 24.4, 22.15, 0.8)
 text("< ANALOG PINS THIS EDGE", 50.0, ANALOG_Y, 1.0)       # these two stay visible with the breakout fitted
 text("< POWER AND I2C PINS", 49.0, DIGITAL_Y, 1.0)
 for x, name in zip(COL, ("R+", "A0", "A1", "A2", "A3", "R-")):
@@ -473,7 +525,7 @@ text("GND V+ SIG OUT", MX + 12.7, MY + 12.6, 0.8)
 box(SILK, FX, FY, FX + 50.8, FY + 22.86)
 text("FEATHER", FX + 25.4, FY + 11.4, 1.2)
 text("USB", FX + 2.0, FY + 11.4, 0.8, rot=90)
-text("NTC BLOCK", 13.6, 9.8, 0.8)
+text("NTC BLOCK", 12.9, 9.9, 0.8)
 text("NTC OIL", 23.4, 9.3, 0.8)
 text("SUPPLY", 79.6, 30.4, 0.9)
 text("-", 82.5, j6n[1], 1.2, bold=True)          # each sign beside its own screw
@@ -526,6 +578,15 @@ def ref_order(ref):
     return letters, int(ref[len(letters):])
 
 
+# Board-house (LCSC / JLCPCB) numbers for the surface-mount parts, looked up on
+# 2026-12-18. Stock changes, so check each one on the quote page. The sockets
+# and terminals are fitted by hand and are left blank.
+LCSC = {
+    "C1": "C3039694", "C2": "C20042067", "C3": "C20042067", "C5": "C14663", "C6": "C14663",
+    "F1": "C210834", "R1": "C22775", "R2": "C394537", "R3": "C394537", "R5": "C23138",
+    "R6": "C25803", "R7": "C912768", "R8": "C21190", "R9": "C21190", "R10": "C21190", "R11": "C21190",
+    "U1": "C49851",
+}
 through_hole = {fp.GetReference() for fp in board.GetFootprints() if fp.GetAttributes() & pcbnew.FP_THROUGH_HOLE}
 groups = {}
 for ref, (value, footprint, part, function) in PARTS.items():
@@ -536,7 +597,7 @@ with open(os.path.join(HERE, "fab", "bom.csv"), "w", newline="") as f:
     for (part, footprint), g in sorted(groups.items(), key=lambda item: ref_order(sorted(item[1]["refs"], key=ref_order)[0])):
         refs = sorted(g["refs"], key=ref_order)
         used = "; ".join(f"{r} {PARTS[r][3]}" for r in refs if PARTS[r][3])
-        w.writerow([g["value"], ",".join(refs), footprint, "", part,
+        w.writerow([g["value"], ",".join(refs), footprint, LCSC.get(refs[0], ""), part,
                     "through-hole" if refs[0] in through_hole else "surface-mount", used])
 
 

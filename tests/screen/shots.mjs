@@ -13,10 +13,10 @@ const OIL = JSON.stringify({ nRef: 1.7, tRef: 25, dndt: -0.00068 });
 await withChrome(async ({ chrome, wrapPage, KIT }) => {
   for (const dark of [false, true]) {
     for (const [w, h] of [[1380, 900], [800, 1100]].concat(process.env.SHOTS_TALL ? [[1380, 1500]] : [])) {
-      for (const state of ['idle', 'holding', 'fault', 'prefs']) {
+      for (const state of ['idle', 'holding', 'fault', 'prefs', 'cal']) {
         const site = newSite();
         const url = writeCopy(site, buildCopy(site));
-        const before = `window.__kitOptions = { granted: false };\n` +
+        const before = `window.__kitOptions = { granted: ${state === 'cal'} };\n` +
           (state === 'idle' ? '' : `try { localStorage.setItem('autooptics.oil.v1', ${JSON.stringify(OIL)}); } catch (e) {}\n`) + KIT;
         const page = wrapPage(await chrome.newPage({ width: w, height: h, dark, before }));
         await page.open(url);
@@ -25,6 +25,15 @@ await withChrome(async ({ chrome, wrapPage, KIT }) => {
           await __kit.go(300);
           if (state === 'prefs') { document.querySelector('#viewSeg [data-view=prefs]').click(); return; }
           if (state === 'idle') return;
+          if (state === 'cal') {                              // a real (pretend) board, calibrated on gallium
+            __kit.board.knobs.fixOil = 29.64;
+            await __kit.go(70000);
+            __kit.$('calBox').open = true;
+            __kit.click('calGaBtn');
+            await __kit.go(70000);
+            scrollTo(0, 0);
+            return;
+          }
           __kit.click('simBtn');
           await __kit.go(200);
           __kit.change('spInput', '23.5');
