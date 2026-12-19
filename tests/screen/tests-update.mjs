@@ -1,6 +1,7 @@
 // Tests of the self-update: what gets installed, and above all what does not.
 // Releases are signed here with a throw-away key (KEY); the copies under test
 // carry its public half in place of the real one.
+import fs from 'node:fs';
 import { test, BUILT_IN, KEY, OTHER_KEY, sign, buildCopy, newSite } from './harness.mjs';
 
 // These tests open the page from the pretend server (http://127.0.0.1), as the
@@ -192,6 +193,46 @@ test('update: a restart that does not bring the new version in', async t => {
   await p.until(RUNNING(NEW));
   const next = await state(p);
   t.check('A the next start runs it', next.version === NEW && next.ran.join() === 'release', next);
+});
+
+// The swap must replace the page, not add to it. If the stored build is written
+// while the browser is still reading the page from disk, the browser appends it
+// to what is already there: two screens, one under the other, the new code
+// driving the old layout. That happened on a Windows machine with 0.4.0 on disk.
+const COPIES = `({ screens: document.querySelectorAll('#viewStage').length, headers: document.querySelectorAll('header').length,
+  olds: document.querySelectorAll('#oldScreen').length, version: AUTOOPTICS.version, started: AUTOOPTICS.started, ran: (window.__ran || []).join(),
+  works: !!document.getElementById('connectBtn') && document.getElementById('verTag').textContent })`;
+test('update: swapping in while the page is still arriving', async t => {
+  // 1. This build on disk, slow to arrive, with a signed newer build in storage.
+  const site = newSite();
+  site.slowTail = 700;
+  const good = buildCopy(site, { version: NEW, mark: 'release' });
+  const p = await t.open({ site, viaServer: true, kit: { granted: false }, before: plant({ version: NEW, html: good, sig: sign(KEY, good), accepted: true }) });
+  await p.until(RUNNING(NEW));
+  const a = await p.run(COPIES);
+  t.check('A a page still arriving is replaced by the stored build, not added to: one screen, and it is the new one',
+    a.screens === 1 && a.headers === 1 && a.version === NEW && a.ran === 'release' && a.works === `v${NEW}`, a);
+
+  // 2. The released 0.4.0 start-up script on disk (it writes too early), loading this build from storage.
+  const boot040 = fs.readFileSync(new URL('./fixtures/bootstrap-0.4.0.js', import.meta.url), 'utf8')
+    .replace(/UPDATE_PUBLIC_KEY = '[A-Za-z0-9+/=]+'/, `UPDATE_PUBLIC_KEY = '${KEY.pub}'`);
+  const host = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><script>${boot040}</` + `script><title>AutoOPTICS stage</title></head>
+<body><main id="oldScreen"><header>the 0.4.0 screen</header><div id="viewStage">old</div></main>
+<script>AUTOOPTICS.start = function () { AUTOOPTICS.started = true; window.__ran = (window.__ran || []).concat('old'); };</` + `script>
+<script>AUTOOPTICS.boot();</` + `script>
+</body></html>`;
+  const site2 = newSite();
+  site2.slowTail = 700;
+  const next = buildCopy(site2, { version: NEW, mark: 'release' });
+  const q = await t.open({ site: site2, viaServer: true, html: host, kit: { granted: false }, before: plant({ version: NEW, html: next, sig: sign(KEY, next), accepted: true }) });
+  await q.until(RUNNING(NEW));
+  await q.until(`document.readyState === 'complete'`);
+  const b = await q.run(COPIES);
+  t.check('A loaded too early by a 0.4.0 copy, this build notices and replaces the page itself: one screen, nothing left of the old one',
+    b.screens === 1 && b.headers === 1 && b.olds === 0 && b.version === NEW && b.ran === 'release,release' && b.works === `v${NEW}`, b);   // its text is read twice: once added to the old page, once properly
+  const st = await q.fn(() => ({ pending: localStorage.getItem('autooptics.update.pending'), bad: localStorage.getItem('autooptics.update.bad'),
+    installed: AUTOOPTICS.installed, stored: !!localStorage.getItem('autooptics.update.v1') }));
+  t.check('A and it counts as a good start: nothing marked as failed, the download kept', st.pending === null && st.bad === null && st.stored && st.installed === '0.4.0', st);
 });
 
 test('update: older versions are never installed', async t => {

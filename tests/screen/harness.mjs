@@ -55,7 +55,19 @@ export async function startServer() {
       send(404, 'text/plain', 'not found');
     };
     // A held or downed site stands for GitHub being slow or away; the page itself still loads.
-    if (what.startsWith('page/')) { const body = site.files[what]; return body === undefined ? send(404, 'text/plain', 'not found') : send(200, 'text/html; charset=utf-8', body); }
+    if (what.startsWith('page/')) {
+      const body = site.files[what];
+      if (body === undefined) return send(404, 'text/plain', 'not found');
+      if (!site.slowTail) return send(200, 'text/html; charset=utf-8', body);
+      // A page that is slow to finish arriving: everything up to the end of its
+      // last script at once, the closing tags a while later. The browser is
+      // then still reading the page when that script's work completes.
+      const cut = body.lastIndexOf('</body>');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.write(body.slice(0, cut) + '<!-- ' + 'still arriving '.repeat(4000) + '-->');
+      setTimeout(() => res.end(body.slice(cut)), site.slowTail);
+      return;
+    }
     if (site.hold) site.hold.then(answer); else answer();
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

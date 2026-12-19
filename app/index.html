@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.4.1';
+  var BUILT_IN = '0.4.2';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -55,6 +55,19 @@
 
   var before = window.AUTOOPTICS;          // present when this is a downloaded build that was just swapped in
   var hosted = location.protocol === 'https:';
+
+  // Replacing the page only works once the browser has finished reading the
+  // one it is replacing. Written any earlier, the new page is added to the end
+  // of the old one: two screens, one under the other. So always wait.
+  function whenParsed(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
+    else fn();
+  }
+  function replacePage(html) { document.open(); document.write(html); document.close(); }
+  // Screen 0.4.0 did not wait. A copy with 0.4.0 on disk can therefore write
+  // this build into its own half-read page. That shows here as a body that
+  // already exists while this script, in the head, is only just running.
+  var addedToOldPage = !!before && !!document.body && !before.redone;
   var app = window.AUTOOPTICS = {
     version: BUILT_IN, installed: before ? before.installed : BUILT_IN,
     newer: newer, verify: verify, store: store, session: session,
@@ -69,6 +82,7 @@
       document.documentElement.style.visibility = '';
       if (typeof app.start === 'function') app.start();
     }
+    if (before && addedToOldPage) return startOver();
     if (before) return startHere();        // this is the downloaded build; it was verified just before the swap
     // A copy served from a web address is refreshed simply by loading it, and
     // must never run code taken from storage.
@@ -95,9 +109,26 @@
         return startHere();
       }
       if (!tried) store.set(PENDING_KEY, update.version + '@' + Date.now());
-      document.open(); document.write(update.html); document.close();
+      whenParsed(function () { replacePage(update.html); });
     });
   };
+  // This build was added to the end of an old page (see addedToOldPage). Start
+  // nothing; wait for the old page to finish arriving, then replace it properly
+  // with this build's own stored text, checked once more. If that text is not
+  // there, fall back to the copy on disk.
+  function startOver() {
+    document.documentElement.style.visibility = 'hidden';
+    var useDiskCopy = function () { location.replace(location.href.split('#')[0].split('?')[0] + '?builtin'); };
+    whenParsed(function () {
+      var mine = read(UPDATE_KEY);
+      if (!mine || mine.version !== BUILT_IN || typeof mine.html !== 'string' || typeof mine.sig !== 'string') return useDiskCopy();
+      verify(mine.html, mine.sig).then(function (ok) {
+        if (!ok) return useDiskCopy();
+        app.redone = true;                 // the page written next sees this and starts normally
+        replacePage(mine.html);
+      });
+    });
+  }
 })();
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
