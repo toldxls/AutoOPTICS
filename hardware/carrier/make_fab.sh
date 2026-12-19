@@ -37,7 +37,13 @@ export KICAD_FOOTPRINTS="$FOOTPRINTS"
 LOG="$(mktemp)"; trap 'rm -f "$LOG"' EXIT
 
 # 1. Generate. KiCad's Python prints two harmless start-up lines; hide only those.
-rm -rf fab && mkdir -p fab/gerbers
+# Replace only the files this script makes. Anything else kept in fab/, such as
+# the board house's own parts list for an order, is left alone.
+mkdir -p fab
+rm -rf fab/gerbers
+rm -f fab/bom.csv fab/placement.csv fab/carrier_gerbers.zip fab/drc_report.txt \
+      fab/bom_through_hole.csv fab/placement_through_hole.csv
+mkdir -p fab/gerbers
 if ! "$PY" make_board.py >"$LOG" 2>&1; then
   cat "$LOG" >&2
   echo "make_board.py failed; nothing was written to fab/" >&2
@@ -72,7 +78,7 @@ run "$CLI" pcb export drill --format excellon --excellon-units mm --excellon-sep
 run "$CLI" pcb export pdf --mode-single --layers "F.SilkS,F.Fab,Edge.Cuts,F.Cu" --black-and-white \
   --output carrier_1to1.pdf carrier.kicad_pcb
 run "$CLI" pcb render --side top --width 1500 --height 1100 --background opaque --quality basic \
-  --perspective --rotate "-25,0,-15" --zoom 0.9 --output carrier_render.png carrier.kicad_pcb
+  --perspective --rotate "-25,0,-15" --zoom 0.8 --output carrier_render.png carrier.kicad_pcb
 [ -s carrier_1to1.pdf ] && [ -s carrier_render.png ] || { echo "the drawing or the picture was not written" >&2; exit 1; }
 
 echo "fab/ is ready:"; ls -1 fab

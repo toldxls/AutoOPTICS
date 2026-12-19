@@ -1,28 +1,24 @@
 ** Drc report for carrier.kicad_pcb **
-** Created on 2026-12-19T08:18:24 **
+** Created on 2026-12-19T11:05:53 **
 ** Report includes: Errors, Warnings, Exclusions **
 
-** Found 5 DRC violations **
+** Found 4 DRC violations **
 [silk_edge_clearance]: Silkscreen clipped by board edge
     Rule: board setup constraints silk; warning
-    @(100.0000 mm, 70.0000 mm): Segment on Edge.Cuts
-    @(116.0000 mm, 70.5800 mm): Polygon of J3 on F.Silkscreen
-[silk_edge_clearance]: Silkscreen clipped by board edge
-    Rule: board setup constraints silk; warning
-    @(192.0000 mm, 70.0000 mm): Segment on Edge.Cuts
-    @(191.4200 mm, 116.5000 mm): Polygon of J8 on F.Silkscreen
-[silk_edge_clearance]: Silkscreen clipped by board edge
-    Rule: board setup constraints silk; warning
-    @(192.0000 mm, 136.0000 mm): Segment on Edge.Cuts
-    @(161.5000 mm, 135.4200 mm): Polygon of J9 on F.Silkscreen
-[silk_edge_clearance]: Silkscreen clipped by board edge
-    Rule: board setup constraints silk; warning
-    @(192.0000 mm, 70.0000 mm): Segment on Edge.Cuts
-    @(191.4200 mm, 106.0000 mm): Polygon of J6 on F.Silkscreen
-[silk_edge_clearance]: Silkscreen clipped by board edge
-    Rule: board setup constraints silk; warning
-    @(100.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(103.0000 mm, 70.0000 mm): Segment on Edge.Cuts
     @(125.0000 mm, 70.5800 mm): Polygon of J4 on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(176.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(175.4200 mm, 116.5000 mm): Polygon of J6 on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(103.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(165.4000 mm, 70.5800 mm): Polygon of J8 on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(103.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(116.0000 mm, 70.5800 mm): Polygon of J3 on F.Silkscreen
 
 ** Found 0 unconnected pads **
 

@@ -55,9 +55,8 @@ grain's index.
    **Optical values** underneath gives each direction's mean index and the
    birefringence between the two. You can save the lot as a CSV.
 
-Use sodium light (589 nm) if you can, because that's the wavelength the
-bottle's index is quoted for; in white light the Becke line turns coloured near
-the match.
+Match in yellow light at 589 nm, the wavelength the bottle's index is quoted
+for. See "The light" below for why it matters and which filter to use.
 
 An index is shown like `1.8012(3)`: the value, then its uncertainty in the last
 digit. That bracket combines three things: the oil sensor's accuracy (a 1 % NTC
@@ -68,6 +67,40 @@ is another matter: the sensor and bottle errors are the same for both and
 cancel, leaving only the noise, so a birefringence can still be good to the
 fifth decimal. How well you judge the match by eye isn't in the bracket at all;
 it shows up as scatter between repeated matches.
+
+## The light
+
+Match in single-colour light, not white light. An oil's index changes with
+colour much faster than a mineral's does, so the two only agree at one
+wavelength at a time. In white light the outline never quite disappears: near
+the match you see a bluish fringe moving one way and an orange one moving the
+other, and judging the match from those colours is good to about ±0.001 to
+0.002. In light of one colour the outline does vanish, and the match is good
+to ±0.0002 to 0.0005. Simply looking for least contrast in white light is
+worse still, because the eye is most sensitive in the green and the match it
+picks sits about 0.003 away from the 589 nm value on the bottle.
+
+The simplest fix is a narrow bandpass filter over the lamp. The one chosen for
+this stage:
+
+| | |
+|---|---|
+| Filter | Edmund Optics #65-162, TECHSPEC hard-coated bandpass |
+| Centre wavelength | 589 nm ± 2 |
+| Bandwidth | 10 nm ± 2 |
+| Blocking | OD 4 or better from 200 to 1200 nm |
+| Transmission in band | 85 % or more |
+| Size | 25 mm across in a 5 mm thick ring, 21 mm clear opening |
+
+It has to be a bandpass, not a shortpass, and the blocking matters: with only
+OD 2 the white light leaking through would be about a third as bright as the
+yellow. Put the filter where the light is parallel, over the light port in the
+microscope's base, and keep it flat; tilted, or in the converging light just
+under the condenser, an interference filter passes a shorter wavelength. The
+field will look dim, because the filter keeps only a few percent of the lamp's
+output. Each nanometre of error in the centre wavelength is worth about 0.0001
+of index in these oils, so the ±2 nm tolerance is small beside everything else.
+The same filter comes in 12.5 mm and 50 mm sizes if the port needs it.
 
 ## Calibrating the oil sensor
 
@@ -117,7 +150,8 @@ anything here.
 | Closed-loop hold | Run once: held ±0.03 °C after a 0.27 °C overshoot. The default gains are still placeholders |
 | Heater resistance | Calculated from the wire (1.27 Ω), not measured |
 | Signed updates | From screen 0.4.0 on |
-| Carrier board, rev C | Designed, not built. Adds a sense wire for the sensors' ground and protection on the inputs |
+| Carrier board, rev F | Designed and checked against the parts' datasheets and Adafruit's board files; not yet built. All three boards plug in, and the board house fits every part |
+| 589 nm filter for the lamp | Chosen (see "The light"); not yet tried |
 | Oil sensor calibration on gallium | In the screen from 0.5.0. Tried against the test board only, not yet with real gallium |
 | Index calibration (setpoint → refractive index) | Not started. Matches can be recorded |
 
