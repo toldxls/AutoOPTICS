@@ -28,4 +28,13 @@ if curl -s -o /dev/null --max-time 1 "$URL"; then
 fi
 
 ( sleep 0.6; open -a "$BROWSER" "$URL" ) &
-exec python3 -m http.server "$PORT" --bind 127.0.0.1
+# Python's ready-made server with one thing left out: it looks up this
+# computer's own name before it starts listening, which can take half a minute
+# on some networks. The Mac launcher starts the same server.
+exec python3 -c 'import functools, http.server, socketserver, sys
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+print("Serving the screen at http://127.0.0.1:%s/  (Ctrl-C to stop)" % sys.argv[1])
+Server(("127.0.0.1", int(sys.argv[1])), functools.partial(http.server.SimpleHTTPRequestHandler, directory=".")).serve_forever()' "$PORT"

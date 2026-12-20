@@ -8,6 +8,53 @@ The notes for a release are written here first. `tools/release.sh` and
 `tools/release-firmware.sh` publish the section for the version being released
 as that release's notes on GitHub, and refuse to go on without one.
 
+## Screen 0.9.2 (20 December 2026)
+
+Screen 0.9.2. The screen itself hasn't changed: this release is for the Mac
+app that opens it, and for the downloads. Copies that are already installed
+will move to 0.9.2 by themselves, but to get the fixed Mac app you need to
+download the Mac zip again.
+
+### The Mac app opens promptly on a slow network
+
+The app starts a small server on your Mac and opens the screen from it, which
+is what lets the browser remember the USB port and keep your readings, matches
+and calibration between sessions. Two things could go wrong with that.
+
+- **The server could take half a minute to start.** Python's ready-made server
+  looks up the computer's own name before it starts listening, and on some
+  networks that lookup is very slow. The app now starts the same server without
+  the lookup. On a Mac where the lookup takes 30 seconds, the screen used to
+  take 30 seconds to open; it now opens in under one.
+- **If the server was slow, the app gave up after three seconds**, tried its
+  three other addresses, left a server running on each, and opened the screen
+  straight from disk. Opened that way the screen looks empty, because
+  everything it keeps is stored under the server's address. The app now waits
+  for its server for as long as it's still starting, and stops any it doesn't
+  use. (This part was already in the Mac zip that replaced the first one on
+  the 0.9.1 page.)
+
+### The downloads
+
+- This page has the two zips only. The firmware has releases of its own now:
+  look for the newest one named **Firmware** on the releases page.
+- The Windows launcher is no longer described as untested. It's run on a
+  Windows machine by the automated tests before every release: from folders
+  with awkward names, from the real zip extracted the way "Extract All" does,
+  and with the real Edge, waiting for the window to take the page's title.
+- Both zips are built, unpacked and checked file by file by the tests, and
+  each launcher is started from its own unpacked zip.
+
+### For anyone working on it
+
+- The serial protocol is written down once (`docs/protocol.json`), and the
+  firmware, the screen's simulator and the tests' stand-in board are all run
+  against the same hundred cases made from it.
+- The README is now a front page; its contents moved into a user guide, a
+  build guide and a developer guide under `docs/`.
+- Release notes live in `CHANGELOG.md`, and big recordings on a Recordings
+  release.
+
 ## Firmware 0.3.2 (20 December 2026)
 
 Firmware 0.3.2 for the Adafruit Feather STM32F405. It's the first firmware

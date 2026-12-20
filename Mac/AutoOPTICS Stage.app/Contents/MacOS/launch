@@ -59,19 +59,34 @@ done
 # without them, running it pops up an installer instead.
 if [ -z "$PY" ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then PY=/usr/bin/python3; fi
 
+# ---- the server
+# Python's ready-made one (python3 -m http.server) looks up this computer's own
+# name before it starts listening, and on a Mac whose network answers that
+# slowly the screen would not open for half a minute. This is the same server
+# with that lookup left out. It is given the port, the folder to serve, and a
+# last word that only marks it as this launcher's (see stale_own_server).
+SERVE='import functools, http.server, socketserver, sys
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+Server(("127.0.0.1", int(sys.argv[1])), functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[2])).serve_forever()'
+MARK="autooptics-stage-screen"
+
 # ---- find or start a server that is really serving THIS copy of the screen
 answers()   { /usr/bin/curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$1/"; }
 serves_us() { /usr/bin/curl -fs --max-time 2 "http://127.0.0.1:$1/index.html" | /usr/bin/cmp -s - "$PAGE_DIR/index.html"; }
 # A server this launcher started earlier, from a folder that has since changed
-# (an older copy, a moved or re-downloaded one). Recognised by its exact
-# command line; anything else on the port is left alone.
+# (an older copy, a moved or re-downloaded one). Recognised by its command
+# line: the mark this launcher ends it with, or the ready-made server exactly
+# as copies up to 0.9.1 started it. Anything else on the port is left alone.
 stale_own_server() {
   local pid cmd
   pid="$(/usr/sbin/lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1)"
   [ -n "$pid" ] || return 1
   cmd="$(/bin/ps -o command= -p "$pid" 2>/dev/null)"
   case "$cmd" in
-    *"-m http.server $1 --bind 127.0.0.1 --directory "*) echo "$pid"; return 0 ;;
+    *" $MARK"|*"-m http.server $1 --bind 127.0.0.1 --directory "*) echo "$pid"; return 0 ;;
   esac
   return 1
 }
@@ -88,11 +103,11 @@ for PORT in $FIRST_PORT 8766 8767 8768; do
     answers "$PORT" && continue
   fi
   [ -n "$PY" ] || break
-  nohup "$PY" -m http.server "$PORT" --bind 127.0.0.1 --directory "$PAGE_DIR" >/dev/null 2>&1 &
+  nohup "$PY" -c "$SERVE" "$PORT" "$PAGE_DIR" "$MARK" >/dev/null 2>&1 &
   SERVER=$!
   # Python can take several seconds to get going on a Mac that has just started
-  # or is busy. Wait for it as long as it is still running (20 s at most); if
-  # it has stopped, the port was taken after all and there is nothing to wait for.
+  # or is busy. Wait for it as long as it is still running (a hundred tries);
+  # if it has stopped, the port was taken after all and there is nothing to wait for.
   for _ in $(/usr/bin/seq 1 100); do
     serves_us "$PORT" && break
     kill -0 "$SERVER" 2>/dev/null || break

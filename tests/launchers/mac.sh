@@ -60,7 +60,13 @@ printf '%s\n' "\$@" >> "$LOG/osascript"
 EOF
 # A Python that takes five seconds to get going, as a cold or busy Mac's can.
 printf '#!/bin/bash\nsleep 5\nexec "%s" "$@"\n' "$PYTHON" > "$STUBS/slowpython"
-chmod 755 "$STUBS/open" "$STUBS/osascript" "$STUBS/slowpython"
+# A Python on a Mac where looking up the computer's own name takes half a minute,
+# as it does on GitHub's test Macs. Python's ready-made web server does that
+# lookup before it starts listening.
+mkdir -p "$STUBS/slowsite"
+printf 'import socket, time\ndef getfqdn(name=""):\n    time.sleep(30)\n    return "slow.example"\nsocket.getfqdn = getfqdn\n' > "$STUBS/slowsite/sitecustomize.py"
+printf '#!/bin/bash\nPYTHONPATH="%s" exec "%s" "$@"\n' "$STUBS/slowsite" "$PYTHON" > "$STUBS/slowlookup"
+chmod 755 "$STUBS/open" "$STUBS/osascript" "$STUBS/slowpython" "$STUBS/slowlookup"
 
 # ---- a copy of the launcher with its fixed paths swapped
 swap() {   # swap <file> <text> <replacement> <times it must occur>
@@ -69,7 +75,7 @@ swap() {   # swap <file> <text> <replacement> <times it must occur>
     die "the launcher has \"$ENV{FROM}\" $c times, and this test expects $ENV{N}\n" unless $c == $ENV{N};
     s/\Q$ENV{FROM}\E/$ENV{TO}/g' "$1"
 }
-copy_launcher() {   # copy_launcher <bundle> [nopython|slowpython]
+copy_launcher() {   # copy_launcher <bundle> [nopython|slowpython|slowlookup]
   mkdir -p "$1/Contents/MacOS"
   cp "$LAUNCH" "$1/Contents/MacOS/launch" && chmod 755 "$1/Contents/MacOS/launch" && prepare_launcher "$1" "${2:-}"
 }
@@ -84,8 +90,8 @@ prepare_launcher() {   # the same swaps, in a launcher that is already in place
   if [ "${2:-}" = nopython ]; then
     swap "$dest" 'in /opt/homebrew/bin/python3 /usr/local/bin/python3;' "in $T/no/python3 $T/none/python3;" 1 &&
     swap "$dest" '/usr/bin/xcode-select -p' '/usr/bin/false' 1 || return 1
-  elif [ "${2:-}" = slowpython ]; then
-    swap "$dest" 'in /opt/homebrew/bin/python3 /usr/local/bin/python3;' "in $STUBS/slowpython $T/none/python3;" 1 || return 1
+  elif [ "${2:-}" = slowpython ] || [ "${2:-}" = slowlookup ]; then
+    swap "$dest" 'in /opt/homebrew/bin/python3 /usr/local/bin/python3;' "in $STUBS/$2 $T/none/python3;" 1 || return 1
   fi
   if grep -q '876[5-8]' "$dest"; then echo "the copy still mentions the screen's real ports" >&2; return 1; fi
 }
@@ -216,6 +222,26 @@ is "the server is serving by then" "$(served $P0)" "<!-- slow start -->"
 sleep 6   # long enough for any server it gave up on to have come up
 is "no server is left behind on the other ports" "$(listening $P1)$(listening $P2)$(listening $P3)" ""
 is "and nothing is said" "$(said)" "(nothing said)"
+for p in $P0 $P1 $P2 $P3; do stop_port $p; done
+
+echo "when looking up the computer's name is slow"
+[ "$("$STUBS/slowlookup" -c 'import socket; print(socket.getfqdn.__module__)' 2>/dev/null)" = sitecustomize ] && ok "(the stand-in Python really does have a 30-second name lookup)" || bad "(the stand-in Python really does have a 30-second name lookup)"
+N2="$T/lookup"; copy_launcher "$N2/Mac/AutoOPTICS Stage.app" slowlookup; page "$N2/app" "slow lookup"
+began=$(now); launch "$N2/Mac/AutoOPTICS Stage.app"; took=$(echo "$(now) - $began" | bc)
+is "it still opens the usual address" "$(opened)" "-na|$CHROME|--args|--app=http://127.0.0.1:$P0/|"
+is "with the screen being served" "$(served $P0)" "<!-- slow lookup -->"
+[ "$(echo "$took < 10" | bc)" = 1 ] && ok "and does not wait for the lookup: the window opens within 10 s (it took $took s)" || bad "and does not wait for the lookup: the window opens within 10 s" "it took $took s"
+for p in $P0 $P1 $P2 $P3; do stop_port $p; done
+
+echo "an older copy's server"
+# Copies up to screen 0.9.1 started Python's ready-made server. One of those left running from
+# another folder must still be recognised as this launcher's own, and replaced.
+mkdir -p "$T/olderpage"; echo "<!-- an older copy -->" > "$T/olderpage/index.html"
+( nohup "$PYTHON" -m http.server "$P0" --bind 127.0.0.1 --directory "$T/olderpage" >/dev/null 2>&1 & )
+for i in $(seq 1 150); do [ "$(served $P0)" = "<!-- an older copy -->" ] && break; sleep 0.2; done
+OLDER="$(listening $P0)"
+launch "$R/Mac/AutoOPTICS Stage.app"
+is "a server started the way older copies started theirs is replaced on the same address" "$(listening $P0 | grep -c -x "$OLDER")|$(served $P0)|$(listening $P1)" "0|<!-- repository -->|"
 for p in $P0 $P1 $P2 $P3; do stop_port $p; done
 
 echo "without Python"

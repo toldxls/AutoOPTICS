@@ -62,9 +62,10 @@ Nothing in it touches a board. It runs:
 - **The Mac launcher** (`tests/launchers/mac.sh`, on a Mac only): which
   screen it opens from the repository, from a download and when dragged
   elsewhere; which browser; what it does when its usual address is taken,
-  when Python is slow to start and when there's no Python at all. It also
-  unpacks the real Mac zip and launches the app inside it. Nothing is opened
-  and the screen's real addresses are never touched.
+  when Python is slow to start, when looking up the computer's own name takes
+  half a minute, and when there's no Python at all. It also unpacks the real
+  Mac zip and launches the app inside it. Nothing is opened and the screen's
+  real addresses are never touched.
 
 CI runs the same on GitHub for every push and every tag, and it's worth running
 `tools/test.sh` yourself after any change. CI also runs the one test that needs
