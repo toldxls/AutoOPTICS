@@ -29,6 +29,8 @@ bad() { printf '  FAIL  %s\n' "$1"; [ $# -gt 1 ] && printf '          got: %s\n'
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2  (expected $3)"; fi; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "$2" ;; esac; }
 
+now() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
+STARTED=$(now)
 T="$(cd "$(mktemp -d)" && pwd -P)"
 STUBS="$T/stubs"; LOG="$T/log"; APPS="$T/Applications"; HOME_DIR="$T/home"
 mkdir -p "$STUBS" "$LOG" "$APPS" "$HOME_DIR"
@@ -82,14 +84,17 @@ copy_launcher() {   # copy_launcher <bundle> [nopython|slowpython]
   if grep -q '876[5-8]' "$dest"; then echo "the copy still mentions the screen's real ports" >&2; return 1; fi
 }
 page() { mkdir -p "$1"; echo "<!-- $2 -->" > "$1/index.html"; }      # a "screen" that can be told from the others
-launch() { rm -f "$LOG/open" "$LOG/osascript"; HOME="$HOME_DIR" "$1/Contents/MacOS/launch"; }
+# Runs a launcher, and keeps count of how long the launchers themselves take.
+IN_LAUNCHER=0
+launch() { rm -f "$LOG/open" "$LOG/osascript"; local a b code; a=$(now)
+           HOME="$HOME_DIR" "$1/Contents/MacOS/launch"; code=$?; b=$(now)
+           IN_LAUNCHER=$(echo "$IN_LAUNCHER + $b - $a" | bc); return $code; }
 opened()   { [ -f "$LOG/open" ] && tr '\n' '|' < "$LOG/open" || echo "(nothing opened)"; }
 said()     { [ -f "$LOG/osascript" ] && tr '\n' ' ' < "$LOG/osascript" || echo "(nothing said)"; }
 served()   { /usr/bin/curl -fs --max-time 2 "http://127.0.0.1:$1/index.html" || echo "(no answer on $1)"; }
 browsers() { rm -rf "$APPS" "$HOME_DIR/Applications"; mkdir -p "$APPS"; local b; for b in "$@"; do mkdir -p "$b"; done; }
 
 # How quick this machine is, so that a slow run can be told from a stuck one.
-now() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
 t0=$(now); "$PYTHON" -c pass; t1=$(now)
 ( cd "$T" && exec "$PYTHON" -m http.server "$P3" --bind 127.0.0.1 >/dev/null 2>&1 ) & disown
 until /usr/bin/curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$P3/" || [ "$(echo "$(now) - $t1 > 60" | bc)" = 1 ]; do sleep 0.1; done
@@ -197,6 +202,7 @@ DECODED="$("$PYTHON" -c 'import sys, urllib.parse; print(urllib.parse.unquote(ur
 is "and a browser reading it arrives at the very file" "$DECODED" "$W/app/index.html"
 is "no server is started and nothing is said" "$(listening $P0)|$(said)" "|(nothing said)"
 
+printf '  note  the whole run took %.0f s, %.0f s of it inside the launcher\n' "$(echo "$(now) - $STARTED" | bc)" "$IN_LAUNCHER"
 echo
 [ "$fail" = 0 ] && echo "Mac launcher tests passed" || echo "MAC LAUNCHER TESTS FAILED"
 exit "$fail"
