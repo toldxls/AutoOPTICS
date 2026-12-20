@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.9.0';
+  var BUILT_IN = '0.9.1';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -1337,7 +1337,7 @@ async function connectClicked() {
 // as it was on purpose: it is not the stage, and being a little different
 // from what the screen first assumes is what shows the screen learning.
 function makeSim() {
-  const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, sense: 0, link: 10,
+  const s = { mode: 'off', sp: 25, kp: 4, ki: 0.016, maxduty: 1, tmax: 40, swap: 0, sense: 0, link: 10,
               integ: 0, duty: 0, man: 0, trip: 0, live: 0, tb: 22, to: 22, t: 0, open: false };
   let timer = null;
   const late = new Array(PLANT_DELAY_S).fill(0);

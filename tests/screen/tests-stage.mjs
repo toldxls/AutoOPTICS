@@ -900,8 +900,8 @@ test('simulator', async t => {
   });
   t.check('E the simulator starts from either Try button and says it is a simulation', s.started.status === 'Simulation, no hardware' && /\bsim\b/.test(s.started.pill) && s.started.tools && s.started.connect === 'Stop simulation', s.started);
   t.check('E a simulated hold reaches its setpoint and reads "Holding 23.00 °C"', Math.abs(s.hold.blk - 23) < 0.05 && s.hold.tile === 'Holding 23.00 °C' && s.hold.head === 'On' && s.hold.oil < s.hold.blk, s.hold);
-  t.check('15 simulator refuses Kp above 100: "Kp must be between 0 and 100."', s.kp[0] === 'Kp must be between 0 and 100.' && s.kp[1] === '0.5', s.kp);
-  t.check('15 simulator refuses Ki above 10: "Ki must be between 0 and 10."', s.ki[0] === 'Ki must be between 0 and 10.' && s.ki[1] === '0.004', s.ki);
+  t.check('15 simulator refuses Kp above 100: "Kp must be between 0 and 100."', s.kp[0] === 'Kp must be between 0 and 100.' && s.kp[1] === '4', s.kp);
+  t.check('15 simulator refuses Ki above 10: "Ki must be between 0 and 10."', s.ki[0] === 'Ki must be between 0 and 10.' && s.ki[1] === '0.016', s.ki);
   t.check('15 simulator takes a link timeout of 3 to 3600 s only (0 is refused)', s.link0[0] === 'The link timeout must be between 3 and 3600 s.' && s.link2[0] === s.link0[0] && s.link0[1] === '10' && s.linkOk[1] === '30', [s.link0, s.link2, s.linkOk]);
   t.check('26 max power above 100 %: "Max power must be between 0 and 100 %."', s.maxduty[0] === 'Max power must be between 0 and 100 %.' && s.maxduty[1] === '100', s.maxduty);
   t.check('15 simulator refuses the wiring check and a sensor swap while the heater is on', s.diagOn === 'Turn the heater off first, then try again.' && s.swapOn[0] === s.diagOn && s.swapOn[1] === '0', [s.diagOn, s.swapOn]);
@@ -1243,7 +1243,7 @@ test('how sure a match is', async t => {
   t.check('G finishing the box takes it up, and each reading keeps the numbers it was worked out with', s.typed.oil === 1.705 && Math.abs(s.typed.n - 1.705) < 0.01 && s.typed.was === 1.7 && s.typed.now === 1.705, s.typed);
   t.check('G the readings file says how each row was made: gains, cutoff, versions and the oil’s numbers',
     s.csv[0] === 'kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm,oil_target_C'
-    && s.csv[1] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589,` && s.csv[2] === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.705,25,-0.00068,589,`, s.csv);
+    && s.csv[1] === `4,0.016,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589,` && s.csv[2] === `4,0.016,1,40,0.9.9-test,${BUILT_IN},1.705,25,-0.00068,589,`, s.csv);
   t.check('G a slipped decimal point in the change per °C is caught, and no index is shown',
     s.slip.warn === 'Check the change per °C: oils change by about 0.0003 to 0.001. For −6.8 × 10⁻⁴, type −0.00068.' && s.slip.now === '–' && !s.slip.tile
     && s.slip.why === 'No index is worked out until the number above is put right.'
@@ -1414,7 +1414,7 @@ test('readings are kept when the screen is closed', async t => {
     && b.join.inOrder && b.join.q[1] === b.join.q[0] + 1 && b.join.segs[1] === b.join.segs[0] + 1 && b.join.gap > 60 && b.join.gap < 200, [b.status, b.n0, b.n1, b.join]);
   t.check('I a match keeps its ring on the plot after the restart', a.rings === 1 && b.ringsAll === 1, [a.rings, b.rings, b.ringsAll]);
   t.check('I "Stop and save" saves the whole recording, from before the restart to after it', b.saved.rows === b.want && b.saved.rows > 15 && b.saved.first < b.saved.oldX && b.saved.last > b.saved.oldX && b.saved.recKey === null, [b.want, b.saved]);
-  t.check('I each saved row says how it was made', b.saved.tail === `0.5,0.004,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589,`, b.saved.tail);
+  t.check('I each saved row says how it was made', b.saved.tail === `4,0.016,1,40,0.9.9-test,${BUILT_IN},1.7,25,-0.00068,589,`, b.saved.tail);
   t.check('I "Delete readings" deletes the kept ones too: nothing comes back at the next start', b.deleted === 0 && c.n0 === 0 && c.stored === 0 && c.rec === 'Start recording', [b.deleted, c]);
   t.check('I simulator readings are not kept', c.sim.n >= 45 && c.sim.status === 'Simulation, no hardware' && /in memory \(simulator\)/.test(c.sim.buf) && c.sim.stored === 0 && d.n0 === 0, [c.sim, d.n0]);
   t.check('I readings older than "Readings kept" are dropped at the next start, from the plot and from the disk', d.n >= 25 && d.stored === d.n && e.n0 === 0 && e.stored === 0 && e.kept.on, [d, e]);
@@ -1454,9 +1454,10 @@ test('time to reach the setpoint', async t => {
     document.querySelector('#tuning').open = true;
     D.link.step(150);                                  // at rest first
     out.idle = __kit.text('modeSub');
-    out.gentle = await move(D, 23.5, [40, 100, 200, 400]);          // the firmware's own gains: slow, carried in by the integrator
+    __kit.change('kp', '0.5'); __kit.change('ki', '0.004'); await __kit.go(50);
+    out.gentle = await move(D, 23.5, [40, 100, 200, 400]);          // gentle gains: slow, carried in by the integrator
     __kit.change('kp', '4'); __kit.change('ki', '0.016'); await __kit.go(50);
-    out.firm = await move(D, 24.5, [30, 60, 120]);                   // firm gains: full power most of the way
+    out.firm = await move(D, 24.5, [30, 60, 120]);                   // the firmware's own gains: full power most of the way
     D.link.step(60);
     out.holding = __kit.text('modeSub');
     out.cooling = await move(D, 23.6, [30, 60, 100]);                // nothing to do but wait for it to cool
@@ -1476,9 +1477,9 @@ test('time to reach the setpoint', async t => {
   }, run);
   const close = m => m.s !== null && Math.abs(m.s - m.left) <= Math.max(30, 0.2 * m.left);
   t.check('J with the heater off there is no estimate', s.idle === '\u00a0', s.idle);
-  t.check('J heating with the firmware’s own gains: each estimate is within 20 % (or 30 s) of what then happened', s.gentle.arrived > 200 && s.gentle.seen.length >= 3 && s.gentle.seen.every(close), s.gentle);
+  t.check('J heating with gentle gains (Kp 0.5, Ki 0.004): each estimate is within 20 % (or 30 s) of what then happened', s.gentle.arrived > 200 && s.gentle.seen.length >= 3 && s.gentle.seen.every(close), s.gentle);
   t.check('J the Heater tile says it: "Heating to 23.50 °C · about N min"', s.gentle.seen.every(m => /^Heating to 23\.50 °C · (about \d+ min|under a minute)$/.test(m.text)), s.gentle.seen.map(m => m.text));
-  t.check('J with firm gains too', s.firm.arrived > 100 && s.firm.seen.length >= 2 && s.firm.seen.every(close), s.firm);
+  t.check('J with the firmware’s own gains too (Kp 4, Ki 0.016)', s.firm.arrived > 100 && s.firm.seen.length >= 2 && s.firm.seen.every(close), s.firm);
   t.check('J once it is holding the estimate is gone: "Holding 24.50 °C"', s.holding === 'Holding 24.50 °C', s.holding);
   t.check('J cooling to a lower setpoint is estimated as well: "Cooling to 23.60 °C · about N min"', s.cooling.arrived > 100 && s.cooling.seen.length >= 2 && s.cooling.seen.every(close)
     && s.cooling.seen.every(m => /^Cooling to 23\.60 °C · (about \d+ min|under a minute)$/.test(m.text)), s.cooling);

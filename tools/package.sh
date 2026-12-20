@@ -36,7 +36,7 @@ VERSION="$(sed -n "s/.*BUILT_IN = '\([0-9][0-9.]*\)'.*/\1/p" app/index.html | he
 [ -n "$VERSION" ] || { echo "could not read BUILT_IN from app/index.html" >&2; exit 1; }
 
 # Everything that goes into the downloads must be what is committed.
-SOURCES=(app "AutoOPTICS Stage.app" "AutoOPTICS Stage.bat" tools/release-readme.txt LICENSE firmware/autooptics)
+SOURCES=(app "Mac/AutoOPTICS Stage.app" "Windows/AutoOPTICS Stage.bat" tools/release-readme.txt LICENSE firmware/autooptics)
 DIRTY="$(git status --porcelain -- "${SOURCES[@]}")"
 if [ -n "$DIRTY" ]; then
   echo "refusing to package: these have uncommitted changes. Commit them first." >&2
@@ -64,8 +64,8 @@ crlf() { awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$1"; }   # Windows line 
 STAGE="dist/AutoOPTICS Stage"
 MAC_APP="$STAGE/Mac/AutoOPTICS Stage.app"
 mkdir -p "$MAC_APP/Contents/MacOS" "$MAC_APP/Contents/Resources/app" "$STAGE/Windows/app"
-cp "AutoOPTICS Stage.app/Contents/Info.plist" "$MAC_APP/Contents/"
-cp "AutoOPTICS Stage.app/Contents/MacOS/launch" "$MAC_APP/Contents/MacOS/"
+cp "Mac/AutoOPTICS Stage.app/Contents/Info.plist" "$MAC_APP/Contents/"
+cp "Mac/AutoOPTICS Stage.app/Contents/MacOS/launch" "$MAC_APP/Contents/MacOS/"
 chmod 755 "$MAC_APP/Contents/MacOS/launch"
 for f in "${PAGE_FILES[@]}"; do
   # The Mac app carries its own copy of the page, so it still works if macOS
@@ -75,7 +75,7 @@ for f in "${PAGE_FILES[@]}"; do
     cp "app/$f" "$dest/$f"
   done
 done
-cp "AutoOPTICS Stage.bat" "$STAGE/Windows/"
+cp "Windows/AutoOPTICS Stage.bat" "$STAGE/Windows/"
 crlf tools/release-readme.txt > "$STAGE/READ ME FIRST.txt"
 crlf LICENSE > "$STAGE/LICENSE.txt"
 

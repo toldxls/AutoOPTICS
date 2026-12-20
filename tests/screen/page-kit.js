@@ -60,7 +60,7 @@
     knobs: { silent: false, ignoreGet: 0, deaf: false, holdSp: false, forceLive: 0 },
     s: null,
     reset() {
-      this.s = { t: 100, mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, hardmax: 60, link: 10, swap: 0, sense: 0,
+      this.s = { t: 100, mode: 'off', sp: 25, kp: 4, ki: 0.016, maxduty: 1, tmax: 40, hardmax: 60, link: 10, swap: 0, sense: 0,
                  integ: 0, duty: 0, man: 0, live: 0, trip: 0, tb: 23, to: 22.6, lastCmd: 100 };
     },
     emit(obj) {

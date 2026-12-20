@@ -151,13 +151,13 @@ anything here.
 | | |
 |---|---|
 | Sensing, USB, fault interlocks | Working on hardware (firmware 0.2.4) |
-| Firmware 0.3.1 (this version) | Passes its simulated tests. **Not yet run on the real board**, which is still on 0.2.4 |
+| Firmware 0.3.2 (this version) | Passes its simulated tests. **Not yet run on the real board**, which is still on 0.2.4 |
 | Both temperature sensors | Reading on hardware. A0 is the block, A1 the oil |
 | Screen on macOS (Chrome) | Working with the real board |
 | Screen on Windows | Has been run on a Windows PC. The launcher in this version is **not yet tested on Windows** |
 | Heater, open loop | Run at 60 % for a few minutes |
 | Plant model | Measured twice: full power lifts the block about 5.6 °C with a time constant near 590 s (see Measured behaviour) |
-| Closed-loop hold | Run once: held ±0.03 °C after a 0.27 °C overshoot. The default gains are still placeholders |
+| Closed-loop hold | Run for most of three hours with the gains that are now the firmware's defaults (Kp 4, Ki 0.016): moves of 1 to 2 °C arrive within 0.05 °C in three to five minutes, at most 0.02 °C over |
 | Heater resistance | Calculated from the wire (1.27 Ω), not measured |
 | Signed updates | From screen 0.4.0 on |
 | Carrier board, rev F | Designed and checked against the parts' datasheets and Adafruit's board files; not yet built. All three boards plug in, and the board house fits every part |
@@ -178,16 +178,16 @@ firmware/autooptics/                 Feather STM32F405 firmware (Arduino / STM32
 firmware/flash.sh                    build, flash over USB DFU and check the result (macOS)
 firmware/test/                       the firmware's logic run on a PC against a simulated ADC and stage
 app/index.html                       the screen: readouts, plots, controls, CSV capture, measurements
-AutoOPTICS Stage.app                 macOS launcher for the screen
-AutoOPTICS Stage.bat                 Windows launcher for the screen
-screen.sh                            terminal launcher for the screen (macOS)
+Mac/AutoOPTICS Stage.app             macOS launcher for the screen
+Windows/AutoOPTICS Stage.bat         Windows launcher for the screen
+tools/screen.sh                      terminal launcher for the screen (macOS)
 tests/                               static checks, and the screen's tests in headless Chrome
 tools/test.sh                        run every test
 tools/release.sh                     sign, test, package, tag and publish a release
 tools/package.sh                     build the release downloads
 hardware/carrier/                    carrier board that the three boards mount on (designed, not yet built)
+docs/                                the wiring drawings and the other pictures
 data/                                captured runs
-PLAN.md                              staged bring-up plan with an acceptance test per stage
 ```
 
 The firmware is deliberately thin: it reads the sensors, runs the control loop,
@@ -206,7 +206,7 @@ board rarely needs reflashing.
 - About 6 in of 26 AWG nichrome (≈1.3 Ω) potted in the block
 - Bench supply, current-limited to 0.5 A
 
-![Connection map](heater_ntc_connection_map.png)
+![Connection map](docs/heater_ntc_connection_map.png)
 
 ```
 3.3V (VIN) --[100 Ω]-- Ref+ --[100 kΩ]-- A0 --[block NTC]-- GND
@@ -234,7 +234,7 @@ build:
   a push-in type: you just push the stripped wire in. Its `−` terminal is the
   switched side of the load, not a ground. Supply − goes to a GND pad.
 
-`heater_ntc_wiring.png` is the same circuit drawn as a schematic.
+`docs/heater_ntc_wiring.png` is the same circuit drawn as a schematic.
 
 ## Getting started
 
@@ -289,15 +289,15 @@ Google Chrome or Microsoft Edge. Safari and Firefox won't work.
 
 | | |
 |---|---|
-| **macOS** | Double-click `AutoOPTICS Stage.app` (in the `Mac` folder of the download). |
-| **Windows** | Double-click `AutoOPTICS Stage.bat` (in the `Windows` folder of the download). Extract the zip first; it won't run from inside it. |
+| **macOS** | Double-click `AutoOPTICS Stage.app` in the `Mac` folder. |
+| **Windows** | Double-click `AutoOPTICS Stage.bat` in the `Windows` folder. Extract the zip first; it won't run from inside it. |
 | **Anything else** | Open `app/index.html` in Chrome or Edge. |
 
 The first time on macOS, the system blocks a downloaded app that isn't signed
 by a registered developer. Try to open it once, then go to **System Settings >
 Privacy & Security**, scroll down and click **Open Anyway**. On older versions
 of macOS, right-click the app and choose Open instead. From a checkout,
-`./screen.sh` in a terminal does the same job with no prompt.
+`tools/screen.sh` in a terminal does the same job with no prompt.
 
 The first time on Windows, you'll get a warning before a downloaded launcher
 runs. Click **More info**, then **Run anyway** (or **Open**).
@@ -308,11 +308,34 @@ runs the built-in simulator, or open `app/index.html?demo=hold`.
 
 ### 3. Bring it up in order
 
-`PLAN.md` walks through it: sensing with the heater supply off, then
-confirming which sensor is which, then an open-loop step test, then closed-loop
-tuning. If the readings look wrong along the way, **Check sensor wiring** under
-**Tuning and limits** measures the voltages on A0, A1 and the reference and
-tells you in plain words what looks wrong.
+Each step is worth passing before the next, because in a thermal system the
+faults pile up: a wiring mistake that goes unnoticed looks like a badly tuned
+controller later.
+
+1. **Sensing, with the heater supply off.** Connect and leave the heater off.
+   Both sensors should read near 10 kΩ at room temperature and agree within a
+   few tenths of a degree when they sit together. The block sensor should be
+   quiet to a few thousandths of a degree; a bead in open air is noisier
+   because it follows the air. If the readings look wrong, **Check sensor
+   wiring** under **Tuning and limits** measures the voltages on A0, A1 and
+   the reference and tells you in plain words what looks wrong.
+2. **Which sensor is which.** Hold a fingertip near one bead, not touching,
+   and see which trace moves. If they're the other way round, change **Block
+   sensor is on** under Tuning and limits; nothing needs resoldering. It's
+   worth being sure, because a swapped pair still appears to work, only
+   sluggishly.
+3. **Before the heater is powered.** Check that Ref− really reaches GND (the
+   readings look plausible without it), that the supply's negative has only
+   one path to ground, and that the bare ground wire isn't touching the A0 or
+   A1 leads where they cross.
+4. **A step test.** Limit the supply to 0.5 A, start recording, wait two
+   minutes, then run **Manual** at 100 % for 20 minutes and record 20 minutes
+   of cooling. At 0.5 A the block climbs only about 5.6 °C, far below the
+   cutoff, but stay with it. The rise, the time it takes and how far the oil
+   follows are the numbers under Measured behaviour.
+5. **A hold.** Choose **Hold temperature**, set a setpoint a degree or two
+   above the room and watch it arrive and settle. Stay with the stage whenever
+   you try new gains.
 
 ## Using the screen
 
@@ -568,10 +591,12 @@ session gave the oil at about 0.68 of the block's rise, 17 s behind, its
 30-second average wandering by about ±0.05 °C.
 
 Power goes as current squared, so a higher current limit raises the ceiling.
-With the default gains (Kp 0.5, Ki 0.004) the hold overshoots and takes about
-12 minutes to settle. The fitted model suggests **Kp 4, Ki 0.016**, which
-hasn't been confirmed on the hardware yet; you can try them under Tuning and
-limits.
+The firmware's default gains are **Kp 4, Ki 0.016**. They came from the fitted
+model and were then used for the whole 19 December session: moves of 1 to 2 °C
+arrived within 0.05 °C of the setpoint in three to five minutes, creeping the
+last few hundredths, and never went more than 0.02 °C over. The first run used
+Kp 0.5, Ki 0.004, which overshot by 0.27 °C and took about 12 minutes to
+settle. Both can be changed under Tuning and limits.
 
 ## Serial protocol
 

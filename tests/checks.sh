@@ -11,8 +11,8 @@ note() { printf '  note  %s\n' "$1"; }
 check() { if "${@:2}" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
 
 echo "scripts"
-while IFS= read -r f; do check "shell syntax: $f" bash -n "$f"; done < <(git ls-files '*.sh'; echo "AutoOPTICS Stage.app/Contents/MacOS/launch")
-if LC_ALL=C grep -q $'\r$' "AutoOPTICS Stage.bat"; then ok "Windows launcher has CRLF line endings"; else bad "Windows launcher has CRLF line endings"; fi
+while IFS= read -r f; do check "shell syntax: $f" bash -n "$f"; done < <(git ls-files '*.sh'; echo "Mac/AutoOPTICS Stage.app/Contents/MacOS/launch")
+if LC_ALL=C grep -q $'\r$' "Windows/AutoOPTICS Stage.bat"; then ok "Windows launcher has CRLF line endings"; else bad "Windows launcher has CRLF line endings"; fi
 for f in tools/*.mjs app/sw.js; do [ -f "$f" ] && check "javascript syntax: $f" node --check "$f"; done
 check "manifest is valid JSON" node -e "JSON.parse(require('fs').readFileSync('app/manifest.webmanifest','utf8'))"
 

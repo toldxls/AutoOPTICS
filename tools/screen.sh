@@ -3,7 +3,7 @@
 # It is served from a fixed local address so the browser remembers the USB port
 # permission and the saved tuning between sessions. Ctrl-C here to stop.
 set -euo pipefail
-cd "$(dirname "$0")/app"
+cd "$(dirname "$0")/../app"
 PORT=8765
 URL="http://127.0.0.1:$PORT/"
 

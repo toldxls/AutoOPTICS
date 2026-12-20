@@ -159,7 +159,7 @@ static void check(bool ok, const char *what) {
 static void section(const char *name) { printf("%s\n", name); Serial.out.clear(); }
 static void reset(const Plant &p = CALC) {
   send("off"); send("clear"); send("link 10"); send("maxduty 1"); send("tmax 40"); send("sp 25");
-  send("kp 0.5"); send("ki 0.004");
+  send("kp 4"); send("ki 0.016");   // the firmware's defaults
   Wire.present = true;
   Wire.open[0] = Wire.open[1] = Wire.shorted[0] = Wire.shorted[1] = false;
   Wire.glitchSamples[0] = Wire.glitchSamples[1] = 0;
@@ -198,7 +198,8 @@ static int groupMain() {
   }
   send("get"); run(0.1);
   t = lastLineWith("\"cfg\"");
-  check(t.find("\"fw\":\"0.3.1\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
+  check(t.find("\"fw\":\"0.3.2\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
+  check(field(t, "kp") == 4 && field(t, "ki") == 0.016, "a freshly started board has the gains measured on the stage: kp 4, ki 0.016");
   check(Wire.begins == 1, "the I2C peripheral is started once");
 
   section("channel swap");
@@ -348,6 +349,9 @@ static int groupMain() {
   reset();
 
   section("changing mode does not make the output jump");
+  // A gentle gain for this group: with the default kp 4 a 1 C error pins the
+  // output at full power and the arithmetic being checked would not show.
+  send("kp 0.5"); send("ki 0.004");
   plantFrozen = true; tBlock = 24.0;
   send("mode pi"); run(2.5);
   check(fabs(dutyNow() - 0.51) < 0.012, "off -> hold starts from the proportional term alone (kp x error)");

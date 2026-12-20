@@ -1,8 +1,9 @@
 #!/bin/bash
 # Double-click launcher for the stage screen.
 #
-# Looks for app/index.html next to this .app (a checkout of the repository),
-# and otherwise uses the copy packed inside the bundle (a downloaded release).
+# In a copy of the repository this .app sits in the Mac folder and the screen is
+# app/index.html one folder up. A downloaded release has no such folder, and
+# uses the copy packed inside the bundle.
 # If Python is available the page is served on a fixed local address, so the
 # browser remembers the USB permission between sessions; if not, the page is
 # opened straight from disk, which works too but asks for the port each time.
@@ -22,7 +23,13 @@ notify() {
 }
 
 # ---- the screen's folder: never go on without one
-PAGE_DIR="$(cd "$HERE/../../.." 2>/dev/null && pwd)/app"
+BESIDE="$(cd "$HERE/../../.." 2>/dev/null && pwd)"       # the folder this .app is in
+PAGE_DIR="$BESIDE/app"
+# One folder up counts only from a folder called Mac, so that an app dragged
+# somewhere else never picks up a stranger's "app" folder.
+if [ ! -f "$PAGE_DIR/index.html" ] && [ "$(basename "$BESIDE")" = "Mac" ]; then
+  PAGE_DIR="$(dirname "$BESIDE")/app"
+fi
 if [ ! -f "$PAGE_DIR/index.html" ]; then
   PAGE_DIR="$(cd "$HERE/../Resources/app" 2>/dev/null && pwd)" || PAGE_DIR=""
 fi

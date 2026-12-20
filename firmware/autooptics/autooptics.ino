@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include "bootloader.h"
 
-#define FW_VERSION "0.3.1"
+#define FW_VERSION "0.3.2"
 
 // ---- hardware ---------------------------------------------------------------
 const uint8_t HEATER_PIN = 6;
@@ -164,8 +164,11 @@ const char *const MODE_NAME[] = {"off", "pi", "man"};
 // ---- state ------------------------------------------------------------------
 Mode mode = MODE_OFF;
 double setpoint = 25.0;    // block setpoint, C
-double kp = 0.5;           // duty per C     -- placeholder until Stage 2 gives a plant model
-double ki = 0.004;         // duty per C per s
+// Gains from the plant measured on the stage, and the ones it was then run with
+// for most of three hours (data/autooptics_20261219_123648.csv): a move of
+// 1 to 2 C arrives within 0.05 C in three to five minutes, at most 0.02 C over.
+double kp = 4.0;           // duty per C
+double ki = 0.016;         // duty per C per s
 // Duty clamp, 0..1. The default has to be 1.0: at the 0.5 A the stage is run at,
 // full power is only +3.5 C, so any lower clamp would put ordinary setpoints
 // out of reach. The backstop against the loop sitting at full power for the

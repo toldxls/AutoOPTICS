@@ -1,6 +1,7 @@
 @echo off
 rem AutoOPTICS Stage - Windows launcher.
-rem Opens the stage screen (app\index.html, next to this file) in its own
+rem Opens the stage screen (app\index.html, next to this file in a download,
+rem one folder up in a copy of the repository) in its own
 rem Microsoft Edge or Google Chrome window. Nothing is installed and no server
 rem is started: the screen is one local page that talks to the board over USB.
 
@@ -8,6 +9,7 @@ rem The path is read while "!" is still an ordinary character, so a folder
 rem with an exclamation mark in its name works.
 setlocal DisableDelayedExpansion
 set "PAGE=%~dp0app\index.html"
+if not exist "%PAGE%" for %%I in ("%~dp0..\app\index.html") do set "PAGE=%%~fI"
 if not exist "%PAGE%" goto :no_page
 
 rem Turn the Windows path into a file:/// address. From here on values are
