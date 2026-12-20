@@ -157,7 +157,7 @@ anything here.
 | Firmware 0.3.2 (this version) | Passes its simulated tests. **Not yet run on the real board**, which is still on 0.2.4 |
 | Both temperature sensors | Reading on hardware. A0 is the block, A1 the oil |
 | Screen on macOS (Chrome) | Working with the real board |
-| Screen on Windows | Has been run on a Windows PC. The launcher in this version is **not yet tested on Windows** |
+| Screen on Windows | Has been run on a Windows PC. The launcher is run on a Windows machine by the automated tests, with Edge, from folders with awkward names |
 | Heater, open loop | Run at 60 % for a few minutes |
 | Plant model | Measured twice: full power lifts the block about 5.6 °C with a time constant near 590 s (see Measured behaviour) |
 | Closed-loop hold | Run for most of three hours with the gains that are now the firmware's defaults (Kp 4, Ki 0.016): moves of 1 to 2 °C arrive within 0.05 °C in three to five minutes, at most 0.02 °C over |
@@ -567,9 +567,21 @@ Nothing in it touches a board. It runs:
   of the ADS122C04 and a lumped thermal model of the stage, checking the
   control and safety behaviour.
 - **The screen in headless Chrome** (`tests/screen/run.sh`).
+- **The Mac launcher** (`tests/launchers/mac.sh`, on a Mac only): which
+  screen it opens from the repository, from a download and when dragged
+  elsewhere; which browser; what it does when its usual address is taken,
+  when Python is slow to start and when there's no Python at all. Nothing is
+  opened and the screen's real addresses are never touched.
 
-CI runs the same on GitHub for every push and every tag. It's worth running
-`tools/test.sh` yourself after any change.
+CI runs the same on GitHub for every push and every tag, and it's worth running
+`tools/test.sh` yourself after any change. CI also runs the one test that needs
+Windows:
+
+- **The Windows launcher** (`tests/launchers/windows.ps1`): the launcher as it
+  ships, started the way a double-click starts it, from folders whose names
+  have spaces, brackets, `#`, `%`, `!`, `&` and accents in them. It checks the
+  address the browser is given, then starts the real Edge and waits for the
+  window to take the page's title.
 
 ## Measured behaviour
 

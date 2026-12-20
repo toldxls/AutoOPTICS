@@ -90,8 +90,11 @@ browsers() { rm -rf "$APPS" "$HOME_DIR/Applications"; mkdir -p "$APPS"; local b;
 
 # How quick this machine is, so that a slow run can be told from a stuck one.
 now() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
-t0=$(now); "$PYTHON" -c pass; t1=$(now); listening $P0 >/dev/null; t2=$(now)
-printf '  note  on this machine Python takes %.1f s to start and one look at a port %.1f s\n' "$(echo "$t1 - $t0" | bc)" "$(echo "$t2 - $t1" | bc)"
+t0=$(now); "$PYTHON" -c pass; t1=$(now)
+( cd "$T" && exec "$PYTHON" -m http.server "$P3" --bind 127.0.0.1 >/dev/null 2>&1 ) & disown
+until /usr/bin/curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$P3/" || [ "$(echo "$(now) - $t1 > 60" | bc)" = 1 ]; do sleep 0.1; done
+t2=$(now); stop_port $P3
+printf '  note  on this machine Python starts in %.1f s and its web server answers after %.1f s\n' "$(echo "$t1 - $t0" | bc)" "$(echo "$t2 - $t1" | bc)"
 
 A="$T/x/AutoOPTICS Stage.app"
 if ! copy_launcher "$A"; then
