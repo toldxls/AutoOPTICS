@@ -6,6 +6,7 @@
 import './tests-stage.mjs';
 import './tests-update.mjs';
 import './tests-real.mjs';
+import './tests-protocol.mjs';
 import { runAll } from './harness.mjs';
 
 const failed = await runAll();
