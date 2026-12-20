@@ -46,7 +46,6 @@ don't open it by mistake.
 
 Notes
 -----
-- The Windows launcher hasn't been tested on a Windows PC yet.
 - The board needs the AutoOPTICS firmware on it already. The .bin file
   is on the same download page, and the README at
   https://github.com/toldxls/AutoOPTICS explains how to flash it.
