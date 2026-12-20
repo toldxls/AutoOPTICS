@@ -14,6 +14,10 @@
 #     browsers "exist".
 # Every swap must match exactly as many times as expected. If the launcher is
 # edited so that one no longer does, this fails and says which.
+#
+#   LAUNCHER_TRACE=1 tests/launchers/mac.sh
+# also lists, at the end, where the time went inside each launcher, for
+# finding out what a slow machine is slow at.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -66,9 +70,11 @@ swap() {   # swap <file> <text> <replacement> <times it must occur>
     s/\Q$ENV{FROM}\E/$ENV{TO}/g' "$1"
 }
 copy_launcher() {   # copy_launcher <bundle> [nopython|slowpython]
-  local dest="$1/Contents/MacOS/launch"
   mkdir -p "$1/Contents/MacOS"
-  cp "$LAUNCH" "$dest" && chmod 755 "$dest" &&
+  cp "$LAUNCH" "$1/Contents/MacOS/launch" && chmod 755 "$1/Contents/MacOS/launch" && prepare_launcher "$1" "${2:-}"
+}
+prepare_launcher() {   # the same swaps, in a launcher that is already in place
+  local dest="$1/Contents/MacOS/launch"
   swap "$dest" '/usr/bin/open' "$STUBS/open" 1 &&
   swap "$dest" '/usr/bin/osascript' "$STUBS/osascript" 2 &&
   swap "$dest" 'FIRST_PORT=8765' "FIRST_PORT=$P0" 1 &&
@@ -86,8 +92,13 @@ copy_launcher() {   # copy_launcher <bundle> [nopython|slowpython]
 page() { mkdir -p "$1"; echo "<!-- $2 -->" > "$1/index.html"; }      # a "screen" that can be told from the others
 # Runs a launcher, and keeps count of how long the launchers themselves take.
 IN_LAUNCHER=0
+TRACE=""; [ -n "${LAUNCHER_TRACE:-}" ] && TRACE="$T/trace"
 launch() { rm -f "$LOG/open" "$LOG/osascript"; local a b code; a=$(now)
-           HOME="$HOME_DIR" "$1/Contents/MacOS/launch"; code=$?; b=$(now)
+           if [ -n "$TRACE" ]; then
+             echo "== ${1#"$T"/}" >> "$TRACE"
+             HOME="$HOME_DIR" PS4='+ $(/usr/bin/perl -MTime::HiRes=time -e "printf q(%.2f), time") ' /bin/bash -x "$1/Contents/MacOS/launch" 2>> "$TRACE"; code=$?
+           else HOME="$HOME_DIR" "$1/Contents/MacOS/launch"; code=$?; fi
+           b=$(now)
            IN_LAUNCHER=$(echo "$IN_LAUNCHER + $b - $a" | bc); return $code; }
 opened()   { [ -f "$LOG/open" ] && tr '\n' '|' < "$LOG/open" || echo "(nothing opened)"; }
 said()     { [ -f "$LOG/osascript" ] && tr '\n' ' ' < "$LOG/osascript" || echo "(nothing said)"; }
@@ -181,6 +192,22 @@ is "with all four addresses taken it opens the page straight from disk" "$(opene
 has "and says so" "$(said)" "opened straight from disk"
 for p in $P0 $P1 $P2 $P3; do stop_port $p; done
 
+echo "the download itself"
+# The Mac zip as tools/package.sh builds it, unpacked the way a double-click in Finder unpacks it.
+mkdir -p "$T/zips" "$T/Downloads"
+if tools/package.sh --for-test "$T/zips" >/dev/null 2>&1 && /usr/bin/ditto -x -k "$T/zips"/*-Mac.zip "$T/Downloads"; then
+  Z="$T/Downloads/AutoOPTICS Stage/AutoOPTICS Stage.app"
+  [ -x "$Z/Contents/MacOS/launch" ] && ok "unpacked, the app's launcher can be run" || bad "unpacked, the app's launcher can be run"
+  if prepare_launcher "$Z"; then
+    launch "$Z"; is "exit code is 0" "$?" 0
+    /usr/bin/curl -fs --max-time 2 "http://127.0.0.1:$P0/index.html" | cmp -s - app/index.html && ok "it serves the real screen, from inside the app" || bad "it serves the real screen, from inside the app" "$(served $P0 | head -c 80)"
+    /usr/bin/curl -fs --max-time 2 "http://127.0.0.1:$P0/index.html.sig" | cmp -s - app/index.html.sig && ok "with its signature beside it" || bad "with its signature beside it"
+    has "and opens it at the usual address" "$(opened)" "--app=http://127.0.0.1:$P0/"
+    [ -f "$T/Downloads/AutoOPTICS Stage/READ ME FIRST.txt" ] && ok "the read-me is beside the app" || bad "the read-me is beside the app"
+  else bad "the unpacked launcher has the fixed paths this test expects"; fi
+  stop_port $P0
+else bad "the Mac zip builds and unpacks" "$(ls "$T/zips" 2>&1 | tr '\n' ' ')"; fi
+
 echo "when Python is slow to start"
 S="$T/slow"; copy_launcher "$S/Mac/AutoOPTICS Stage.app" slowpython; page "$S/app" "slow start"
 launch "$S/Mac/AutoOPTICS Stage.app"
@@ -202,6 +229,16 @@ DECODED="$("$PYTHON" -c 'import sys, urllib.parse; print(urllib.parse.unquote(ur
 is "and a browser reading it arrives at the very file" "$DECODED" "$W/app/index.html"
 is "no server is started and nothing is said" "$(listening $P0)|$(said)" "|(nothing said)"
 
+if [ -n "$TRACE" ]; then
+  echo "where the time went inside each launcher (commands adding up to 0.5 s or more)"
+  T="$T" /usr/bin/perl -ne '
+    sub flush { for (sort { $sum{$b} <=> $sum{$a} } grep { $sum{$_} >= 0.5 } keys %sum) { printf "    %5.1f s in %3d x  %s\n", $sum{$_}, $n{$_}, $_ } %sum = %n = (); undef $at }
+    if (/^== (.*)/) { flush(); print "  $1\n"; next }
+    next unless /^\++ (\d+\.\d+) (.*)/;
+    if (defined $at) { $sum{$was} += $1 - $at; $n{$was}++ }
+    ($at, $was) = ($1, $2); $was =~ s/\Q$ENV{T}\E/T/g; $was = substr($was, 0, 110);
+    END { flush() }' "$TRACE"
+fi
 printf '  note  the whole run took %.0f s, %.0f s of it inside the launcher\n' "$(echo "$(now) - $STARTED" | bc)" "$IN_LAUNCHER"
 echo
 [ "$fail" = 0 ] && echo "Mac launcher tests passed" || echo "MAC LAUNCHER TESTS FAILED"

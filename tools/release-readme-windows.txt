@@ -46,7 +46,8 @@ don't open it by mistake.
 
 Notes
 -----
-- The board needs the AutoOPTICS firmware on it already. The .bin file
-  is on the same download page, and the README at
-  https://github.com/toldxls/AutoOPTICS explains how to flash it.
+- The board needs the AutoOPTICS firmware on it already. It has its own
+  releases: the .bin file is under "Firmware" at
+  https://github.com/toldxls/AutoOPTICS/releases and the build guide
+  linked from https://github.com/toldxls/AutoOPTICS says how to flash it.
 - This drives a heater, so don't leave it running unattended.

@@ -11,6 +11,11 @@
 # anything. The last test uses no stand-in: the real browser is started and
 # its command line is read back from the list of running programs.
 #
+# If AUTOOPTICS_TEST_ZIP names the Windows zip that tools/package.sh built (CI
+# passes it on from tests/package.sh), that zip is extracted the way "Extract
+# All" does and the launcher inside it is tested too, stand-in and real
+# browser both. Without it the real-browser test runs from the repository.
+#
 # This file is plain ASCII on purpose, so that it reads the same in every
 # version of PowerShell; the one folder name with accents in it is built from
 # character codes.
@@ -197,6 +202,27 @@ try {
   else { Bad 'and explains that the zip has to be extracted' $r.text.Trim() }
   Is 'and starts no browser' (Get-Opened 2000) ''
 
+  $realPage = [IO.File]::ReadAllText((Join-Path $repo 'app\index.html')).Trim()
+  $unzipped = $null
+  if ($env:AUTOOPTICS_TEST_ZIP) {
+    Write-Host 'the download itself'
+    $zip = Get-Item -Path $env:AUTOOPTICS_TEST_ZIP -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $zip) { Bad 'the Windows zip is there to test' "nothing at $($env:AUTOOPTICS_TEST_ZIP)" }
+    else {
+      $downloads = Join-Path $T 'Downloads\AutoOPTICS-Stage-Windows'
+      Expand-Archive -LiteralPath $zip.FullName -DestinationPath $downloads
+      $unzipped = Join-Path $downloads 'AutoOPTICS Stage\AutoOPTICS Stage.bat'
+      if (-not (Test-Path -LiteralPath $unzipped)) { Bad 'extracted, the launcher is in the "AutoOPTICS Stage" folder' (Get-ChildItem -Recurse -Name $downloads | Out-String); $unzipped = $null }
+      else {
+        Ok "extracted, the launcher is in the `"AutoOPTICS Stage`" folder ($($zip.Name))"
+        if (Test-Path -LiteralPath (Join-Path $downloads 'AutoOPTICS Stage\READ ME FIRST.txt')) { Ok 'with the read-me beside it' } else { Bad 'with the read-me beside it' $null }
+        $r = Start-Launcher $unzipped
+        Is 'the extracted launcher: exit code' $r.code 0
+        Test-Address 'the extracted launcher, and the real screen packed beside it' (Get-Opened 10000) $realPage
+      }
+    }
+  }
+
   Write-Host 'a launcher broken on purpose is caught'
   $text = [IO.File]::ReadAllText($bat)
   $breaks = @(
@@ -213,13 +239,13 @@ try {
     if ($problem) { Ok "$($b[0]), this test objects" } else { Bad "$($b[0]), this test objects" 'it saw nothing wrong' }
   }
 
-  Write-Host 'the real browser, from the repository as checked out'
+  $real = if ($unzipped) { $unzipped } else { $bat }
+  Write-Host "the real browser, $(if ($unzipped) { 'from the extracted download' } else { 'from the repository as checked out' })"
   $env:PATH = $realPath
   $names = "Name='msedge.exe' OR Name='chrome.exe'"
   $before = @(Get-CimInstance Win32_Process -Filter $names | ForEach-Object { $_.ProcessId })
-  $realPage = [IO.File]::ReadAllText((Join-Path $repo 'app\index.html')).Trim()
   # No redirection here: this goes through the shell, like a double-click in Explorer.
-  $p = Start-Process -FilePath $bat -WorkingDirectory (Split-Path -Parent $bat) -PassThru
+  $p = Start-Process -FilePath $real -WorkingDirectory (Split-Path -Parent $real) -PassThru
   $null = $p.Handle
   if ($p.WaitForExit(30000)) { Is 'double-clicked: exit code' $p.ExitCode 0 }
   else { Bad 'double-clicked: the launcher finishes' 'still running after 30 s'; try { $p.Kill() } catch { } }
