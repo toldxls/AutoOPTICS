@@ -11,10 +11,14 @@
 //   wdt        started by the watchdog; heating at once with a dead block reading
 //   wrap       millis() rolling over
 //   sweep      random sessions on a healthy stage: must never trip (seed = argv[2])
+//   protocol   every case in tests/protocol-cases.tsv (its path = argv[2]): the same
+//              list the screen's simulator and the tests' pretend board are run against
 #include "Arduino.h"
 #include "Wire.h"
 #include "IWatchdog.h"
 #include <random>
+#include <string>
+#include <vector>
 
 uint32_t g_ms = 0;
 bool g_heaterPin = false;
@@ -965,6 +969,102 @@ static int groupSweep(unsigned seed) {
   return finish();
 }
 
+// ============================================================================
+// The protocol, case by case. tools/protocol.mjs writes the cases from
+// docs/protocol.json and explains the columns.
+static std::vector<std::string> splitOn(const std::string &s, const std::string &sep) {
+  std::vector<std::string> out;
+  size_t pos = 0, at;
+  while ((at = s.find(sep, pos)) != std::string::npos) { out.push_back(s.substr(pos, at - pos)); pos = at + sep.size(); }
+  out.push_back(s.substr(pos));
+  return out;
+}
+static std::string textField(const std::string &line, const char *key) {
+  std::string k = std::string("\"") + key + "\":\"";
+  size_t p = line.find(k);
+  if (p == std::string::npos) return "";
+  size_t end = line.find('"', p + k.size());
+  return line.substr(p + k.size(), end - p - k.size());
+}
+// The names of a flat JSON line's fields, in order, joined with commas.
+static std::string fieldNames(const std::string &line) {
+  std::string out;
+  for (size_t p = 0; (p = line.find('"', p)) != std::string::npos;) {
+    size_t end = line.find('"', p + 1);
+    if (end == std::string::npos) break;
+    if (end + 1 < line.size() && line[end + 1] == ':') {
+      if (!out.empty()) out += ',';
+      out += line.substr(p + 1, end - p - 1);
+      p = end + 2;
+      if (p < line.size() && line[p] == '"') { p = line.find('"', p + 1); if (p == std::string::npos) break; p++; }   // skip a text value
+    } else p = end + 1;
+  }
+  return out;
+}
+static int groupProtocol(const char *path) {
+  FILE *f = path ? fopen(path, "r") : NULL;
+  if (!f) { fprintf(stderr, "cannot read the protocol cases (%s)\n", path ? path : "no path given"); return 2; }
+  setup();
+  run(3);
+  section("the protocol, as written in docs/protocol.json");
+  char buf[1024];
+  int ran = 0;
+  while (fgets(buf, sizeof buf, f)) {
+    std::string row(buf);
+    while (!row.empty() && (row.back() == '\n' || row.back() == '\r')) row.pop_back();
+    if (row.empty() || row[0] == '#') continue;
+    std::vector<std::string> col = splitOn(row, "\t");
+    while (col.size() < 4) col.push_back("");
+    if (!col[3].empty() && col[3] != "firmware") continue;
+
+    reset();
+    send("swap 0"); send("sense 0"); run(3);
+    if (col[0] == "pi") { send("mode pi"); run(2); }
+    else if (col[0] == "man") { send("mode man"); run(2); }
+    else if (col[0] == "fault") { Wire.open[BLK] = true; run(3); }
+    else if (col[0] != "off") { check(false, ("unknown state in the cases file: " + col[0]).c_str()); continue; }
+    Serial.out.clear();
+    for (const std::string &line : splitOn(col[1], " ; ")) { send(line.c_str()); run(0.2); }
+    run(3);
+
+    std::vector<std::string> msgs;
+    std::string cfg, tel, others;
+    int cfgs = 0, diags = 0;
+    for (const std::string &line : splitOn(Serial.out, "\r\n")) {
+      if (line.find("\"msg\":") != std::string::npos) { msgs.push_back(textField(line, "msg")); others += "\n          " + line; }
+      else if (line.find("\"cfg\":1") != std::string::npos) { cfg = line; cfgs++; }
+      else if (line.find("\"diag\":1") != std::string::npos) { if (line.find("\"ok\":1") != std::string::npos) diags++; others += "\n          " + line; }
+      else if (line.find("\"oil\"") != std::string::npos) tel = line;
+    }
+    bool ok = true;
+    std::string why;
+    for (const std::string &want : splitOn(col[2], " && ")) {
+      bool good = false;
+      if (want.rfind("msg:", 0) == 0) { for (const std::string &m : msgs) good = good || m == want.substr(4); }
+      else if (want == "cfg") good = cfgs > 0;
+      else if (want == "nocfg") good = cfgs == 0;
+      else if (want == "diag") good = diags > 0;
+      else if (want == "none") good = msgs.empty() && cfgs == 0 && diags == 0;
+      else if (want.rfind("cfgfields:", 0) == 0) good = fieldNames(cfg) == "cfg," + want.substr(10);
+      else if (want.rfind("telfields:", 0) == 0) good = fieldNames(tel) == want.substr(10);
+      else if (want.rfind("cfg:", 0) == 0 || want.rfind("tel:", 0) == 0) {
+        const std::string &from = want[0] == 'c' ? cfg : tel;
+        size_t eq = want.find('=');
+        std::string key = want.substr(4, eq - 4), value = want.substr(eq + 1);
+        if (key == "mode") good = textField(from, "mode") == value;
+        else good = !from.empty() && fabs(field(from, key.c_str()) - atof(value.c_str())) < (want[0] == 'c' ? 1e-6 : 1e-3);
+      }
+      if (!good) { ok = false; why += " [" + want + "]"; }
+    }
+    check(ok, (col[0] + ": " + col[1] + "  ->  " + col[2]).c_str());
+    if (!ok) printf("          not met:%s\n          last settings: %s\n          last reading: %s%s\n", why.c_str(), cfg.c_str(), tel.c_str(), others.c_str());
+    ran++;
+  }
+  fclose(f);
+  check(ran >= 80, "the cases file was read (at least 80 cases for the firmware)");
+  return finish();
+}
+
 int main(int argc, char **argv) {
   std::string group = argc > 1 ? argv[1] : "main";
   if (group == "main") return groupMain();
@@ -973,6 +1073,7 @@ int main(int argc, char **argv) {
   if (group == "wdt") return groupWdt();
   if (group == "wrap") return groupWrap();
   if (group == "sweep") return groupSweep(argc > 2 ? (unsigned)atoi(argv[2]) : 1);
+  if (group == "protocol") return groupProtocol(argc > 2 ? argv[2] : NULL);
   fprintf(stderr, "unknown group %s\n", group.c_str());
   return 2;
 }

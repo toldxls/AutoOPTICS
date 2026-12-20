@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the firmware's logic on the Mac against a simulated ADC and thermal plant.
 #
-#   run.sh            every group, and 8 random-use sessions
+#   run.sh            every group, the protocol cases, and 8 random-use sessions
 #   run.sh 200        the same with 200 random-use sessions (a few minutes)
 #
 # Each group is a separate run of the test program, so each one is a fresh boot.
@@ -22,6 +22,7 @@ run_group() {
 for group in main bootfault bootnoadc wdt wrap; do
   run_group "$group"
 done
+run_group protocol ../../tests/protocol-cases.tsv
 for seed in $(seq 1 "$SWEEPS"); do
   run_group sweep "$seed"
 done

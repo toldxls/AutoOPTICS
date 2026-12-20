@@ -1,0 +1,151 @@
+{
+  "about": [
+    "The one description of how the board and the screen talk to each other.",
+    "The firmware, the simulator inside the screen and the pretend board in the tests each implement it by hand.",
+    "tools/protocol.mjs turns this file into docs/protocol.md and into tests/protocol-cases.tsv, a list of commands with the answer each must get; all three implementations are run against that list.",
+    "Change the protocol here first, run `node tools/protocol.mjs write`, then make the three implementations pass."
+  ],
+
+  "link": {
+    "transport": "USB serial (CDC). The baud rate is ignored.",
+    "framing": "One line each way, ended by a newline. The board's lines are JSON objects; the host's are plain text commands.",
+    "notes": [
+      "The board sends nothing until the host raises DTR.",
+      "Settings live in RAM and go back to their defaults when the board restarts.",
+      "Only a command the board knows counts as the host being alive. If none arrives for the link timeout while the heater is enabled, the heater is turned off (fault bit 16).",
+      "A line from the host that starts with `{` is dropped without an answer, so the board's own output echoed back cannot go round in circles.",
+      "Up to 16 `probe` commands sent together run back to back."
+    ]
+  },
+
+  "defaults": { "sp": 25, "kp": 4, "ki": 0.016, "maxduty": 1, "tmax": 40, "hardmax": 60, "link": 10, "swap": 0, "sense": 0 },
+
+  "telemetry": {
+    "about": "Sent once a second.",
+    "example": "{\"t\":12.000,\"oil\":24.1234,\"blk\":24.2345,\"ro\":10380.1,\"rb\":10331.2,\"sp\":25.000,\"duty\":0.1720,\"mode\":\"pi\",\"fault\":0,\"live\":0,\"trip\":0}",
+    "fields": [
+      { "name": "t",     "is": "seconds since the board started" },
+      { "name": "oil",   "is": "oil temperature, °C; `null` while that sensor is faulted" },
+      { "name": "blk",   "is": "block temperature, °C; `null` while that sensor is faulted" },
+      { "name": "ro",    "is": "oil sensor resistance, Ω; `null` while faulted" },
+      { "name": "rb",    "is": "block sensor resistance, Ω; `null` while faulted" },
+      { "name": "sp",    "is": "block setpoint, °C" },
+      { "name": "duty",  "is": "heater power, 0 to 1" },
+      { "name": "mode",  "is": "`off`, `pi` (holding the setpoint) or `man` (fixed power)" },
+      { "name": "fault", "is": "fault bits: `live` and `trip` together" },
+      { "name": "live",  "is": "fault bits present now" },
+      { "name": "trip",  "is": "fault bits that latched because they turned the heater off" }
+    ]
+  },
+
+  "faults": [
+    { "bit": 1,  "is": "oil sensor open, shorted or out of range" },
+    { "bit": 2,  "is": "block sensor open, shorted or out of range" },
+    { "bit": 4,  "is": "either sensor above the cutoff" },
+    { "bit": 8,  "is": "the ADC is not answering" },
+    { "bit": 16, "is": "the host stopped talking while the heater was enabled" },
+    { "bit": 32, "is": "the block is not responding to heat (trip only, never live)" }
+  ],
+
+  "config": {
+    "about": "`{\"cfg\":1,...}`, sent after `get` and after any setting that was accepted.",
+    "fields": [
+      { "name": "fw",      "is": "firmware version" },
+      { "name": "sp",      "is": "block setpoint, °C" },
+      { "name": "kp",      "is": "proportional gain, duty/°C" },
+      { "name": "ki",      "is": "integral gain, duty/°C·s" },
+      { "name": "maxduty", "is": "power limit, 0 to 1" },
+      { "name": "tmax",    "is": "over-temperature cutoff, °C" },
+      { "name": "hardmax", "is": "the highest cutoff the firmware allows, °C" },
+      { "name": "link",    "is": "host-link timeout, s" },
+      { "name": "swap",    "is": "0 = A0 block, A1 oil; 1 = reversed" },
+      { "name": "sense",   "is": "1 = sensors read against A3, the carrier's sense wire" },
+      { "name": "wdt",     "is": "1 if the board last restarted because its watchdog fired; `clear` resets it" }
+    ]
+  },
+
+  "messages": {
+    "about": "`{\"msg\":\"...\"}`. The screen treats a message as a refusal if it starts with `refused`, contains `ignored:` or contains ` needs `.",
+    "unknown": "refused: unknown command",
+    "notANumber": "refused: that command needs a number",
+    "others": [
+      { "says": "refused: no measurement yet", "when": "`mode pi` or `mode man` before the board has taken its first measurement (firmware only)" },
+      { "says": "refused: probe queue full", "when": "more than 16 `probe` commands are waiting" },
+      { "says": "refused: line too long", "when": "a command line is longer than the board's buffer" },
+      { "says": "refused: A3 is not tied to the sensor ground, so the sense wire cannot be used", "when": "`sense 1` and the test of the wire fails" },
+      { "says": "refused: could not test the sense wire", "when": "`sense 1` and the ADC did not answer" },
+      { "says": "sense wire lost: A3 is no longer tied to the sensor ground, so the sensors are read against the board ground again", "when": "the wire fails its test while in use" },
+      { "says": "entering bootloader", "when": "`dfu` was accepted" },
+      { "says": "loop held up; measurement repeated", "when": "a measurement cycle was interrupted" }
+    ]
+  },
+
+  "commands": [
+    { "name": "mode", "form": "mode off|pi|man", "does": "heater off / hold the block setpoint / fixed power",
+      "kind": "choice", "choices": ["off", "pi", "man"], "wrong": "mode needs off, pi or man", "answer": "none",
+      "refusals": [ { "state": "fault", "args": ["pi", "man"], "says": "refused: fault active, clear it first" } ] },
+
+    { "name": "off", "form": "off", "does": "heater off, the same as `mode off`",
+      "kind": "plain", "answer": "msg", "says": "heater off" },
+
+    { "name": "sp", "form": "sp <°C>", "does": "block setpoint, 0 to cutoff − 1",
+      "kind": "number", "min": 0, "max": "tmax-1", "refused": "refused: setpoint must be 0 .. cutoff - 1 C", "answer": "cfg", "sets": "sp" },
+
+    { "name": "duty", "form": "duty <0..1>", "does": "fixed power; only honoured in `man`",
+      "kind": "number", "min": 0, "max": 1, "refused": "refused: duty must be 0 .. 1", "answer": "cfg",
+      "onlyIn": "man", "otherwise": "duty ignored: not in manual mode" },
+
+    { "name": "kp", "form": "kp <0..100>", "does": "proportional gain, duty/°C",
+      "kind": "number", "min": 0, "max": 100, "refused": "refused: kp must be 0 .. 100", "answer": "cfg", "sets": "kp" },
+
+    { "name": "ki", "form": "ki <0..10>", "does": "integral gain, duty/°C·s",
+      "kind": "number", "min": 0, "max": 10, "refused": "refused: ki must be 0 .. 10", "answer": "cfg", "sets": "ki" },
+
+    { "name": "maxduty", "form": "maxduty <0..1>", "does": "power limit",
+      "kind": "number", "min": 0, "max": 1, "refused": "refused: maxduty must be 0 .. 1", "answer": "cfg", "sets": "maxduty" },
+
+    { "name": "tmax", "form": "tmax <°C>", "does": "over-temperature cutoff, 20 to 60. A setpoint above the new cutoff − 1 is lowered to it",
+      "kind": "number", "min": 20, "max": "hardmax", "refused": "refused: cutoff outside the allowed range", "answer": "cfg", "sets": "tmax" },
+
+    { "name": "link", "form": "link <3..3600>", "does": "host-link timeout in seconds. It can't be turned off",
+      "kind": "number", "min": 3, "max": 3600, "refused": "refused: link timeout must be 3 .. 3600 s", "answer": "cfg", "sets": "link" },
+
+    { "name": "swap", "form": "swap 0|1", "does": "0 = A0 block, A1 oil; 1 = reversed. Only while off",
+      "kind": "flag", "wrong": "swap needs 0 or 1", "answer": "cfg", "sets": "swap",
+      "whileOff": "refused: turn the heater off before swapping channels" },
+
+    { "name": "sense", "form": "sense 0|1", "does": "0 = read the sensors against the board's ground; 1 = against A3, the carrier's sense wire. Only while off, and 1 is refused unless A3 really is tied to the sensors' ground. From firmware 0.3.1",
+      "kind": "flag", "wrong": "sense needs 0 or 1", "answer": "cfg", "sets": "sense",
+      "whileOff": "refused: turn the heater off before changing the sense wire setting" },
+
+    { "name": "clear", "form": "clear", "does": "clear a latched trip",
+      "kind": "plain", "answer": "msg", "says": "fault cleared", "saysInFault": "trip cleared; a fault is still present" },
+
+    { "name": "get", "form": "get", "does": "report the configuration",
+      "kind": "plain", "answer": "cfg" },
+
+    { "name": "ping", "form": "ping", "does": "heartbeat",
+      "kind": "plain", "answer": "none" },
+
+    { "name": "diag", "form": "diag", "does": "measure A0–A3, the reference and the supply in volts, answered with `{\"diag\":1,...}`. Only while off",
+      "kind": "plain", "answer": "diag", "whileOff": "refused: turn the heater off first" },
+
+    { "name": "probe", "form": "probe <r0> <r1> <r2> <r3>", "does": "bring-up: one conversion with these ADC register bytes (hex), raw code back as `{\"probe\":n,\"ok\":1,\"code\":…}`. Only while off",
+      "kind": "special", "only": "firmware", "wrong": "refused: probe needs four hex register bytes",
+      "whileOff": "refused: turn the heater off first" },
+
+    { "name": "dfu", "form": "dfu", "does": "reboot into the USB bootloader. Only while off",
+      "kind": "special", "only": "firmware", "whileOff": "refused: turn the heater off first" }
+  ],
+
+  "diag": {
+    "about": "`{\"diag\":1,\"ok\":1,...}`: voltages measured against the chip's internal 2.048 V reference (so an input reading 2.048 is at or above it), and the last cycle's raw ratiometric codes. Healthy values are about 0.3 V on A0 and A1 and 3.3 V on the reference and the supply.",
+    "fields": [
+      { "name": "a0_v … a3_v",  "is": "the four inputs, volts" },
+      { "name": "vref_v",       "is": "Ref+ − Ref−, volts" },
+      { "name": "vref_push_v",  "is": "the reference measured again with 50 µA sourced into Ref+. If it jumps by volts, Ref+ is floating; if `vref_v` is wrong and this doesn't move, Ref+ is driven and the fault is on the Ref− side" },
+      { "name": "avdd_v",       "is": "the supply, volts" },
+      { "name": "c0, c1",       "is": "the last cycle's raw codes on each channel: [min, avg, max]" }
+    ]
+  }
+}
