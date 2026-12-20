@@ -10,3 +10,6 @@ fp-info-cache
 # ~/.autooptics/ on the release machine.
 *.pem
 *.key
+# Recordings too big for the repository live on the "Recordings" release on
+# GitHub (see data/README.md). Their copies here stay on this computer only.
+data/autooptics_20261219_123648.csv

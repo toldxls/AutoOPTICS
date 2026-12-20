@@ -1,6 +1,8 @@
 // Tests against the real stage, as far as that can be done without it:
-//   - a recording made on the stage (data/autooptics_20261219_123648.csv) played back through the
-//     screen one reading a second, to see what the screen would have shown;
+//   - part of a recording made on the stage on 19 December 2026 (a hold at 26 °C, fifteen minutes
+//     at full power towards 30 °C, and the cooling back) played back through the screen one
+//     reading a second, to see what the screen would have shown. The whole recording is in the
+//     "Recordings" release on GitHub; the part used here is in fixtures/;
 //   - a stand-in for the stage built from that recording (how far and how fast the block warms, how
 //     the oil follows it, how its reading wanders), with the screen doing the steering.
 // These are the checks that found what was wrong with the first time estimate and the first oil
@@ -9,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, ROOT } from './harness.mjs';
 
-const text = fs.readFileSync(path.join(ROOT, 'data', 'autooptics_20261219_123648.csv'), 'utf8').trim().split('\n');
+const text = fs.readFileSync(path.join(ROOT, 'tests', 'screen', 'fixtures', 'recording-20261219-2500s-4388s.csv'), 'utf8').trim().split('\n').filter(l => l[0] !== '#');
 const head = text[0].split(','), col = name => head.indexOf(name);
 const recorded = text.slice(1).map(l => l.split(',')).map(c => ({ e: +c[col('elapsed_s')], x: +c[col('board_s')], blk: +c[col('block_C')], oil: +c[col('oil_C')], sp: +c[col('setpoint_C')], duty: +c[col('duty')], mode: c[col('mode')] }));
 const between = (a, b) => recorded.filter(r => r.e >= a && r.e < b);
