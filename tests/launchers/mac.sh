@@ -52,7 +52,9 @@ cat > "$STUBS/osascript" <<EOF
 #!/bin/bash
 printf '%s\n' "\$@" >> "$LOG/osascript"
 EOF
-chmod 755 "$STUBS/open" "$STUBS/osascript"
+# A Python that takes five seconds to get going, as a cold or busy Mac's can.
+printf '#!/bin/bash\nsleep 5\nexec "%s" "$@"\n' "$PYTHON" > "$STUBS/slowpython"
+chmod 755 "$STUBS/open" "$STUBS/osascript" "$STUBS/slowpython"
 
 # ---- a copy of the launcher with its fixed paths swapped
 swap() {   # swap <file> <text> <replacement> <times it must occur>
@@ -61,7 +63,7 @@ swap() {   # swap <file> <text> <replacement> <times it must occur>
     die "the launcher has \"$ENV{FROM}\" $c times, and this test expects $ENV{N}\n" unless $c == $ENV{N};
     s/\Q$ENV{FROM}\E/$ENV{TO}/g' "$1"
 }
-copy_launcher() {   # copy_launcher <bundle> [nopython]
+copy_launcher() {   # copy_launcher <bundle> [nopython|slowpython]
   local dest="$1/Contents/MacOS/launch"
   mkdir -p "$1/Contents/MacOS"
   cp "$LAUNCH" "$dest" && chmod 755 "$dest" &&
@@ -74,6 +76,8 @@ copy_launcher() {   # copy_launcher <bundle> [nopython]
   if [ "${2:-}" = nopython ]; then
     swap "$dest" 'in /opt/homebrew/bin/python3 /usr/local/bin/python3;' "in $T/no/python3 $T/none/python3;" 1 &&
     swap "$dest" '/usr/bin/xcode-select -p' '/usr/bin/false' 1 || return 1
+  elif [ "${2:-}" = slowpython ]; then
+    swap "$dest" 'in /opt/homebrew/bin/python3 /usr/local/bin/python3;' "in $STUBS/slowpython $T/none/python3;" 1 || return 1
   fi
   if grep -q '876[5-8]' "$dest"; then echo "the copy still mentions the screen's real ports" >&2; return 1; fi
 }
@@ -83,6 +87,11 @@ opened()   { [ -f "$LOG/open" ] && tr '\n' '|' < "$LOG/open" || echo "(nothing o
 said()     { [ -f "$LOG/osascript" ] && tr '\n' ' ' < "$LOG/osascript" || echo "(nothing said)"; }
 served()   { /usr/bin/curl -fs --max-time 2 "http://127.0.0.1:$1/index.html" || echo "(no answer on $1)"; }
 browsers() { rm -rf "$APPS" "$HOME_DIR/Applications"; mkdir -p "$APPS"; local b; for b in "$@"; do mkdir -p "$b"; done; }
+
+# How quick this machine is, so that a slow run can be told from a stuck one.
+now() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
+t0=$(now); "$PYTHON" -c pass; t1=$(now); listening $P0 >/dev/null; t2=$(now)
+printf '  note  on this machine Python takes %.1f s to start and one look at a port %.1f s\n' "$(echo "$t1 - $t0" | bc)" "$(echo "$t2 - $t1" | bc)"
 
 A="$T/x/AutoOPTICS Stage.app"
 if ! copy_launcher "$A"; then
@@ -151,7 +160,7 @@ browsers "$CHROME"
 # Somebody else's server: not started the way the launcher starts its own.
 other() { mkdir -p "$T/other$1"; echo "<!-- somebody else -->" > "$T/other$1/index.html"
           ( cd "$T/other$1" && exec "$PYTHON" -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1 ) & disown
-          local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -n "$(listening "$1")" ] && return 0; sleep 0.2; done; return 1; }
+          local i; for i in $(seq 1 150); do [ -n "$(listening "$1")" ] && return 0; sleep 0.2; done; return 1; }
 other $P0; OTHER_PID="$(listening $P0)"
 launch "$R/Mac/AutoOPTICS Stage.app"
 is "another program's server is left running" "$(listening $P0)|$(served $P0)" "$OTHER_PID|<!-- somebody else -->"
@@ -162,6 +171,16 @@ other $P2; other $P3; stop_port $P1; other $P1
 launch "$R/Mac/AutoOPTICS Stage.app"
 is "with all four addresses taken it opens the page straight from disk" "$(opened)" "-na|$CHROME|--args|--app=file://$R/app/index.html|"
 has "and says so" "$(said)" "opened straight from disk"
+for p in $P0 $P1 $P2 $P3; do stop_port $p; done
+
+echo "when Python is slow to start"
+S="$T/slow"; copy_launcher "$S/Mac/AutoOPTICS Stage.app" slowpython; page "$S/app" "slow start"
+launch "$S/Mac/AutoOPTICS Stage.app"
+is "it waits for its server and opens the usual address, not the page from disk" "$(opened)" "-na|$CHROME|--args|--app=http://127.0.0.1:$P0/|"
+is "the server is serving by then" "$(served $P0)" "<!-- slow start -->"
+sleep 6   # long enough for any server it gave up on to have come up
+is "no server is left behind on the other ports" "$(listening $P1)$(listening $P2)$(listening $P3)" ""
+is "and nothing is said" "$(said)" "(nothing said)"
 for p in $P0 $P1 $P2 $P3; do stop_port $p; done
 
 echo "without Python"

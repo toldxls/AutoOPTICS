@@ -109,18 +109,23 @@ function Get-Address($commandLine) {
   if ($commandLine -match '--app="?(file:[^"\r\n]*)"?') { return $Matches[1] }
   return $null
 }
-function Test-Address($label, $commandLine, $marker) {
+# What is wrong with the address in a command line; nothing if it is right.
+function Get-AddressProblem($commandLine, $marker) {
   $url = Get-Address $commandLine
-  if (-not $url) { Bad "${label}: the browser is given a file address" $commandLine; return }
-  if ($url -notmatch '^file:///[A-Za-z]:/') { Bad "${label}: the address starts file:///X:/" $url; return }
+  if (-not $url) { return "no file address in: $commandLine" }
+  if ($url -notmatch '^file:///[A-Za-z]:/') { return "the address does not start file:///X:/  $url" }
   $rest = $url.Substring(8)
-  $stray = ($rest -match '[ #?\\]') -or ($rest -match '%(?![0-9A-Fa-f]{2})')
-  if ($stray) { Bad "${label}: the address has no bare space, #, ?, backslash or stray %" $url }
+  if (($rest -match '[ #?\\]') -or ($rest -match '%(?![0-9A-Fa-f]{2})')) { return "a bare space, #, ?, backslash or stray % in  $url" }
   $path = [Uri]::UnescapeDataString($rest).Replace('/', '\')
-  if (Test-Path -LiteralPath $path -PathType Leaf) { $found = [IO.File]::ReadAllText($path).Trim() }
-  else { $found = "(no such file: $path)" }
-  if ($found -ceq $marker -and -not $stray) { Ok "${label}: the browser is sent to the very page" }
-  elseif ($found -cne $marker) { Bad "${label}: the browser is sent to the very page" "$url  ->  $found" }
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return "$url  leads to no file ($path)" }
+  $found = [IO.File]::ReadAllText($path).Trim()
+  if ($found -cne $marker) { return "$url  leads to another page: $found" }
+  return ''
+}
+function Test-Address($label, $commandLine, $marker) {
+  $problem = Get-AddressProblem $commandLine $marker
+  if ($problem) { Bad "${label}: the browser is sent to the very page" $problem }
+  else { Ok "${label}: the browser is sent to the very page" }
 }
 
 # A folder laid out like the download: the launcher with app\ beside it.
@@ -192,6 +197,22 @@ try {
   else { Bad 'and explains that the zip has to be extracted' $r.text.Trim() }
   Is 'and starts no browser' (Get-Opened 2000) ''
 
+  Write-Host 'a launcher broken on purpose is caught'
+  $text = [IO.File]::ReadAllText($bat)
+  $breaks = @(
+    @('without the line that encodes #',      'set "URL=!URL:#=%%23!"',  'Broken #1'),
+    @('without the line that encodes spaces', 'set "URL=!URL: =%%20!"',  'Broken space'),
+    @('without the line that encodes %',      'set "URL=!URL:%%=%%25!"', 'Broken 100%41')
+  )
+  foreach ($b in $breaks) {
+    if ($text.IndexOf($b[1]) -lt 0) { Bad "$($b[0]): that line is in the launcher" "not found: $($b[1])"; continue }
+    $launcher = New-Download $b[2] 'broken page'
+    [IO.File]::WriteAllText($launcher, $text.Replace($b[1], 'rem'))
+    $r = Start-Launcher $launcher
+    $problem = Get-AddressProblem (Get-Opened 10000) 'broken page'
+    if ($problem) { Ok "$($b[0]), this test objects" } else { Bad "$($b[0]), this test objects" 'it saw nothing wrong' }
+  }
+
   Write-Host 'the real browser, from the repository as checked out'
   $env:PATH = $realPath
   $names = "Name='msedge.exe' OR Name='chrome.exe'"
@@ -212,15 +233,18 @@ try {
   if ($found) {
     Ok "a real browser is running: $($found.Name)"
     Test-Address 'the real browser' $found.CommandLine $realPage
-    # The window's title is the page's own title once the page has loaded.
-    $title = ''
+    # The window is first named after the address, then after the page once
+    # the page has loaded: its own title is proof that it did.
+    $want = if ($realPage -match '<title>([^<]+)</title>') { $Matches[1] } else { 'AutoOPTICS' }
+    $titles = @()
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    while (-not $title -and [DateTime]::UtcNow -lt $deadline) {
+    while ($titles -notcontains $want -and [DateTime]::UtcNow -lt $deadline) {
       Start-Sleep -Milliseconds 500
-      $title = (Get-Process -Name ($found.Name -replace '\.exe$', '') -ErrorAction SilentlyContinue |
-        Where-Object { $_.MainWindowTitle } | Select-Object -First 1 -ExpandProperty MainWindowTitle)
+      $titles = @(Get-Process -Name ($found.Name -replace '\.exe$', '') -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle })
     }
-    Write-Host "  note  the window's title: $(if ($title) { $title } else { '(no window title seen)' })"
+    if ($titles -contains $want) { Ok "the page loads: the window takes its title, `"$want`"" }
+    else { Bad "the page loads: the window takes its title, `"$want`"" "window titles seen: $($titles -join ' | ')" }
   } else {
     Bad 'a real browser is running with the page' 'no msedge.exe or chrome.exe with --app=file: appeared within 45 s'
   }

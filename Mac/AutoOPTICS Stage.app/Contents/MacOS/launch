@@ -89,11 +89,17 @@ for PORT in $FIRST_PORT 8766 8767 8768; do
   fi
   [ -n "$PY" ] || break
   nohup "$PY" -m http.server "$PORT" --bind 127.0.0.1 --directory "$PAGE_DIR" >/dev/null 2>&1 &
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
+  SERVER=$!
+  # Python can take several seconds to get going on a Mac that has just started
+  # or is busy. Wait for it as long as it is still running (20 s at most); if
+  # it has stopped, the port was taken after all and there is nothing to wait for.
+  for _ in $(/usr/bin/seq 1 100); do
     serves_us "$PORT" && break
-    sleep 0.3
+    kill -0 "$SERVER" 2>/dev/null || break
+    sleep 0.2
   done
   if serves_us "$PORT"; then URL="http://127.0.0.1:$PORT/"; break; fi
+  kill "$SERVER" 2>/dev/null      # never leave a server behind on an address that is not used
 done
 
 if [ -z "$URL" ]; then
