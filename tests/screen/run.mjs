@@ -5,6 +5,7 @@
 // Needs Node 20 or newer and Google Chrome or Chromium; nothing to install.
 import './tests-stage.mjs';
 import './tests-update.mjs';
+import './tests-real.mjs';
 import { runAll } from './harness.mjs';
 
 const failed = await runAll();

@@ -185,7 +185,8 @@ export async function runAll() {
         const url = (o.viaServer ? (site.files['page/index.html'] = html, `${site.url}/page/index.html`) : writeCopy(site, html)) + (o.query || '');
         // o.noKit: the page as it really is, on the real clock, with no pretend board.
         const before = o.noKit ? (o.before || '') : `window.__kitOptions = ${JSON.stringify(o.kit || {})};\n${o.before || ''}\n${KIT}`;
-        const page = wrapPage(await chrome.newPage({ width: o.width || 1380, height: o.height || 900, dark: !!o.dark, before }));
+        // o.clean === false: a further window in the same browser as an earlier one; storage is left as it is.
+        const page = wrapPage(await chrome.newPage({ width: o.width || 1380, height: o.height || 900, dark: !!o.dark, before, clean: o.clean !== false }));
         page.site = site; page.url = url;
         pages.push(page);
         // Load (or load again) and, where the test uses the kept readings, wait
@@ -204,6 +205,8 @@ export async function runAll() {
         const errors = [];
         for (const p of pages) {
           errors.push(...p.errors);
+          // A dialog the test did not expect ("Leave this page?") is a failure, not something to click through unnoticed.
+          if (!t.o.dialogsExpected) errors.push(...p.dialogs.map(d => 'unexpected dialog: ' + d));
           try { errors.push(...(await p.run('window.__kit ? __kit.timerErrors : []'))); } catch (e) { /* page gone */ }
         }
         ctx.check(`${t.name}: no uncaught errors in the page`, errors.length === 0, errors.slice(0, 3));

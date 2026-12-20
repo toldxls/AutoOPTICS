@@ -89,7 +89,9 @@ the cover slip, and you've written it down.
 This is the measurement everything else depends on. It replaces every
 calculated thermal figure with a measured one.
 
-The stage is slow: the measured time constant is about **380 s**. So a step
+The stage is slow: the measured time constant is about **380 s** over a
+20-minute run and nearer **590 s** over a 169-minute one (see the README's
+Measured behaviour). So a step
 test needs 15 to 20 minutes of heating (about three time constants, to get
 within 5 % of the final temperature) and as long again to cool. The one-minute
 pulse that was first planned shows almost nothing.
@@ -104,7 +106,8 @@ The procedure:
    cooling.
 6. Stop, and save the file into `data/`.
 
-At 0.5 A the block only climbs about 3.5 °C at full power, far below the
+At 0.5 A the block only climbs about 5.6 °C at full power (the first, short
+run suggested 3.5 °C), far below the
 over-temperature cutoff, so the full 20 minutes is safe. It's still best to
 stay with it.
 
@@ -137,8 +140,8 @@ The plant model was fitted to run 3:
 
 | Quantity | Measured | Predicted beforehand |
 |---|---|---|
-| Time constant τ | about 380 s | tens of seconds |
-| Rise at 100 % power, 0.5 A (0.32 W) | about 3.5 °C | |
+| Time constant τ | about 380 s (20-minute run); about 590 s (169-minute run) | tens of seconds |
+| Rise at 100 % power, 0.5 A (0.32 W) | about 3.5 °C from the short run; about 5.6 °C from the long one | |
 | Thermal resistance R_th | about 11 K/W | |
 | Heat capacity C | about 34 J/K | 8.4 to 8.7 J/K |
 | Dead time | about 10 s | |
@@ -163,7 +166,7 @@ limit raises the ceiling (power goes as current squared).
 The MOSFET is switched on and off within a fixed cycle of 1 s, varying the
 on-fraction. Three reasons:
 
-- The thermal time constant is about 380 s, so a 1 s cycle is hundreds of times
+- The thermal time constant is 400 to 600 s, so a 1 s cycle is hundreds of times
   faster than the plant can respond. The block smooths it into an average.
 - The MOSFET switches once per second, so gate-drive charge, switching losses
   and EMI all become irrelevant.
@@ -190,7 +193,7 @@ buys nothing and amplifies noise. Proportional gain comes from the Stage 2
 model; integral removes the steady-state offset.
 
 Integral windup matters because the heater saturates at 100 % during any ramp,
-and at 0.5 A the heater can only lift the block about 3.5 °C. The integrator
+and at 0.5 A the heater can only lift the block about 5.6 °C. The integrator
 has to be clamped, or held while the output is saturated.
 
 ### What has to be there from the first version

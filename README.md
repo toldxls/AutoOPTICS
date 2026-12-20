@@ -156,7 +156,7 @@ anything here.
 | Screen on macOS (Chrome) | Working with the real board |
 | Screen on Windows | Has been run on a Windows PC. The launcher in this version is **not yet tested on Windows** |
 | Heater, open loop | Run at 60 % for a few minutes |
-| Plant model | Measured once: time constant about 380 s (see Measured behaviour) |
+| Plant model | Measured twice: full power lifts the block about 5.6 °C with a time constant near 590 s (see Measured behaviour) |
 | Closed-loop hold | Run once: held ±0.03 °C after a 0.27 °C overshoot. The default gains are still placeholders |
 | Heater resistance | Calculated from the wire (1.27 Ω), not measured |
 | Signed updates | From screen 0.4.0 on |
@@ -392,7 +392,9 @@ tells you in plain words what looks wrong.
   about with each reading. Replayed over a 73-minute run on the real stage,
   each move to a reachable setpoint counted down cleanly, and a 30 °C setpoint
   that the heater could not reach read "may not get there" throughout. It's
-  the block's time; there is no estimate yet while the oil is being held.
+  the block's time. While the oil is being held, the time shown is the
+  block's to the setpoint the screen has given it; the oil follows a quarter
+  of a minute behind.
 - **Holding the oil.** The oil's temperature is the one that matters, and it
   sits below the block's by an amount you would otherwise have to guess. Under
   the setpoint in **Heater control**, **Hold the: Block | Oil** chooses which
@@ -408,13 +410,26 @@ tells you in plain words what looks wrong.
   wander out. The readings file records the oil target in its last column.
 
   Holding the oil trusts the oil sensor, so the screen turns the heater off,
-  with a red notice saying why, if that trust looks misplaced: the oil had
-  arrived and its 30-second average is now more than 0.3 °C from the setpoint
-  (as when the slide is lifted or the oil changed), or keeping the oil on
-  target would mean moving the block's setpoint more than 0.3 °C from where it
-  was first sent. Turn the heater off yourself before changing the slide or
-  the oil all the same. On the stage, a 21-minute hold at 25.00 °C averaged
-  24.987 °C, within 0.10 °C of target 97 % of the time.
+  with a red notice saying why, if that trust looks misplaced:
+
+  - the block has moved and the oil has not gone with it (under a quarter of
+    what it should have, once the block has moved 0.6 °C). This is what
+    catches a sensor that is not in the oil while the stage is still warming;
+  - the oil had arrived and its 30-second average is now more than 0.3 °C
+    from the setpoint, as when the slide is lifted or the oil changed;
+  - before the oil has arrived, keeping it on course would take the block's
+    setpoint more than 0.3 °C (or a quarter of its move) from where it was
+    first sent;
+  - after it has arrived, keeping it there has taken the block more than
+    1.5 °C from where it settled. Following the room as it warms or cools is
+    what the hold is for; more than that is not the room.
+
+  Turn the heater off yourself before changing the slide or the oil all the
+  same. Readings taken while the sensor was out of the oil are left out when
+  the screen works out how the oil follows the block. The simulator has its
+  own Block or Oil choice and its own oil setpoint, which are not kept. On the
+  stage, a 21-minute hold at 25.00 °C averaged 24.987 °C, within 0.10 °C of
+  target 97 % of the time.
 - **Heater current and watts** on the Heater tile are estimates, worked out
   from the power setting (the fraction of each second the heater is on), the
   supply's current limit and the heater resistance, both of which you set
@@ -537,10 +552,20 @@ the supply limited to 0.5 A:
 
 | | |
 |---|---|
-| Time constant | about 380 s |
-| Rise at full power | about 3.5 °C above ambient, which is the ceiling at 0.5 A |
+| Time constant | about 380 s over that run; about 590 s over a longer one (below) |
+| Rise at full power | about 3.5 °C above ambient from that run; about 5.6 °C from the longer one |
 | Dead time | about 10 s |
 | Sensor noise | block about 2 mK; oil bead in open air about 20 mK |
+
+A second, longer session on 19 December (169 minutes: holds, a quarter of an
+hour at full power, cool-downs; `data/autooptics_20261219_123648.csv`) showed
+that the first run was too short to see how far the block finally goes. Fitted
+as one lump over that session, full power lifts the block about **5.6 °C** above
+the room with a time constant of about **590 s**. The rate of warming at full
+power is the same in both, about 0.57 °C a minute. From a 23.7 °C room the
+block was heading for about 29.3 °C, so 30 °C was out of reach. The same
+session gave the oil at about 0.68 of the block's rise, 17 s behind, its
+30-second average wandering by about ±0.05 °C.
 
 Power goes as current squared, so a higher current limit raises the ceiling.
 With the default gains (Kp 0.5, Ki 0.004) the hold overshoots and takes about

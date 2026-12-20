@@ -107,8 +107,11 @@ export async function launch() {
     const page = {
       errors, dialogs, call,
       // Run an expression in the page and return its value; promises are awaited.
+      // Anything in the page that never finishes fails after three minutes; it does not hold the whole run up.
       async run(expression) {
-        const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+        let timer;
+        const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('in page: no answer after 180 s')), 180000); });
+        const r = await Promise.race([call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }), late]).finally(() => clearTimeout(timer));
         if (r.exceptionDetails) {
           const d = r.exceptionDetails;
           throw new Error('in page: ' + ((d.exception && d.exception.description) || d.text));

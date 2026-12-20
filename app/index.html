@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.8.2';
+  var BUILT_IN = '0.9.0';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -687,6 +687,7 @@ let holding = false;
 let tripTemp = null;         // hottest reading seen while the over-temperature fault was up
 let lastErrText = '', lastErrMs = -Infinity;
 let nextQ = 1;               // every reading gets a number of its own, in order, that survives a restart
+let sawOilTarget = false;    // some reading in memory has an oil target: the plot draws that line
 let gotReadings = false;     // a reading has arrived since this window opened
 
 // ---- formatting -------------------------------------------------------------
@@ -717,7 +718,9 @@ const minus = text => text.replace(/^-(0\.0+)(?=\(|$)/, '$1').replace(/^-/, '−
 // a leading apostrophe, and anything with a comma, quote or line break is quoted.
 function csvCell(value) {
   let t = value === null || value === undefined ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  // The same in front of an apostrophe someone typed before such a character, so that loading the
+  // file back (which takes one apostrophe off) gives what was typed.
+  if (/^'?[=+\-@\t\r]/.test(t)) t = "'" + t;
   return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 }
 // "23.04(2)" with the bracket drawn smaller and muted.
@@ -981,9 +984,11 @@ function onTelemetry(m) {
   const mode = m.mode === 'pi' || m.mode === 'man' ? m.mode : 'off';
   const oilRaw = num(m.oil), corr = onStage() ? cal.oil : 0;
   const s = { q: nextQ++, x: t + xBase, seg: segment, wall, t, oil: oilRaw === null ? null : oilRaw + corr, oilRaw, corr, blk: num(m.blk), ro: num(m.ro), rb: num(m.rb),
-              sp: num(m.sp), duty: num(m.duty) || 0, mode, fault: m.fault | 0, live: m.live | 0, trip: m.trip | 0 };
+              sp: num(m.sp), duty: num(m.duty) || 0, mode, fault: m.fault | 0, live: m.live | 0, trip: m.trip | 0,
+              n: null, ot: null, meta: null, eo: null, eb: null };       // filled in below; named here so that every reading has the same layout
   s.n = indexAt(s.oil, oilSettings());
   s.ot = holdingOil() && s.mode === 'pi' ? oilHold.target : null;      // the oil target in force, for the plot and the file
+  if (s.ot !== null) sawOilTarget = true;
   s.meta = runMeta();
   if (latest && latest.mode !== s.mode) log(`Heater: ${MODE_TEXT[s.mode]}`);
   if (s.trip && (!latest || latest.trip !== s.trip)) for (const line of faultSentences(s.trip)) log(line);
@@ -998,7 +1003,8 @@ function onTelemetry(m) {
   latest = s;
   gotReadings = true;
   followIntegrator(s);
-  trimOil(s);
+  steerOil(s);
+  if (s.q % 10 === 0) plantNow();                // keeps learning the stage with the heater off too: a cool-down is half of what it needs
   if (!link.sim) keepAdd(s);
   trimSamples();
   if (heaterPending && (heaterPending.want === 'on') === (s.mode !== 'off')) heaterPending = null;
@@ -1024,7 +1030,7 @@ function trimSamples() {
   if (recStart !== null) {
     if (recStart < drop && !warnedTrim) {
       warnedTrim = true;
-      log('This recording is now longer than the readings kept in memory; its earliest readings have been dropped');
+      log('This recording is now longer than the readings kept; its earliest readings have been dropped');
     }
     recStart = Math.max(0, recStart - drop);
   }
@@ -1057,8 +1063,10 @@ function runMeta() {
 // in a ?demo window. If the database cannot be used the screen works as it did
 // before, from memory alone.
 const KEEP_DB = 'autooptics.readings', KEEP_STORE = 'chunks', KEEP_CHUNK = 10;
-const REC_KEY = 'autooptics.rec.v1', PLOT_KEY = 'autooptics.plot.v1';
-const keep = { db: null, waiting: [] };
+const REC_KEY = 'autooptics.rec.v1', PLOT_KEY = 'autooptics.plot.v1', CLEARED_KEY = 'autooptics.keep.cleared';
+// db: the open database, or null when readings are not being written. mine: this window is the one
+// that keeps the readings (see keptReady); it stays true if the database then fails.
+const keep = { db: null, waiting: [], mine: false };
 let keptLoaded = false;      // the readings kept from last time are in, or there were none
 function keepFail(e) {
   if (!keep.db) return;
@@ -1087,20 +1095,32 @@ function keepAdd(s) {
 function keepTrim(q) { keepWrite(st => st.delete(IDBKeyRange.upperBound(q - KEEP_CHUNK))); }
 function keepClear() { keep.waiting = []; keepWrite(st => st.clear()); }
 function restoreKept(chunks) {
-  const cutoff = Date.now() - Math.max(60, (+prefs.keepHours || 24) * 3600) * 1000;
-  let lastX = -Infinity;
+  const hours = +prefs.keepHours || 24, cutoff = Date.now() - Math.max(60, hours * 3600) * 1000;
+  // Readings deleted in a session that could not reach the database stay deleted.
+  const cleared = +store.get(CLEARED_KEY) || 0;
+  // A recording that was running when the window closed is still running, and its readings are
+  // kept however long the window stayed closed. (They used to be aged out with the rest: a
+  // recording left overnight and reopened a day later was gone, with nothing said.)
+  const recQ = parseInt(store.get(REC_KEY), 10) > 0 ? parseInt(store.get(REC_KEY), 10) : 0;
+  let lastX = -Infinity, aged = 0;
   for (const c of chunks) {
     for (const s of (c && Array.isArray(c.rows) ? c.rows : [])) {
       if (!s || typeof s.q !== 'number' || typeof s.x !== 'number' || typeof s.t !== 'number' || !s.wall || typeof s.wall.getTime !== 'function') continue;
-      if (s.wall.getTime() < cutoff || s.x <= lastX) continue;
+      const when = s.wall.getTime();
+      if (when <= cleared || s.x <= lastX) continue;
+      if (when < cutoff && !(recQ && s.q >= recQ)) { aged++; continue; }
       lastX = s.x;
+      if (s.ot !== null && s.ot !== undefined) sawOilTarget = true;
       samples.push(s);
     }
   }
+  store.del(CLEARED_KEY);
+  const old = aged ? `${aged} readings older than ${hours} hours were dropped` : '';
   if (!samples.length) {
     if (chunks.length) keepClear();
     store.set(PLOT_KEY, plotTag);
-    store.del(REC_KEY);
+    if (recQ) { recStart = 0; log('The recording from last time is still running' + (old ? `; ${old}` : '')); }
+    else if (old) log(old[0].toUpperCase() + old.slice(1));
     return;
   }
   const last = samples[samples.length - 1];
@@ -1110,16 +1130,32 @@ function restoreKept(chunks) {
   keepTrim(samples[0].q);
   plotTag = store.get(PLOT_KEY) || plotTag;
   store.set(PLOT_KEY, plotTag);
-  // A recording that was running when the window closed is still running.
-  const recQ = parseInt(store.get(REC_KEY), 10);
-  if (recQ > 0) {
+  if (recQ) {
     recStart = samples.findIndex(s => s.q >= recQ);
     if (recStart < 0) recStart = samples.length;
   }
-  log(`${samples.length} readings from last time are still here` + (recStart !== null ? ', and the recording is still running' : ''));
+  log(`${samples.length} readings from last time are still here` + (recStart !== null ? ', and the recording is still running' : '') + (old ? `; ${old}` : ''));
+}
+// Only one window keeps the readings. Two windows of the screen on one computer share the same
+// database, and each would number its readings from where it started: they wrote over each
+// other's batches, and "Delete readings" in one emptied the other's. So the first window takes a
+// lock for as long as it is open; any other works from memory alone and says so. It does not
+// read the kept readings either: they are the first window's, and still changing.
+function ownKeptReadings() {
+  if (!navigator.locks || !navigator.locks.request) return Promise.resolve(true);
+  return new Promise(resolve => {
+    try {
+      navigator.locks.request('autooptics.readings', { ifAvailable: true }, lock => {
+        resolve(!!lock);
+        return lock ? new Promise(() => {}) : undefined;           // held until this window goes away
+      }).catch(() => resolve(true));
+    } catch (e) { resolve(true); }
+  });
 }
 const keptReady = (async () => {
   if (demo !== null || !window.indexedDB) return;
+  keep.mine = await ownKeptReadings();
+  if (!keep.mine) { log('Another window of this screen is open and is keeping the readings, so this one holds its own in memory only'); return; }
   let db = null, gaveUp = false;
   try {
     db = await new Promise((resolve, reject) => {
@@ -1153,8 +1189,8 @@ function setConnected(newLink) {
   if (newLink.sim || samplesFrom === 'sim') clearData();     // pretend readings and real ones are never mixed
   link = newLink;
   cfg = null; cfgSynced = false; latest = null; integSeen = null;
-  oilHold.movedQ = -Infinity; oilHold.onQ = null; oilHold.capped = false; oilHold.settled = false;
-  oilHold.arrived = false; oilHold.aimSp = null; oilHold.tripped = '';
+  loadOilHold();
+  if (newLink.sim) { holdWhat = 'blk'; Object.assign(oilHold, { target: null, aimedFor: null, aimSp: null }); }      // the simulator starts from scratch each time
   heaterPending = null; modePending = null; spPending = null; holding = false; tripTemp = null;
   unplugged = false; newSegment = true;
   connectedAtMs = performance.now(); lastRxMs = 0; lastGetMs = connectedAtMs;
@@ -1168,6 +1204,7 @@ function setDisconnected(why, wasUnplugged) {
   link = null; latest = null; cfg = null;
   heaterPending = null; modePending = null; spPending = null;
   unplugged = !!wasUnplugged;
+  loadOilHold();                                   // back to the real stage's own choice and target
   if (why) log(why);
   updateEnabled();
   renderAll();
@@ -1292,9 +1329,13 @@ async function connectClicked() {
 }
 
 // ---- simulated board, so the screen can be tried with nothing attached -------
-// Same line protocol and the same refusals as the firmware; plant numbers are
-// the ones measured on the real stage (see README.md): 34 J/K, 11 K/W, 0.32 W
-// at full power, answering about 10 s late.
+// Same line protocol and the same refusals as the firmware. The plant numbers
+// are the ones from the first, 20-minute run on the real stage: 34 J/K,
+// 11 K/W, 0.32 W at full power (3.55 °C of lift, 381 s), answering about 10 s
+// late, with the oil at 0.6 of the block's rise. A longer run has since given
+// 5.6 °C, 590 s and 0.68 (README, Measured behaviour). The simulator is left
+// as it was on purpose: it is not the stage, and being a little different
+// from what the screen first assumes is what shows the screen learning.
 function makeSim() {
   const s = { mode: 'off', sp: 25, kp: 0.5, ki: 0.004, maxduty: 1, tmax: 40, swap: 0, sense: 0, link: 10,
               integ: 0, duty: 0, man: 0, trip: 0, live: 0, tb: 22, to: 22, t: 0, open: false };
@@ -1349,7 +1390,8 @@ function makeSim() {
         if (arg === 'off') return off();
         if (arg !== 'pi' && arg !== 'man') return say('mode needs off, pi or man');
         if (s.live || s.trip) return say('refused: fault active, clear it first');
-        if (arg === 'pi') { if (s.mode !== 'pi') s.integ = s.duty; s.mode = 'pi'; }
+        // Bumpless, as the firmware does it: the integrator is set so that the power does not jump.
+        if (arg === 'pi') { if (s.mode !== 'pi') s.integ = Math.min(s.duty, Math.max(0, s.duty - s.kp * (s.sp - (s.swap ? s.to : s.tb)))); s.mode = 'pi'; }
         else { if (s.mode !== 'man') s.man = s.duty; s.mode = 'man'; }
         return;
       }
@@ -1452,9 +1494,11 @@ function commitSetpoint(v) {
       flashHint(v < 0 ? 'Setpoint must be 0 °C or higher.' : setpointLimitText());
       return false;
     }
-    if (v === oilHold.target && latest && latest.ot === v) { renderSetpoint(true); return true; }     // Enter then blur
-    oilHold.target = v;
+    if (v === oilHold.target && performance.now() - oilHold.setMs < 300) { renderSetpoint(true); return true; }     // Enter then blur
+    oilHold.target = v; oilHold.setMs = performance.now();
     saveOilHold();
+    // While the oil is being held the block goes there at once. In any other state (the heater off,
+    // or only just told to come on) steerOil sends it as soon as the hold is running.
     if (latest && latest.mode === 'pi') aimBlock();
     renderSetpoint(true);
     renderReadouts();
@@ -1484,7 +1528,7 @@ function startHeater(mode) {
   oilHold.tripped = '';
   if (mode === 'pi' && holdingOil()) {
     if (oilHold.target === null) { flashHint('Type the oil temperature to hold first.'); return false; }
-    if (!aimBlock()) return false;               // the block's setpoint for it goes first
+    if (!aimBlock()) { flashHint('There’s no oil temperature to go by yet. Try again in a moment.'); return false; }      // the block's setpoint goes first
   }
   if (!send(`mode ${mode}`)) return false;
   if (mode === 'man') send(`duty ${(+$('dutyRange').value / 100).toFixed(3)}`);
@@ -1535,36 +1579,41 @@ $('modeSeg').onclick = e => {
   chosenMode = mode;
   // Switching while the heater runs: the board carries the present power over,
   // so only the mode is sent.
-  if (latest && latest.mode !== 'off' && latest.mode !== mode && send(`mode ${mode}`)) {
-    modePending = { mode, at: performance.now() };
+  if (latest && latest.mode !== 'off' && latest.mode !== mode) {
+    // Coming back to a hold with the oil selected: the block's setpoint for it goes first, as when
+    // the heater is turned on. (steerOil would send it a second later in any case.)
+    if (mode === 'pi' && holdingOil() && oilHold.target !== null) aimBlock();
+    if (send(`mode ${mode}`)) modePending = { mode, at: performance.now() };
   }
   renderReadouts();
 };
 $('holdSeg').onclick = e => {
   const what = e.target.dataset.hold;
-  if (!what || what === prefs.holdWhat) return;
+  if (!what || what === holdWhat) return;
   if (what === 'oil') {
-    // While the heater is holding, carry on from where the oil is now, so nothing jumps.
-    const oil = recentMean('oil', 30);
-    if (latest && latest.mode === 'pi' && latest.oil !== null) oilHold.target = Math.round((oil === null ? latest.oil : oil) * 100) / 100;
-    else if (oilHold.target === null && latest && latest.oil !== null) oilHold.target = Math.round(latest.oil * 10) / 10;
-    oilHold.movedQ = latest ? latest.q : -Infinity;
-    oilHold.capped = false; oilHold.settled = false;
-    // Switched over while holding: the oil is on its (new) setpoint by construction, and the trims start from here.
-    oilHold.arrived = !!(latest && latest.mode === 'pi');
-    oilHold.aimSp = latest && latest.mode === 'pi' && latest.sp !== null ? latest.sp : null;
-    oilHold.budget = OIL_TRIM_MOST_C;
-    saveOilHold();
+    const s = latest, round = v => Math.round(v * 100) / 100;
+    if (s && s.mode === 'pi' && s.oil !== null && s.blk !== null && s.sp !== null) {
+      // The heater is holding the block. Leave the block where it is going, and make the oil's
+      // setpoint the temperature the oil will land at: nothing jumps, whether the block has
+      // settled or is still on its way. (At first this took the oil's present reading and called
+      // it arrived; chosen during a heat-up, the oil then rose away from it and the heater was
+      // turned off within a minute.)
+      const blkMean = recentMean('blk', 10), oilMean = recentMean('oil', 30), blk = blkMean === null ? s.blk : blkMean;
+      oilHold.target = round((oilMean === null ? s.oil : oilMean) + oilGain() * (s.sp - blk));
+      Object.assign(oilHold, { aimedFor: oilHold.target, aimSp: s.sp, budget: Math.max(OIL_TRIM_MOST_C, 0.25 * Math.abs(s.sp - blk)),
+                               from: null, arrived: false, settled: false, movedQ: s.q, onQ: null, capped: false });
+    } else if (oilHold.target === null && s && s.oil !== null) oilHold.target = Math.round(s.oil * 10) / 10;
   }
   oilHold.tripped = '';
   spPending = null;
-  setPref('holdWhat', what);
+  setHoldWhat(what);
+  saveOilHold();
   renderSetpoint(true);
 };
 $('nTargetUse').onclick = () => {
   const o = oilSettings();
   if (o.nTarget === null || !oilKnown(o) || !o.dndt) return;
-  if (!holdingOil()) setPref('holdWhat', 'oil');
+  if (!holdingOil()) setHoldWhat('oil');
   if (commitSetpoint(o.tRef + (o.nTarget - o.nRef) / o.dndt)) flashHint(`The oil setpoint is now ${oilHold.target.toFixed(2)} °C, where its index is ${o.nTarget}.`);
 };
 $('spInput').addEventListener('input', () => { spTyping = true; });
@@ -1658,7 +1707,7 @@ $('recBtn').onclick = () => {
   } else {
     const rows = samples.slice(recStart);
     recStart = null;
-    store.del(REC_KEY);
+    if (keep.mine) store.del(REC_KEY);
     saveCsv(rows);
   }
   renderCapture();
@@ -1671,10 +1720,16 @@ const newPlotTag = () => `${Date.now()}:${Math.random().toString(36).slice(2, 8)
 let plotTag = newPlotTag();
 function clearData() {
   plotTag = newPlotTag();
-  if (keep.db) store.set(PLOT_KEY, plotTag);
-  keepClear();
-  store.del(REC_KEY);
-  samples.length = 0; samplesFrom = null;
+  // Only the window that keeps the readings may touch what is kept: a ?demo window, or a second
+  // window, emptying its own plot must not cancel the first one's recording.
+  if (keep.mine) {
+    store.set(PLOT_KEY, plotTag);
+    store.del(REC_KEY);
+    // The database has failed in this session: leave word, so the next start does not bring back what was deleted here.
+    if (keep.db) keepClear(); else store.set(CLEARED_KEY, String(Date.now()));
+  }
+  keep.waiting = [];
+  samples.length = 0; samplesFrom = null; sawOilTarget = false;
   xBase = 0; lastT = null; newSegment = true; recStart = null; hoverIdx = null;
 }
 twoStep($('clearDataBtn'), 'Click again to delete', {
@@ -1697,7 +1752,7 @@ function renderCapture() {
   setText($('recInfo'), rec ? `● recording, ${samples.length - recStart} readings` : '');
   $('saveAllBtn').disabled = samples.length === 0;
   $('clearDataBtn').disabled = samples.length === 0 || rec;
-  $('clearDataBtn').title = rec ? 'Stop the recording first.' : 'Delete every reading in memory and empty the plots. Asks you to click twice.';
+  $('clearDataBtn').title = rec ? 'Stop the recording first.' : 'Delete every reading, kept ones included, and empty the plots. Asks you to click twice.';
   setText($('bufInfo'), !samples.length ? ''
     : samplesFrom === 'board' && keep.db ? `${samples.length} readings kept on this computer, not yet saved to a file.`
     : `${samples.length} readings in memory${samplesFrom === 'sim' ? ' (simulator)' : ''}, not yet saved to a file.`);
@@ -1758,6 +1813,16 @@ function trend(key, count) {
   const rate = sxx > 0 ? sxy / sxx * 60 : 0;            // °C per minute
   return { rate, word: rate > 0.02 ? 'warming' : rate < -0.02 ? 'cooling' : 'steady' };
 }
+// Which way the oil was going when a match was made, for the record kept with the match. A minute
+// and a half of readings and 0.1 °C/min, where the tiles use half a minute and 0.02: on the real
+// stage a steadily held oil showed a 30-reading slope of 0.08 to 0.16 °C/min either way, so the
+// tile's word was "warming" or "cooling" nine times in ten with the oil going nowhere. That does
+// no harm on a tile. It does in a match, where the two are averaged against each other. Below
+// 0.1 °C/min the oil's lag behind the grain is under 0.03 °C, 0.00002 in index: nothing to cancel.
+function approachNow() {
+  const t = trend('oil', 90);
+  return t.rate === null ? { rate: null, word: '' } : { rate: t.rate, word: t.rate > 0.1 ? 'warming' : t.rate < -0.1 ? 'cooling' : 'steady' };
+}
 function trendText(key) {
   const t = trend(key);
   if (t.rate === null) return '\u00a0';
@@ -1801,8 +1866,19 @@ function calErrAt(tC) {
   return Math.hypot(CAL_POINT_C, CAL_SLOPE * (tC - GALLIUM_C));
 }
 function setCal(offset, how) {
+  const shift = offset - cal.oil;
   cal = { oil: offset, at: offset === 0 ? null : new Date().toISOString(), how: offset === 0 ? null : how };
   writeJson(CAL_KEY, cal);
+  // The oil is being held: its readings have just moved by `shift` with nothing having happened
+  // to the oil. Move the block to suit, and start again on "has it arrived", so that the jump
+  // in the readings is not taken for the slide being lifted.
+  const s = latest;
+  if (shift && onStage() && holdingOil() && s && s.mode === 'pi' && s.sp !== null && oilHold.target !== null) {
+    const sp = s.sp - shift / oilGain();
+    Object.assign(oilHold, { arrived: false, settled: false, from: null, aimSp: sp, budget: OIL_TRIM_MOST_C });
+    sendBlockFor(sp);
+    saveOilHold();
+  }
   renderCal();
 }
 const signed = v => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}`;
@@ -1852,9 +1928,13 @@ function oilProblem(o) {
   if (o.nRef !== null && (o.nRef < 1.2 || o.nRef > 2.5)) return 'Check the index: immersion oils are between about 1.3 and 2.3.';
   if (o.tRef !== null && (o.tRef < 0 || o.tRef > 60)) return 'Check the temperature the bottle’s index is given at. It’s usually 25 °C.';
   if (o.wRef !== null && (o.wRef < 300 || o.wRef > 1100)) return 'Check the wavelength the bottle’s index is given for. It’s usually 589 nm.';
-  if (o.dndt !== null && (Math.abs(o.dndt) < 0.00005 || Math.abs(o.dndt) > 0.003)) {
+  // 0.0002 to 0.002: a decimal place either way of a real coefficient falls outside. (The lower bound
+  // was 0.00005 at first, which let −0.000068 through: the very slip this is here to catch.)
+  if (o.dndt !== null && (Math.abs(o.dndt) < 0.0002 || Math.abs(o.dndt) > 0.002)) {
     return 'Check the change per °C: oils change by about 0.0003 to 0.001. For −6.8 × 10⁻⁴, type −0.00068.';
   }
+  // A liquid's index falls as it warms. With the sign wrong every index comes out on the wrong side of the bottle's.
+  if (o.dndt !== null && o.dndt > 0) return 'Check the sign: index falls as oil warms, so this should be negative, e.g. −0.00068.';
   if (o.nTol !== null && o.nTol > 0.01) return 'Check the ± from the bottle. It’s usually 0.0002 to 0.0005.';
   return '';
 }
@@ -1867,7 +1947,7 @@ function lightMatches(wave, wRef) {
   return !isFinite(w) || Math.abs(w - (typeof wRef === 'number' ? wRef : OIL_LIGHT_NM)) <= SAME_LIGHT_NM;
 }
 // How closely a match can be judged by eye, as a difference in index (Preferences).
-function judgeNow() { const v = +prefs.judge; return isFinite(v) && v >= 0 ? v : PREF_DEFAULTS.judge; }
+function judgeNow() { const v = prefs.judge; return typeof v === 'number' && isFinite(v) && v >= 0 ? v : PREF_DEFAULTS.judge; }
 // Uncertainty of an index worked out from an oil temperature. Two figures:
 //   rand  reading noise only. This is what matters for the difference between
 //         two matches in the same oil, where everything else cancels.
@@ -1904,7 +1984,7 @@ function renderIndex() {
   putErr($('nNow'), text);
   putErr($('oilIdx'), text);
   $('oilIdxRow').hidden = n === null;
-  const wrong = oilProblem(o) || (o.dndt !== null && o.dndt > 0 ? 'Check the sign: index falls as oil warms, so this should be negative, e.g. −0.00068.' : '');
+  const wrong = oilProblem(o);
   setText($('dndtWarn'), wrong);
   $('dndtWarn').hidden = !wrong;
   setText($('nErr'), oilProblem(o) ? 'No index is worked out until the number above is put right.'
@@ -2001,8 +2081,9 @@ function recentRun(most) {
 // differences, so noise in single readings hardly matters:
 //     rise over a stretch = a0 × its length + a1 × (power summed) + a2 × (block − mean, summed)
 // with lift ÷ tau = a1 and −1 ÷ tau = a2. `sure` is set once the readings
-// alone hold a1 to 15 % and a2 to 20 %, which on the real stage took a hold
-// followed by a few minutes of cooling.
+// alone hold a1 to 10 % and a2 to 12 %. (It was 15 % and 20 % at first. On
+// the real stage that called a fit sure while it was still a fifth low, and
+// the screen said "won't get there" on a ceiling 0.9 °C under the true one.)
 const PLANT_NOISE_C = 0.02;          // how far a 20-second rise strays from the model on the real stage
 const PLANT_DELAY_S = 10;            // the block answers a change in power about this much later (fitted: 6 to 15 s)
 function fitPlant(rows, prior) {
@@ -2048,7 +2129,7 @@ function fitPlant(rows, prior) {
   let sure = false;
   if (alone && alone.a[1] > 0 && alone.a[2] < 0) {
     const se = i => PLANT_NOISE_C * Math.sqrt(Math.max(0, alone.inv[i][i]));
-    sure = se(1) < 0.15 * alone.a[1] && se(2) < 0.2 * -alone.a[2];
+    sure = se(1) < 0.1 * alone.a[1] && se(2) < 0.12 * -alone.a[2];
   }
   return { lift, tau, sure, blocks: n };
 }
@@ -2114,7 +2195,7 @@ function plantNow() {
 // seen to warm up and cool down, and a setpoint near that ceiling is reached
 // in five minutes or never depending on it. So the forecast is run three
 // times: as fitted, and for a stage a third slower and a third quicker to
-// settle with the same warming rate (15 % once the fit is firm). Where the
+// settle with the same warming rate (a quarter once the fit is firm). Where the
 // three agree one time is shown; where they do not, the screen says so with a
 // range, and does not pretend to know.
 //
@@ -2150,7 +2231,7 @@ function reachEstimate() {
   let quiet = Infinity;
   for (const r of p.rows.slice(-600)) if (num(r.eb) !== null && r.eb < quiet) quiet = r.eb;
   const band = REACH_BAND + 1.5 * Math.min(0.03, isFinite(quiet) ? quiet : 0);
-  const f = p.sure ? 1.15 : 1.33;
+  const f = p.sure ? 1.25 : 1.33;
   const times = [1, 1 / f, f].map(k => {
     const room = roomNow(p.rows, p.lift * k, p.tau * k);
     return room === null ? Infinity : reachRun(s, { lift: p.lift * k, tau: p.tau * k, room, rows: p.rows }, maxduty, band);
@@ -2161,50 +2242,71 @@ function reachEstimate() {
   const slack = 0.25 * p.lift * (heating ? maxduty : 1);
   return { limit, heating, sure: p.sure, clear: p.sure && (heating ? limit + slack < s.sp : limit - slack > s.sp) };
 }
-// What the tile shows is steadier than the raw forecast. Each time counts down
-// a second a second and is pulled toward the new forecast a little at a time
-// (about six seconds to follow a real change); a single "about N min" only
-// changes once the time has moved clear of the figure shown; and the kind of
-// message (one time, a range, "or more", "may not get there") only changes
-// once the forecast has said so for twenty seconds running. Replayed over a
-// real quarter of an hour at full power toward a setpoint just out of reach,
-// the raw forecast changed its mind about which kind it was dozens of times.
+// What the tile shows is steadier than the raw forecast, in three ways.
 //
-// A forecast that does not arrive counts as three hours. Past an hour and a
-// half the screen stops quoting times: nobody plans by "2 h 10 min" from this.
-const REACH_FAR_S = 90 * 60;
+// Times count down a second a second and are pulled toward each new forecast
+// a little at a time (about six seconds to follow a real change). A forecast
+// that does not arrive is left out of that: it says nothing about how long.
+//
+// Whether the block gets there at all is a separate, slower question: the
+// share of recent forecasts that never arrived, followed over about twenty
+// seconds. (The first version fed "never" into the times as three hours and
+// made each kind of message wait for twenty readings in a row. Near the
+// heater's ceiling, where the forecast alternates, the times then drifted
+// through an hour or two and the wording changed hundreds of times.)
+//
+// And every choice has a gap between going in and coming out, so a value
+// sitting on a boundary cannot flip the wording back and forth. Past an hour
+// and a half the screen stops quoting times: nobody plans by "2 h 10 min".
+const REACH_FAR_S = 90 * 60, REACH_NEAR_S = 60 * 60;
 let reachShown = null;
 function reachText() {
   const s = latest, r = reachEstimate();
   if (!r || r.s === 0 || !s) { reachShown = null; return ''; }
-  const never = r.limit !== undefined, cap = v => Math.min(v, REACH_MOST_S);
-  const want = never ? { lo: REACH_MOST_S, mid: REACH_MOST_S, hi: REACH_MOST_S } : { lo: r.lo, mid: cap(r.s), hi: cap(r.hi) };
-  // Start afresh on a new setpoint, and after a spell of not being shown (a hidden window): what was
-  // on the tile then says nothing about now.
+  const never = r.limit !== undefined;
+  const raw = never ? { lo: Infinity, mid: Infinity, hi: Infinity } : { lo: r.lo, mid: r.s, hi: r.hi };
+  // Start afresh on a new setpoint, and after a spell of not being shown (a hidden window).
   const key = `${s.sp}|${s.seg}`, fresh = !reachShown || reachShown.key !== key || s.q < reachShown.q || s.q - reachShown.q > 5;
-  if (fresh) reachShown = Object.assign({ key, q: s.q, min: null, kind: null, next: null, count: 0 }, want);
-  const v = reachShown, moved = fresh || s.q !== v.q;
-  if (!fresh && moved) {
-    for (const k of ['lo', 'mid', 'hi']) { const counted = Math.max(0, v[k] - (s.q - v.q)); v[k] = counted + 0.15 * (want[k] - counted); }
+  if (fresh) reachShown = { key, q: s.q, lo: null, mid: null, hi: null, pMid: null, pHi: null, pFirm: null, far: null, more: null, range: null, firm: null, minMid: null, minLo: null, minMore: null, top: null };
+  const v = reachShown, steps = fresh ? 0 : s.q - v.q;
+  if (fresh || steps > 0) {
+    for (const k of ['lo', 'mid', 'hi']) {
+      const counted = v[k] === null ? null : Math.max(0, v[k] - steps);
+      v[k] = !isFinite(raw[k]) ? counted : counted === null ? raw[k] : counted + 0.15 * (raw[k] - counted);
+    }
+    const share = (was, yes) => was === null ? (yes ? 1 : 0) : was + 0.05 * ((yes ? 1 : 0) - was);
+    v.pMid = share(v.pMid, !isFinite(raw.mid)); v.pHi = share(v.pHi, !isFinite(raw.hi)); v.pFirm = share(v.pFirm, never && r.clear);
     v.q = s.q;
-  }
-  if (moved) {
-    const now = v.mid > REACH_FAR_S ? (never && r.clear ? 'wont' : 'maynot') : v.hi > REACH_FAR_S ? 'more' : v.hi <= Math.max(v.lo + 90, 1.6 * v.lo) ? 'one' : 'range';
-    if (v.kind === null) v.kind = now;
-    else if (now === v.kind) { v.next = null; v.count = 0; }
-    else if (now === v.next) { if (++v.count >= 20) { v.kind = now; v.next = null; v.count = 0; v.min = null; } }
-    else { v.next = now; v.count = 1; }
+    // `enter` to switch on, `leave` to switch off again; the first answer takes the middle.
+    const gap = (was, value, enter, leave) => was === null ? value > (enter + leave) / 2 : was ? value > leave : value > enter;
+    v.far = v.mid === null || gap(v.far, v.pMid, 0.6, 0.3) || (v.far ? v.mid > REACH_NEAR_S : v.mid > REACH_FAR_S);
+    v.more = v.hi === null || gap(v.more, v.pHi, 0.6, 0.3) || (v.more ? v.hi > REACH_NEAR_S : v.hi > REACH_FAR_S);
+    v.firm = gap(v.firm, v.pFirm, 0.6, 0.3);
+    v.range = v.lo !== null && v.hi !== null && (v.range ? v.hi > Math.max(v.lo + 90, 1.6 * v.lo) : v.hi > Math.max(v.lo + 120, 1.8 * v.lo));
   }
   const heating = s.sp > s.blk;
-  if (v.kind === 'wont') return heating ? ' · won’t get there at this power' : ' · won’t cool that far';
-  if (v.kind === 'maynot') return heating ? ' · may not get there at this power' : ' · may not cool that far';
+  if (v.far || v.lo === null) {
+    return v.firm ? (heating ? ' · won’t get there at this power' : ' · won’t cool that far')
+      : (heating ? ' · may not get there at this power' : ' · may not cool that far');
+  }
   const span = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad2(m % 60)} min`;
-  const first = v.kind === 'one' ? v.mid : v.lo;
-  if (v.min === null || Math.abs(first / 60 - v.min) > 0.65) v.min = Math.round(first / 60);
-  const lo = Math.max(1, v.min);
-  if (v.kind === 'more') return ` · ${span(lo)} or more`;
-  if (v.kind === 'range') { const hi = Math.max(lo + 1, Math.round(v.hi / 60)); return lo < 60 && hi < 60 ? ` · ${lo} to ${hi} min` : ` · ${span(lo)} to ${span(hi)}`; }
-  return first < 45 || v.min < 1 ? ' · under a minute' : ` · about ${span(lo)}`;
+  // A figure on show goes down readily (0.65 of a minute clear of it) and up reluctantly (a minute
+  // and a half): it is a countdown, and one that ticks back up for half a minute and down again
+  // reads as broken. `step` is the size of the figures used: 1 minute, or 5 for an open-ended one.
+  const steady = (name, minutes, step = 1) => {
+    const was = v[name];
+    if (was === null || minutes < was - 0.65 * step || minutes > was + 1.5 * step) v[name] = Math.round(minutes / step) * step;
+    return v[name];
+  };
+  if (v.more || v.range) {
+    // "or more" is a floor, not a forecast, and near the ceiling it swings by minutes: from ten minutes up it is given to the nearest five.
+    if (v.more) { const floor = v.lo >= 600 ? steady('minMore', v.lo / 60, 5) : steady('minLo', v.lo / 60); return ` · ${span(Math.max(1, floor))} or more`; }
+    const lo = Math.max(1, steady('minLo', v.lo / 60));
+    const hi = Math.max(lo + 1, steady('top', v.hi / 60));
+    return lo < 60 && hi < 60 ? ` · ${lo} to ${hi} min` : ` · ${span(lo)} to ${span(hi)}`;
+  }
+  const min = steady('minMid', v.mid / 60);
+  return v.mid < 45 || min < 1 ? ' · under a minute' : ` · about ${span(min)}`;
 }
 
 // ---- holding the oil --------------------------------------------------------------
@@ -2216,25 +2318,50 @@ function reachText() {
 // commands are sent; the board's limits and fault checks are untouched.
 //
 // Two steps. When a target is set, the block's setpoint goes straight to where
-// the oil should end up on target, from how the oil has followed the block so
-// far. After that, each time things have settled (the block on its setpoint,
-// the oil no longer moving, two and a half minutes since the last change),
-// half of what the oil's average is still off by is taken out. Half, and only
-// when the offset is clear of the oil's own wander (see trimOil), because
-// chasing that wander would only add to it.
+// the oil should end up on target (aimBlock), from how the oil has followed
+// the block so far. After that, each time things have settled, half of what
+// the oil's average is still off by is taken out (in steerOil).
 //
-// Measured on the first stage (2026-12-19, 73 minutes): the oil settles at
-// 0.68 of the block's rise, 17 s behind; its 30-second means wander ±0.06 °C.
+// One rule decides when to aim, so that no way into a hold can skip it: while
+// the oil is being held, if the block has not been sent for the present
+// target, it is sent now. Turning the heater on, coming back from Manual, a
+// new target typed at any moment, all end up there. (The first version aimed
+// in each of those places separately and missed one: Manual to Hold sent no
+// setpoint at all, and the board held whatever it last had while the screen
+// showed the oil target.)
+//
+// Measured on the first stage (2026-12-19, 169 minutes): the oil settles at
+// 0.68 of the block's rise, 17 s behind; its 30-second means wander ±0.05 °C
+// and strayed 0.14 °C at the most in a quarter of an hour.
 const OILHOLD_KEY = 'autooptics.oilhold.v1', OIL_GAIN_FIRST = 0.68, OIL_LAG_S = 17;
-const oilHold = { target: null, movedQ: -Infinity, onQ: null, capped: false, settled: false, arrived: false, aimSp: null, budget: 0, tripped: '' };
+// target: what the oil is to be held at.  aimedFor: the target the block was last sent for.
+// aimSp, budget: where the trims are counted from, and how far they may go.  from: block and oil when
+// the block was sent, to see whether the oil follows.  arrived: the oil has been on target since.
+const oilHold = { target: null, aimedFor: null, aimSp: null, budget: 0, from: null, arrived: false, settled: false,
+                  movedQ: -Infinity, onQ: null, capped: false, tripped: '', lastTrip: null, setMs: -Infinity };
 let stageOilGain = null;
-{
-  const kept = readJson(OILHOLD_KEY);
-  if (kept && typeof kept.target === 'number' && isFinite(kept.target)) oilHold.target = kept.target;
-  if (kept && kept.gain >= 0.3 && kept.gain <= 1) stageOilGain = kept.gain;
+// What the setpoint is for: 'blk' or 'oil'. The simulator has its own choice and its own oil target,
+// kept nowhere, so that playing with it cannot leave the real stage set to hold the oil at 30 °C.
+let holdWhat = 'blk';
+const holdingOil = () => holdWhat === 'oil';
+function loadOilHold() {
+  const kept = readJson(OILHOLD_KEY) || {}, ok = v => typeof v === 'number' && isFinite(v);
+  holdWhat = prefs.holdWhat === 'oil' ? 'oil' : 'blk';
+  oilHold.target = ok(kept.target) && kept.target >= 0 && kept.target <= 59 ? kept.target : null;
+  oilHold.aimedFor = ok(kept.aimedFor) && kept.aimedFor === oilHold.target ? kept.aimedFor : null;
+  oilHold.aimSp = oilHold.aimedFor !== null && ok(kept.aimSp) ? kept.aimSp : null;
+  oilHold.budget = oilHold.aimSp !== null && ok(kept.budget) && kept.budget > 0 ? kept.budget : OIL_TRIM_MOST_C;
+  stageOilGain = kept.gain >= 0.3 && kept.gain <= 1 ? kept.gain : null;
+  Object.assign(oilHold, { from: null, arrived: false, settled: false, movedQ: -Infinity, onQ: null, capped: false, tripped: '', lastTrip: null });
 }
-const holdingOil = () => prefs.holdWhat === 'oil';
-function saveOilHold() { writeJson(OILHOLD_KEY, { target: oilHold.target, gain: stageOilGain }); }
+function saveOilHold() {
+  if (link && link.sim) return;
+  writeJson(OILHOLD_KEY, { target: oilHold.target, aimedFor: oilHold.aimedFor, aimSp: oilHold.aimSp, budget: oilHold.budget, gain: stageOilGain });
+}
+function setHoldWhat(what) {
+  holdWhat = what;
+  if (link && link.sim) { if (!document.hidden) renderAll(); } else setPref('holdWhat', what);
+}
 // Mean of the last n readings of one sensor in the present run, or null with fewer than half of them.
 function recentMean(key, n) {
   const last = samples[samples.length - 1];
@@ -2245,32 +2372,63 @@ function recentMean(key, n) {
   return k >= n / 2 ? sum / k : null;
 }
 // How the oil has followed the block in the last half hour of this run:
-// oil = a + c × block (the block taken OIL_LAG_S earlier). Only when the block
-// has moved at least half a degree; otherwise null. Worked out again every 30
-// readings; on the real stage c is kept for next time.
+// oil = a + c × block (the block taken OIL_LAG_S earlier). Worked out again
+// every 30 readings; on the real stage c is kept for next time.
+//
+// The fit has to shrug off readings taken while the sensor was not in the oil
+// (a slide being changed): they sit a degree or more below the rest and would
+// otherwise drag the line, and every later aim with it. So after an ordinary
+// fit the readings are weighted by how close they lie to the line and it is
+// fitted again, a few times over (Tukey's biweight), which lets a minority of
+// stray readings drop out altogether. The line is then only used if most of
+// the readings agree with it: 70 % within 0.2 °C, scattering 0.12 °C or less,
+// with the block having moved half a degree among them. On the real run the
+// readings scatter 0.05 °C about their line. Readings made under a different
+// sensor correction are a different scale and are left out.
 let oilLineSeen = { q: -Infinity, seg: null, line: null }, oilGainSavedMs = -Infinity;
+function fitOilLine(xs, ys) {
+  const n = xs.length;
+  if (n < 280) return null;
+  let a = 0, c = 0, w = null;
+  for (let round = 0; round < 6; round++) {
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) { const k = w ? w[i] : 1; sw += k; sx += k * xs[i]; sy += k * ys[i]; sxx += k * xs[i] * xs[i]; sxy += k * xs[i] * ys[i]; }
+    const den = sxx - sx * sx / sw;
+    if (!(sw > 0) || !(den > 1e-9)) return null;
+    c = (sxy - sx * sy / sw) / den; a = (sy - c * sx) / sw;
+    w = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const u = (ys[i] - a - c * xs[i]) / 0.3; w[i] = Math.abs(u) < 1 ? (1 - u * u) ** 2 : 0; }
+  }
+  let near = 0, ss = 0, lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const res = ys[i] - a - c * xs[i];
+    if (Math.abs(res) <= 0.2) { near++; ss += res * res; if (xs[i] < lo) lo = xs[i]; if (xs[i] > hi) hi = xs[i]; }
+  }
+  if (near < 0.7 * n || Math.sqrt(ss / near) > 0.12 || hi - lo < 0.5 || !(c >= 0.3 && c <= 1)) return null;
+  return { a, c };
+}
 function oilLine() {
   const last = samples[samples.length - 1];
   if (!last) return null;
   if (last.seg === oilLineSeen.seg && last.q >= oilLineSeen.q && last.q - oilLineSeen.q < 30) return oilLineSeen.line;
-  const rows = recentRun(1800).filter(r => r.oil !== null);
-  let line = null;
-  if (rows.length >= 300) {
-    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, lo = Infinity, hi = -Infinity;
-    for (let i = OIL_LAG_S; i < rows.length; i++) {
-      const x = rows[i - OIL_LAG_S].blk, y = rows[i].oil;
-      n++; sx += x; sy += y; sxx += x * x; sxy += x * y;
-      if (x < lo) lo = x; if (x > hi) hi = x;
-    }
-    const c = (sxy - sx * sy / n) / (sxx - sx * sx / n);
-    if (hi - lo >= 0.5 && c >= 0.3 && c <= 1) line = { a: (sy - c * sx) / n, c };
+  const rows = recentRun(1800), xs = [], ys = [];
+  for (let i = OIL_LAG_S; i < rows.length; i++) {
+    if (rows[i].oil !== null && (rows[i].corr || 0) === (last.corr || 0)) { xs.push(rows[i - OIL_LAG_S].blk); ys.push(rows[i].oil); }
   }
+  const line = fitOilLine(xs, ys);
   oilLineSeen = { q: last.q, seg: last.seg, line };
   if (line && onStage() && performance.now() - oilGainSavedMs > 60000) { oilGainSavedMs = performance.now(); stageOilGain = +line.c.toFixed(3); saveOilHold(); }
   return line;
 }
 function oilGain() { const line = oilLine(); return line ? line.c : (onStage() && stageOilGain) || OIL_GAIN_FIRST; }
-// Send the block's setpoint for the oil target. `sp`, where given, is the setpoint worked out already.
+// Where the oil would read if it had caught up with the block as it is now. Its sensor lags the block,
+// and a 30-reading mean is another quarter of a minute old, so while the block is moving both are
+// behind. The block's own trend is used for the correction because it is far steadier than the oil's.
+function oilCaughtUp() {
+  const s = latest, mean = recentMean('oil', 30), rate = trend('blk', 30).rate;
+  return (mean === null ? s.oil : mean) + (rate === null ? 0 : oilGain() * rate / 60 * (15 + OIL_LAG_S));
+}
+// Send a block setpoint on the oil's behalf.
 function sendBlockFor(sp) {
   const top = cfg ? cfg.tmax - 1 : 59, was = oilHold.capped;
   oilHold.capped = sp > top;
@@ -2280,65 +2438,102 @@ function sendBlockFor(sp) {
   oilHold.onQ = null;
   return true;
 }
+// Send the block to where the oil should land on its target.
 function aimBlock() {
-  if (oilHold.target === null || !latest || latest.blk === null || latest.oil === null) return false;
-  const line = oilLine(), blk = recentMean('blk', 10), oil = recentMean('oil', 30);
-  const sp = line ? (oilHold.target - line.a) / line.c
-    : (blk === null ? latest.blk : blk) + (oilHold.target - (oil === null ? latest.oil : oil)) / oilGain();
-  oilHold.settled = false; oilHold.arrived = false;
-  const top = cfg ? cfg.tmax - 1 : 59, from = blk === null ? latest.blk : blk;
-  oilHold.aimSp = Math.max(0, Math.min(top, sp));
-  oilHold.budget = Math.max(OIL_TRIM_MOST_C, 0.25 * Math.abs(oilHold.aimSp - from));
+  const s = latest;
+  if (oilHold.target === null || !s || s.blk === null || s.oil === null) return false;
+  const line = oilLine(), mean = recentMean('blk', 10), blk = mean === null ? s.blk : mean, top = cfg ? cfg.tmax - 1 : 59;
+  let sp = line ? (oilHold.target - line.a) / line.c : blk + (oilHold.target - oilCaughtUp()) / oilGain();
+  // Turned on again after the screen turned it off, for the same target: never further than it was
+  // sent before. If the sensor is still out of the oil, its low reading would otherwise ask for more
+  // block each time.
+  const t = oilHold.lastTrip;
+  if (t && Math.abs(t.target - oilHold.target) < 0.005 && performance.now() - t.at < 30 * 60000 && sp > t.sp) sp = t.sp;
+  const oil = recentMean('oil', 30);
+  Object.assign(oilHold, { aimedFor: oilHold.target, aimSp: Math.max(0, Math.min(top, sp)), from: { q: s.q, blk, oil: oil === null ? s.oil : oil },
+                           arrived: false, settled: false });
+  oilHold.budget = Math.max(OIL_TRIM_MOST_C, 0.25 * Math.abs(oilHold.aimSp - blk));
+  saveOilHold();
   return sendBlockFor(sp);
 }
 // Holding the oil trusts the oil sensor, and that trust is misplaced the
 // moment the sensor is not in the oil: lift the slide or change the oil and
 // its reading falls, and a hold that only looked at the oil would push the
-// block up and up after it. So two things turn the heater off, and say why:
+// block up and up after it. So the screen turns the heater off, and says why:
 //
-//   the oil had arrived on its setpoint and its 30-second mean is now more
-//   than 0.3 °C away from it (on the real stage it strayed 0.14 °C at most in
-//   a quarter of an hour, so this is twice the worst wander seen);
+//   if the block has moved and the oil has not gone with it: under a quarter
+//   of what it should have, once the block has moved 0.6 °C (or 0.3 °C, given
+//   five minutes). This is the check that works on the way to a target;
 //
-//   or the trims would take the block's setpoint further from where it was
-//   first sent than they have any business doing: 0.3 °C, or a quarter of the
-//   block's move if that is more. A sensor that is not in the oil shows up
-//   here, because no amount of block brings its reading onto target.
+//   if the oil had arrived and its 30-second mean is now more than 0.3 °C
+//   from the target, twice the worst wander seen on the real stage;
+//
+//   if, before the oil has arrived, the trims would take the block more than
+//   0.3 °C (or a quarter of its move) from where it was first sent;
+//
+//   if, after it has arrived, keeping it there has taken the block more than
+//   1.5 °C from where it was then. Following the room as it warms or cools is
+//   what the hold is for, and a room 2 °C warmer needs about 1 °C less block;
+//   more than that is not the room.
 //
 // Off, not "carry on holding the block": someone has their hands at the stage.
 // The board's own limits are all still there underneath (the cutoff, the
 // setpoint limit, the link timeout).
-const OIL_TRIP_C = 0.3, OIL_TRIM_MOST_C = 0.3;
+const OIL_TRIP_C = 0.3, OIL_TRIM_MOST_C = 0.3, OIL_DRIFT_MOST_C = 1.5;
+loadOilHold();
 function tripOil(why) {
+  oilHold.lastTrip = { target: oilHold.target, sp: latest && latest.sp !== null ? latest.sp : Infinity, at: performance.now() };
   send('off');
   oilHold.tripped = `Heater turned off: ${why} Check that the oil sensor is in the oil, then turn the heater on again.`;
-  oilHold.arrived = false; oilHold.settled = false;
+  Object.assign(oilHold, { arrived: false, settled: false, aimedFor: null, from: null });
+  saveOilHold();
   log(oilHold.tripped);
   renderReadouts();
 }
-function guardOil(s) {
-  if (s.ot === null || s.oil === null || oilHold.target === null) return false;
-  const mean = recentMean('oil', 30);
-  if (mean === null) return false;
-  const d = Math.abs(mean - oilHold.target);
-  if (d <= 0.08) oilHold.arrived = true;
-  else if (oilHold.arrived && d > OIL_TRIP_C) {
-    tripOil(`the oil reading moved ${d.toFixed(2)} °C away from its setpoint while it was being held. Was the slide or the oil changed?`);
-    return true;
-  }
+// Is the oil going where the block goes? Only on the way to a target, from the readings at the moment the block was sent.
+function oilFollows(s) {
+  const f = oilHold.from;
+  if (!f || oilHold.arrived || s.q < f.q) return true;
+  const since = s.q - f.q, slow = since >= 300, blk = recentMean('blk', 10), oil = recentMean('oil', slow ? 120 : 60);
+  if (since < 60 || blk === null || oil === null) return true;
+  const moved = blk - f.blk;
+  if (Math.abs(moved) < (slow ? 0.3 : 0.6)) return true;
+  const went = (oil - f.oil) * Math.sign(moved);
+  if (went >= 0.25 * oilGain() * Math.abs(moved)) return true;
+  tripOil(`the block has moved ${Math.abs(moved).toFixed(1)} °C and the oil reading ${Math.abs(oil - f.oil) < 0.05 ? 'has not moved' : `only ${Math.abs(oil - f.oil).toFixed(2)} °C`}.`);
   return false;
 }
-// Called with every reading: take out half of what the oil is still off by, once things have settled.
-function trimOil(s) {
-  if (s.ot === null || s.oil === null || s.blk === null || s.sp === null || !cfg) return;
-  if (guardOil(s)) return;
-  // A hold picked up part-way (the screen was reopened): the trims are counted from where the block is.
+// Called with every reading.
+function steerOil(s) {
+  if (!(holdingOil() && s.mode === 'pi')) {
+    // Not holding the oil. Forget which target the block was sent for, so that the next hold aims
+    // afresh; but not in the moment between sending "hold" and the board saying it is holding.
+    const starting = (heaterPending && heaterPending.want === 'on') || !!modePending;
+    if (oilHold.aimedFor !== null && !starting) { Object.assign(oilHold, { aimedFor: null, from: null, arrived: false, settled: false }); saveOilHold(); }
+    return;
+  }
+  if (s.oil === null || s.blk === null || s.sp === null || !cfg || oilHold.target === null) return;
+  if (oilHold.aimedFor !== oilHold.target) { aimBlock(); return; }
+  // A hold picked up part-way with nothing remembered (an older version's): count the trims from here.
   if (oilHold.aimSp === null) { oilHold.aimSp = s.sp; oilHold.budget = OIL_TRIM_MOST_C; }
-  // The block has to have been on its setpoint for 100 readings, so that the minute and a half of oil
-  // being averaged all comes from after it arrived. (On the first real run the average still held
-  // readings from the way up, read 0.09 °C low when the oil was in fact there, and the block was
-  // pushed up for nothing.)
-  if (Math.abs(s.blk - s.sp) > 0.05) { oilHold.onQ = null; return; }
+  if (!oilFollows(s)) return;
+  const mean = recentMean('oil', 30), onSp = Math.abs(s.blk - s.sp) <= 0.05;
+  if (mean !== null) {
+    const d = Math.abs(mean - oilHold.target);
+    if (!oilHold.arrived && d <= 0.08 && Math.abs(s.blk - s.sp) <= 0.1) {
+      // There. From now on what matters is drift, and it is counted from here.
+      Object.assign(oilHold, { arrived: true, aimSp: s.sp, budget: OIL_DRIFT_MOST_C, from: null });
+      saveOilHold();
+    } else if (oilHold.arrived && d > OIL_TRIP_C) {
+      tripOil(`the oil reading moved ${d.toFixed(2)} °C away from its setpoint while it was being held. Was the slide or the oil changed?`);
+      return;
+    }
+  }
+  // Trimming. The block has to have been on its setpoint for 100 readings, so that the oil being
+  // averaged all comes from after it arrived. (On the first real run the average still held readings
+  // from the way up, read 0.09 °C low when the oil was in fact there, and the block was pushed up
+  // for nothing.)
+  if (!onSp) { oilHold.onQ = null; return; }
   if (oilHold.onQ === null || s.q < oilHold.onQ) oilHold.onQ = s.q;
   if (s.q - oilHold.movedQ < 150 || s.q - oilHold.onQ < 100) return;
   // The oil is averaged over all the time the block has been settled, up to five minutes, and the
@@ -2354,7 +2549,9 @@ function trimOil(s) {
   if (Math.abs(off) < Math.max(0.03, 0.055 * Math.sqrt(90 / span))) return;
   const next = s.sp + Math.max(-0.5, Math.min(0.5, 0.5 * off / oilGain()));
   if (Math.abs(next - oilHold.aimSp) > oilHold.budget) {
-    tripOil(`the oil is ${Math.abs(off).toFixed(2)} °C ${off > 0 ? 'below' : 'above'} its setpoint and isn’t following the block as it should.`);
+    tripOil(oilHold.arrived
+      ? `keeping the oil on its setpoint has taken the block more than ${OIL_DRIFT_MOST_C} °C from where it first settled, which is more than a change in the room explains.`
+      : `the oil is ${Math.abs(off).toFixed(2)} °C ${off > 0 ? 'below' : 'above'} its setpoint and isn’t following the block as it should.`);
     return;
   }
   sendBlockFor(next);
@@ -2442,8 +2639,9 @@ function renderReadouts() {
     // The oil is what is being held. "Holding" allows for its wander: in at 0.08 °C, out at 0.2.
     const mean = recentMean('oil', 30), oil = mean === null ? s.oil : mean, d = Math.abs(oil - s.ot), to = `${s.ot.toFixed(2)} °C`;
     if (d <= 0.08) oilHold.settled = true; else if (d > 0.2) oilHold.settled = false;
+    // On the way, the time shown is the block's to its own setpoint; the oil is a quarter of a minute behind it.
     doing = (oilHold.settled ? `Holding the oil at ${to}` : oil < s.ot ? `Heating the oil to ${to}` : `Cooling the oil to ${to}`)
-      + (oilHold.capped ? ' · the block is at its limit' : '');
+      + (oilHold.capped ? ' · the block is at its limit' : !oilHold.settled && s.blk !== null && s.sp !== null && Math.abs(s.blk - s.sp) > 0.05 ? reachText() : '');
     holding = false;
   } else if (s && s.mode === 'pi' && s.sp !== null) {
     const sp = `${s.sp.toFixed(2)} °C`;
@@ -2474,7 +2672,7 @@ function renderReadouts() {
   setText($('holdNote'), holdingOil()
     ? 'The heater holds the oil at this temperature by moving the block’s setpoint. It takes a few minutes to settle. If the oil reading strays 0.3 °C from the setpoint, the heater turns itself off, so turn it off yourself before changing the slide or the oil.'
     : 'The heater holds the block at this temperature. The oil runs a little cooler.');
-  $('oilTargetKey').hidden = !samples.some(r => r.ot !== null && r.ot !== undefined) && !holdingOil();
+  $('oilTargetKey').hidden = !sawOilTarget && !holdingOil();
   $('manBox').hidden = chosenMode !== 'man';
   // In Manual the slider shows what the board is doing, unless it is being moved.
   if (s && s.mode === 'man' && !sliderHeld && now - sliderSetMs > 2500) {
@@ -2643,7 +2841,7 @@ function drawChart(svg, win, opt) {
 
 const tempSeries = [
   { get: s => s.mode === 'pi' ? s.sp : null, color: 'var(--text2)', ref: true, stepped: true },
-  { get: s => s.ot === undefined ? null : s.ot, color: 'var(--oil)', ref: true, stepped: true },
+  { get: s => s.ot === undefined ? null : s.ot, color: 'var(--oil)', ref: true, stepped: true, target: true },
   { get: s => s.blk, color: 'var(--block)' },
   { get: s => s.oil, color: 'var(--oil)' },
 ];
@@ -2654,7 +2852,8 @@ function renderCharts() {
   const win = visibleWindow();
   $('empty').hidden = !!win;
   const marks = matches.filter(m => m.plot === plotKey()).map(m => ({ x: m.x, y: m.oil, label: String(m.id) }));
-  geom = drawChart($('tempChart'), win, { series: tempSeries, minSpan: 0.02, marks });
+  // The oil-target line is only worth going through every reading for when there is one.
+  geom = drawChart($('tempChart'), win, { series: sawOilTarget ? tempSeries : tempSeries.filter(sr => !sr.target), minSpan: 0.02, marks });
   drawChart($('dutyChart'), win, { series: dutySeries, yMin: 0, yMax: 105, yStep: 50 });
   renderTip();
 }
@@ -2765,26 +2964,30 @@ let matches = [];
 {
   const saved = readJson(MATCH_KEY);
   if (Array.isArray(saved)) matches = saved.filter(m => m && typeof m === 'object' && typeof m.id === 'number');
-  // Matches saved before 0.4.1 hold only the reading noise as their index error.
-  for (const m of matches) {
-    if (m.nRand !== undefined || m.n === null || m.n === undefined) continue;
-    m.nRand = m.nErr === undefined ? null : m.nErr;
+  for (const m of matches) upgradeMatch(m);
+}
+// Bring a match from an older version, in storage or in a loaded file, up to date.
+function upgradeMatch(m) {
+  // Before 0.4.1 a match held only the reading noise as its index error.
+  if ((m.nRand === undefined || m.nRand === null) && m.n !== null && m.n !== undefined && typeof m.nJudge !== 'number' && m.nTol === undefined) {
+    m.nRand = typeof m.nErr === 'number' ? m.nErr : null;
     m.nTol = null;
     m.nErr = typeof m.dndt === 'number' ? indexErr(m.dndt, typeof m.oilErr === 'number' ? m.oilErr : null, null).abs : m.nRand;
   }
-  for (const m of matches) upgradeMatch(m);
-}
-// Matches saved before 0.6.0 (and matches loaded from an older file) carry no
-// figure for how closely they were judged by eye. They were judged by eye all
-// the same, so they get the figure in use now.
-function upgradeMatch(m) {
-  if (typeof m.nJudge === 'number') return;
-  m.nJudge = judgeNow();
-  if (typeof m.nErr === 'number') m.nErr = Math.hypot(m.nErr, m.nJudge);
+  // Screen 0.3.4 wrote "heating" for what has been "warming" since.
+  if (m.approach === 'heating') m.approach = 'warming';
+  // Before 0.6.0 there was no figure for how closely a match was judged by eye. It was judged by
+  // eye all the same, so it gets the figure in use now.
+  if (typeof m.nJudge !== 'number') {
+    m.nJudge = judgeNow();
+    if (typeof m.nErr === 'number') m.nErr = Math.hypot(m.nErr, m.nJudge);
+  }
 }
 // Numbers are handed out from a counter that is saved too, so deleting the
 // newest match does not give its number to the next one.
-let matchSeq = Math.max(0, parseInt(store.get(MATCH_SEQ_KEY), 10) || 0, ...matches.map(m => m.id));
+const MATCH_ID_MOST = 1e9;      // a number beyond this (a damaged file) is not a match number
+let matchSeq = Math.min(MATCH_ID_MOST, parseInt(store.get(MATCH_SEQ_KEY), 10) || 0);
+for (const m of matches) if (m.id <= MATCH_ID_MOST && m.id > matchSeq) matchSeq = m.id;
 function saveMatches() {
   if (!writeJson(MATCH_KEY, matches) && matches.length) flashHint('Couldn’t save the matches in this browser. Save them as a CSV file now.');
   store.set(MATCH_SEQ_KEY, String(matchSeq));
@@ -2795,7 +2998,7 @@ let doneTimer = 0;
 function recordMatch() {
   if (!matchReady()) return;
   const s = latest;
-  const o = oilSettings(), tr = trend('oil'), wave = $('mWave').value.trim();
+  const o = oilSettings(), tr = approachNow(), wave = $('mWave').value.trim();
   // In light of another colour than the oil's index is for, only the temperature is kept.
   const n = lightMatches(wave, o.wRef) ? indexAt(s.oil, o) : null;
   const calC = calErrAt(s.oil), judge = judgeNow();
@@ -2863,11 +3066,12 @@ function groupStats(dir, list) {
   const moving = up.length + down.length, balanced = up.length > 0 && down.length > 0;
   const sideOf = m => m.approach === 'warming' ? up : m.approach === 'cooling' ? down : null;
   const weight = m => { const side = balanced ? sideOf(m) : null; return side ? moving / (2 * side.length * k) : 1 / k; };
-  let mean = 0, w2 = 0, expected = 0;
+  let mean = 0, w2 = 0, expected = 0, temp = 0;
   for (const m of list) {
     const w = weight(m);
     mean += w * m.n; w2 += w * w;
     expected += w * w * ((num(m.nRand) || 0) ** 2 + (num(m.nJudge) || 0) ** 2);
+    temp += w * (num(m.oil) === null ? NaN : m.oil);
   }
   const sides = balanced ? [up, down, list.filter(m => !sideOf(m))].filter(side => side.length) : [list];
   let ss = 0;
@@ -2876,18 +3080,38 @@ function groupStats(dir, list) {
     for (const m of side) ss += (m.n - mu) ** 2;
   }
   const free = k - sides.length;
-  const rand = Math.sqrt(Math.max(expected, free > 0 ? ss / free * w2 : 0));
+  let rand = Math.sqrt(Math.max(expected, free > 0 ? ss / free * w2 : 0));
   const dndt = list.reduce((a, m) => a + (typeof m.dndt === 'number' ? m.dndt : 0), 0) / k;
+  if (balanced) {
+    // Scatter within each side says nothing about the gap between the two. Some gap is expected: the
+    // lag the balancing is there to cancel, which is the oil's lag times how fast each side was
+    // going, and what noise and judging allow between two means. Anything beyond that is the
+    // matches disagreeing, and half of it goes into the uncertainty of their mean. (One warming and
+    // one cooling match 0.010 apart used to give a mean good to 0.0002.)
+    const avg = side => side.reduce((a, m) => a + m.n, 0) / side.length;
+    const speed = side => side.reduce((a, m) => a + Math.abs(num(m.rate) || 0), 0) / side.length;
+    const each = [...up, ...down].reduce((a, m) => a + (num(m.nRand) || 0) ** 2 + (num(m.nJudge) || 0) ** 2, 0) / moving;
+    const beyond = Math.abs(avg(up) - avg(down)) - Math.abs(dndt) * OIL_LAG_S / 60 * (speed(up) + speed(down))
+      - 2 * Math.sqrt(each * (1 / up.length + 1 / down.length));
+    if (beyond > 0) rand = Math.max(rand, beyond / 2);
+  }
   const tol = Math.max(...list.map(m => typeof m.nTol === 'number' ? m.nTol : 0));
   const oils = new Set(list.map(m => `${m.nRef}/${m.tRef}/${m.dndt}`));
   const calC = Math.max(...list.map(m => typeof m.calC === 'number' ? m.calC : SENSOR_CAL_C));
-  return { dir: dir || 'n', mean, k, rand, dndt, tol, calC, oil: oils.size === 1 ? [...oils][0] : null,
+  return { dir: dir || 'n', mean, k, rand, dndt, tol, calC, oil: oils.size === 1 ? [...oils][0] : null, t: isFinite(temp) ? temp : null,
            missing: balanced || !moving ? '' : up.length ? 'cooling' : 'warming',
            abs: Math.hypot(rand, Math.abs(dndt) * calC, tol) };
 }
+// The uncertainty of the difference between two directions. In the same oil the sensor's offset and
+// the bottle's tolerance are the same for both and drop out. What is left: each one's random part;
+// the sensor's offset times the difference between the two coefficients, if the oils differ; the
+// bottles' tolerances, if the oils differ; and the sensor's slope error (1 %) over the distance in
+// temperature between the two sets of matches.
 function diffErr(a, b) {
   const sameOil = a.oil !== null && a.oil === b.oil;
-  return Math.hypot(a.rand, b.rand, (a.dndt - b.dndt) * Math.max(a.calC, b.calC), sameOil ? 0 : a.tol, sameOil ? 0 : b.tol);
+  const apart = a.t !== null && a.t !== undefined && b.t !== null && b.t !== undefined ? Math.abs(a.t - b.t) : 0;
+  return Math.hypot(a.rand, b.rand, (a.dndt - b.dndt) * Math.max(a.calC, b.calC), sameOil ? 0 : a.tol, sameOil ? 0 : b.tol,
+                    CAL_SLOPE * apart * (Math.abs(a.dndt) + Math.abs(b.dndt)) / 2);
 }
 // 2V about Z from the three principal indices, in degrees.
 function twoVz(al, be, ga) {
@@ -2898,19 +3122,27 @@ function opticLine(by) {
   const al = by('α'), be = by('β'), ga = by('γ');
   if (!al || !be || !ga) return '';
   if (!(al.mean < be.mean && be.mean < ga.mean)) return ' · 2V: α, β and γ are not in order';
-  const v = twoVz(al.mean, be.mean, ga.mean);
-  // How far each index may move relative to the other two, then by numbers.
+  const three = [al, be, ga], n = three.map(g => g.mean), v = twoVz(...n);
   const sameOil = al.oil !== null && al.oil === be.oil && be.oil === ga.oil;
-  let sum = 0;
-  [al, be, ga].forEach((g, i) => {
-    const e = Math.hypot(g.rand, sameOil ? 0 : g.tol), n = [al.mean, be.mean, ga.mean];
+  const kMean = (al.dndt + be.dndt + ga.dndt) / 3, calC = Math.max(al.calC, be.calC, ga.calC);
+  // β can move this far before it changes places with a neighbour.
+  const room = Math.min(be.mean - al.mean, ga.mean - be.mean);
+  let sum = 0, worst = 0;
+  three.forEach((g, i) => {
+    // How far this index may move relative to the other two.
+    const e = Math.hypot(g.rand, sameOil ? 0 : g.tol, sameOil ? 0 : (g.dndt - kMean) * calC);
     if (!e) return;
-    const h = Math.min(e, (ga.mean - al.mean) / 20);
-    const up = n.slice(), down = n.slice(); up[i] += h; down[i] -= h;
-    const slope = (twoVz(...up) - twoVz(...down)) / (2 * h);
-    if (isFinite(slope)) sum += (slope * e) ** 2;
+    worst = Math.max(worst, e);
+    // The slope of 2V in this index, taken over a step that keeps the three in order. (The step
+    // used to be the error itself. With β within one error of α it carried β past α, 2V had no
+    // value there, the term was dropped without a word, and 16° came out as good to 0.2°.)
+    const h = Math.min(e, 0.25 * room), up = n.slice(), down = n.slice();
+    up[i] += h; down[i] -= h;
+    sum += ((twoVz(...up) - twoVz(...down)) / (2 * h) * e) ** 2;
   });
   const err = Math.sqrt(sum), acute = Math.min(v, 180 - v);
+  // If two of the indices could change places within their errors, or the error comes to tens of degrees, 2V is not known.
+  if (!isFinite(err) || worst >= room || err > 30) return ' · 2V not resolved';
   const sign = Math.abs(v - 90) <= 2 * err ? 'sign not resolved' : v < 90 ? 'positive' : 'negative';
   return ` · 2V ${withErr(acute, err || null, err && err < 0.5 ? 1 : 0)}°, ${sign}`;
 }
@@ -2919,9 +3151,13 @@ function renderMatchSummary() {
   const lines = [];
   const groups = new Map();
   for (const m of matches) {
-    if (m.n === null || m.n === undefined || !lightMatches(m.wave, m.wRef)) continue;
-    // Matches from the simulator are kept apart: they are not measurements.
-    const key = `${m.grain}\u0000${m.wave}\u0000${m.sim ? 'sim' : ''}`;
+    if (m.n === null || m.n === undefined || (m.wRef !== undefined && !lightMatches(m.wave, m.wRef))) continue;
+    // Matches from the simulator are kept apart: they are not measurements. And the same light is the
+    // same light however it was typed: 589, 589.0 and an empty box (the oil's own light) go together.
+    // Anything that is not a number is its own group, shown as typed.
+    const w = parseFloat(m.wave), typed = String(m.wave || '').trim();
+    const light = isFinite(w) ? String(Math.round(w)) : typed ? `:${typed}` : String(Math.round(typeof m.wRef === 'number' ? m.wRef : OIL_LIGHT_NM));
+    const key = `${m.grain}\u0000${light}\u0000${m.sim ? 'sim' : ''}`;
     if (!groups.has(key)) groups.set(key, new Map());
     const dirs = groups.get(key);
     if (!dirs.has(m.dir)) dirs.set(m.dir, []);
@@ -2932,7 +3168,7 @@ function renderMatchSummary() {
     const means = [...dirs].map(([dir, list]) => groupStats(dir, list));
     if (means.length < 2 && means[0].k < 2) continue;      // nothing to add to the table row
     const parts = means.map(g => `${g.dir} ${idxText(g.mean, g.abs)}` + (g.k > 1 ? `, mean of ${g.k}` + (g.missing ? `, none while ${g.missing}` : '') : ''));
-    let line = `Grain ${grain || '–'}${wave ? `, ${wave} nm` : ''}${sim ? ' (simulated)' : ''}: ${parts.join(' · ')}`;
+    let line = `Grain ${grain || '–'}, ${wave[0] === ':' ? wave.slice(1) : `${wave} nm`}${sim ? ' (simulated)' : ''}: ${parts.join(' · ')}`;
     if (means.length >= 2) {
       // ε − ω and γ − α by convention (their sign is the optic sign); otherwise larger minus smaller.
       const by = name => means.find(x => x.dir === name);
@@ -3028,7 +3264,7 @@ function matchesCsv() {
   const out = ['number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance,oil_correction_C,sensor_accuracy_C,match_judgement,oil_label_light_nm,firmware,screen'];
   for (const m of matches) {
     out.push([m.id, csvCell(m.time), csvCell(m.grain), csvCell(m.dir), csvCell(m.wave), f(m.oil, 4), f(m.oilErr, 4), f(m.n, 6), f(m.nErr, 6),
-              csvCell(m.approach), f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), f(m.dndt, 6), csvCell(m.note),
+              csvCell(m.approach), f(m.rate, 3), f(m.blk, 4), f(m.sp, 3), f(m.nRef, 5), f(m.tRef, 2), m.dndt === null || m.dndt === undefined || !isFinite(m.dndt) ? '' : String(+(+m.dndt).toPrecision(9)), csvCell(m.note),
               m.sim ? 'simulator' : 'stage', f(m.nRand, 6), f(m.nTol, 5), f(m.corr || 0, 4), f(m.calC, 4), f(m.nJudge, 5), f(m.wRef, 1),
               csvCell(m.fw), csvCell(m.scr)].join(','));
   }
@@ -3059,56 +3295,74 @@ function parseCsv(text) {
   return rows.filter(r => r.length > 1 || r[0] !== '');
 }
 // The matches in a file's text, or null if it is not a matches file.
+const MATCH_ROWS_MOST = 20000;
+// {list, skipped}: the matches in a file's text and how many of its rows could not be read; null if
+// it is not a matches file, 'big' if it has more rows than any matches file would.
 function matchesFromCsv(text) {
   const rows = parseCsv(text), head = rows.shift() || [];
   if (['iso_time', 'direction', 'oil_C', 'index'].some(name => head.indexOf(name) < 0)) return null;
+  if (rows.length > MATCH_ROWS_MOST) return 'big';
   const list = [];
+  let skipped = 0;
   for (const r of rows) {
     const raw = name => { const i = head.indexOf(name); return i < 0 || r[i] === undefined ? '' : r[i]; };
     // csvCell puts an apostrophe in front of text a spreadsheet would run as a formula; take it off again.
-    const txt = name => raw(name).replace(/^'(?=[=+\-@\t\r])/, '').trim();
+    const txt = name => raw(name).replace(/^'(?='?[=+\-@\t\r])/, '').trim();
     const val = name => { const t = raw(name).trim(), v = t === '' ? NaN : Number(t); return isFinite(v) ? v : null; };
     const time = new Date(raw('iso_time').trim());
-    if (isNaN(time.getTime()) || val('oil_C') === null) continue;
+    if (isNaN(time.getTime()) || val('oil_C') === null) { skipped++; continue; }
+    const id = val('number');
     const m = {
-      id: val('number'), time: time.toISOString(),
+      id: id !== null && id === Math.floor(id) && id >= 1 && id <= MATCH_ID_MOST ? id : null, time: time.toISOString(),
       grain: txt('grain'), dir: txt('direction'), wave: txt('light_nm'), note: txt('note'),
       oil: val('oil_C'), oilErr: val('oil_err_C'), blk: val('block_C'), sp: val('setpoint_C'),
-      n: val('index'), nErr: val('index_err'), nRand: val('index_noise'),
+      n: val('index'), nErr: val('index_err'),
       approach: txt('approach'), rate: val('rate_C_per_min'),
-      nRef: val('oil_label_index'), tRef: val('oil_label_temp_C'), wRef: val('oil_label_light_nm'), dndt: val('oil_dndt_per_C'),
-      nTol: val('oil_label_tolerance'), corr: val('oil_correction_C') || 0,
+      nRef: val('oil_label_index'), tRef: val('oil_label_temp_C'), dndt: val('oil_dndt_per_C'),
+      corr: val('oil_correction_C') || 0,
       fw: txt('firmware'), scr: txt('screen'), sim: raw('source').trim() === 'simulator',
     };
+    // Columns a file from an older version does not have are left out, not filled in: "not recorded"
+    // and "recorded as empty" are treated differently further on.
+    if (head.indexOf('index_noise') >= 0) { m.nRand = val('index_noise'); m.nTol = val('oil_label_tolerance'); }
+    if (head.indexOf('oil_label_light_nm') >= 0) m.wRef = val('oil_label_light_nm');
     if (val('sensor_accuracy_C') !== null) m.calC = val('sensor_accuracy_C');
     if (val('match_judgement') !== null) m.nJudge = val('match_judgement');
     upgradeMatch(m);
     list.push(m);
   }
-  return list;
+  return { list, skipped };
 }
 function loadMatchesText(text, name) {
-  const list = matchesFromCsv(text);
-  if (!list) { flashHint('That isn’t a matches file saved by this screen, so nothing was loaded.'); return; }
-  const have = new Set(matches.map(m => m.time)), used = new Set(matches.map(m => m.id));
-  let added = 0;
+  const got = matchesFromCsv(text);
+  if (!got) { flashHint('That isn’t a matches file saved by this screen, so nothing was loaded.'); return; }
+  if (got === 'big') { flashHint('That file has more rows than a matches file would, so nothing was loaded.'); return; }
+  const list = got.list, have = new Set(matches.map(m => m.time)), used = new Set(matches.map(m => m.id)), fresh = [];
+  let top = matchSeq;
+  for (const m of matches) if (m.id <= MATCH_ID_MOST && m.id > top) top = m.id;
   for (const m of list) {
     if (have.has(m.time)) continue;
     have.add(m.time);
     // Keep the number it had if that number is free here.
-    if (m.id === null || m.id !== Math.floor(m.id) || m.id < 1 || used.has(m.id)) m.id = Math.max(matchSeq, ...used) + 1;
+    if (m.id === null || used.has(m.id)) m.id = top + 1;
     used.add(m.id);
-    matchSeq = Math.max(matchSeq, m.id);
-    matches.push(m);
-    added++;
+    if (m.id > top) top = m.id;
+    fresh.push(m);
   }
-  matches.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : a.id - b.id);
-  saveMatches();
-  renderMatches(true);
+  // Nothing has been touched until here: the file is either taken whole or not at all.
+  const added = fresh.length;
+  if (added) {
+    matches = matches.concat(fresh);
+    matchSeq = top;
+    matches.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : a.id - b.id);
+    saveMatches();
+    renderMatches(true);
+  }
   const count = n => `${n} ${n === 1 ? 'match' : 'matches'}`;
   let said = !list.length ? 'That file has no matches in it.'
     : !added ? (list.length === 1 ? 'That match is already here.' : `All ${list.length} of those matches are already here.`)
     : `Loaded ${count(added)} from ${name}.` + (added < list.length ? ` The other ${list.length - added} ${list.length - added === 1 ? 'was' : 'were'} already here.` : '');
+  if (got.skipped) said += ` ${got.skipped} ${got.skipped === 1 ? 'row' : 'rows'} couldn’t be read and ${got.skipped === 1 ? 'was' : 'were'} left out.`;
   // The file also says which sensor correction its matches were made with.
   const corr = list.filter(m => !m.sim && m.corr).map(m => m.corr).pop();
   if (added && corr && !cal.at) said += ` They were made with an oil sensor correction of ${signed(corr)} °C. None is set here now: if it’s the same sensor, type it in under Calibrate the oil sensor.`;
@@ -3209,7 +3463,7 @@ $('prefJudge').onchange = e => {
   else { flashHint('That has to be a number between 0 and 0.01.'); applyPrefs(); }
 };
 $('prefsResetBtn').onclick = () => {
-  prefs = Object.assign({}, PREF_DEFAULTS);
+  prefs = Object.assign({}, PREF_DEFAULTS, { holdWhat: prefs.holdWhat });      // Block or Oil is a control, not a preference
   writeJson(PREFS_KEY, prefs);
   applyPrefs(); renderUpdate(); renderReadouts();
 };
@@ -3427,7 +3681,7 @@ const TIPS = [
   ['#dutyHead h2', 'Heater power over time. 100 % is full power.'],
   ['#updateBtn', 'Get the new version and restart the screen.'],
   ['#tableDetails summary', 'The last 30 readings as a table.'],
-  ['#saveAllBtn', 'Save every reading in memory to a CSV file.'],
+  ['#saveAllBtn', 'Save every reading the screen has to a CSV file.'],
   ['#mGrain', 'A name or number for the grain you are looking at.'],
   ['#mDir', 'Which vibration direction this is, for example n, ω, ε, α, β or γ.'],
   ['#mWave', 'Wavelength of the light in use. 589 is sodium yellow. It has to be the one the oil’s index is for.'],
@@ -3540,7 +3794,7 @@ APP.dev = { get samples() { return samples; }, get latest() { return latest; }, 
             get oil() { return oil; }, oilProblem, lightMatches, parseCsv, matchesFromCsv, loadMatchesText,
             get kept() { return { loaded: keptLoaded, on: !!keep.db }; },
             piStep, fitPlant, roomNow, plantNow, plantPrior, reachEstimate, reachText, get integ() { return integSeen; },
-            get oilHold() { return oilHold; }, oilLine, oilGain };
+            get oilHold() { return oilHold; }, get holdWhat() { return holdWhat; }, oilLine, oilGain, fitOilLine, approachNow };
 
 if (demo !== null) {
   $('simSpeed').value = '60';

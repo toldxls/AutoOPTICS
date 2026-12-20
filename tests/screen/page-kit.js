@@ -139,8 +139,9 @@
       // Like the real block (and the screen's own simulator), it answers a change in power ten seconds late.
       if (!s.late) s.late = new Array(10).fill(s.duty);
       s.late.push(s.duty);
-      s.tb += (0.317 * s.late.shift() - 0.0893 * (s.tb - 22)) / 34;
-      s.to += ((22 + 0.6 * (s.tb - 22)) - s.to) / 20;
+      const room = typeof this.knobs.room === 'number' ? this.knobs.room : 22;      // a test can let the room drift
+      s.tb += (0.317 * s.late.shift() - 0.0893 * (s.tb - room)) / 34;
+      s.to += ((room + 0.6 * (s.tb - room)) - s.to) / 20;
       const wob = 0.0004 * Math.sin(s.t * 1.7);
       let blk = +(s.tb + wob).toFixed(4), oil = +(s.to - wob).toFixed(4);
       if (typeof this.knobs.fixOil === 'number') oil = +(this.knobs.fixOil - wob).toFixed(4);   // hold the oil sensor's reading where a test wants it

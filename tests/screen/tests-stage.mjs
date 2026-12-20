@@ -828,7 +828,7 @@ test('match summary and saving', async t => {
   t.check('17 CSV cells: text starting with = + - @ tab or CR gets a leading apostrophe; commas and quotes are quoted',
     JSON.stringify(s.cells) === JSON.stringify(["'=1+1", "'+1", "'-1", "'@a", "'\tx", "\"'\rx\"", 'plain', '"a,b"', '"say ""x"""', '', '', '5', 'man']), s.cells);
   const row = s.csv.find(l => l.startsWith('11,'));
-  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.000680,"said ""hi"", twice",stage,,,0.0000,,0.00020,,,`, row);
+  t.check('17 every text field of a saved match goes through it, approach included', row === `11,2026-01-02T03:04:05.000Z,'=1+1,'-a,'@x,23.4567,0.0100,,,'+up,0.050,25.0000,25.000,1.70000,25.00,-0.00068,"said ""hi"", twice",stage,,,0.0000,,0.00020,,,`, row);
   t.check('17 the saved file is that text, named autooptics_matches_…csv', s.saved && /^autooptics_matches_\d{8}_\d{6}\.csv$/.test(s.saved.name) && s.saved.text === s.csv.join('\n'), s.saved && s.saved.name);
   t.check('7 the first click on "Clear matches" only arms it, even right after loading', s.afterOne.left === 12 && s.afterOne.label === 'Click again to clear', s.afterOne);
   t.check('7 left alone for 4 s it goes back to "Clear matches"', s.lapsed.left === 12 && s.lapsed.label === 'Clear matches', s.lapsed);
@@ -1158,7 +1158,8 @@ test('how sure a match is', async t => {
     mk(5, '1', 'ε', 1.7100), mk(6, '1', 'ε', 1.7096, cool),
     mk(7, '2', 'ω', 1.7010), mk(8, '2', 'ω', 1.7010),
     mk(9, '2', 'ω', 1.8000, { sim: true }), mk(10, '2', 'ω', 1.8000, { sim: true }),
-    mk(11, '3', 'n', 1.7300, { wave: '486' }), mk(12, '3', 'n', 1.7302, { wave: '486' }),      // saved by an older version: an index it should not have
+    mk(11, '3', 'n', 1.7300, { wave: '486', wRef: 589 }), mk(12, '3', 'n', 1.7302, { wave: '486', wRef: 589 }),      // an index worked out from an oil index for other light
+    mk(13, '4', 'n', 1.6400, { wave: '546' }), mk(14, '4', 'n', 1.6400, { wave: '546' }),      // saved before 0.6.0: which light the oil's index was for was not recorded
   ];
   const p = await t.open({ kit: { granted: true }, before: seedOil + `localStorage.setItem('autooptics.matches.v1', ${JSON.stringify(JSON.stringify(seeded))});` });
   const s = await p.fn(async () => {
@@ -1227,7 +1228,8 @@ test('how sure a match is', async t => {
     s.summary[0] === 'Grain 1, 589 nm: ω 1.7008(3), mean of 4 · ε 1.7098(3), mean of 2 · birefringence ε − ω 0.0090(2), positive', s.summary[0]);
   t.check('G a mean from one side only says so: "…mean of 2, none while cooling"', s.summary[1] === 'Grain 2, 589 nm: ω 1.7010(3), mean of 2, none while cooling', s.summary[1]);
   t.check('G simulator matches are kept out of it, on a line of their own marked "(simulated)"', s.summary[2] === 'Grain 2, 589 nm (simulated): ω 1.8000(3), mean of 2, none while cooling', s.summary[2]);
-  t.check('G matches in light the oil’s index is not for are left out of the optical values', s.summary.length === 3, s.summary);
+  t.check('G matches in light the oil’s index is not for are left out of the optical values', s.summary.length === 4 && !s.summary.some(l => /^Grain 3/.test(l)), s.summary);
+  t.check('G matches from before the oil’s light was recorded are trusted as they were, in the table and in the optical values alike', /^Grain 4, 546 nm: n 1\.6400\(3\), mean of 2/.test(s.summary[3]), s.summary[3]);
   t.check('G two matches each way halve what one can claim (0.0002 → 0.0001)', Math.abs(s.four - 0.0001) < 1e-9, s.four);
   t.check('G matches that scatter more than that are believed over the figure', Math.abs(s.wild - 0.002 / Math.sqrt(3)) < 1e-9, s.wild);
   t.check('G a new match records how closely it was judged, and its index is never quoted closer than that',
@@ -1428,7 +1430,7 @@ test('leaving while a recording would be lost', async t => {
   });
   await p.load();                                       // the browser asks; the test answers "leave"
   t.check('I a simulator recording is only in memory, so closing the window asks first', p.dialogs.length === 1 && p.dialogs[0] === 'beforeunload', p.dialogs);
-});
+}, { dialogsExpected: true });
 
 // The simulator and the pretend board are the same stage: room 22 °C, full power lifts the block 3.55 °C, tau 381 s.
 test('time to reach the setpoint', async t => {
@@ -1544,9 +1546,9 @@ test('holding the oil', async t => {
     out.before = { pressed: pressed(), note: __kit.text('holdNote'), key: __kit.shown('oilTargetKey'), field: __kit.$('spInput').value };
     sent.length = 0;
     document.querySelector('#holdSeg [data-hold=oil]').click();
-    out.chosen = { pressed: pressed(), note: __kit.text('holdNote'), key: __kit.shown('oilTargetKey'), field: __kit.$('spInput').value, sent: sent.slice(), pref: D.prefs.holdWhat };
+    out.chosen = { pressed: pressed(), note: __kit.text('holdNote'), key: __kit.shown('oilTargetKey'), field: __kit.$('spInput').value, sent: sent.slice(), pref: D.holdWhat, stored: D.prefs.holdWhat };
     __kit.change('spInput', '23'); await __kit.go(50);
-    out.typed = { sent: sent.slice(), target: D.oilHold.target, stored: JSON.parse(localStorage.getItem('autooptics.oilhold.v1')).target };
+    out.typed = { sent: sent.slice(), target: D.oilHold.target, stored: localStorage.getItem('autooptics.oilhold.v1') };
     __kit.click('powerBtn'); await __kit.go(50);
     D.link.step(5);
     out.start = { sent: sent.slice(), mode: D.latest.mode, sp: D.latest.sp, ot: D.latest.ot, tile: tile(), field: __kit.$('spInput').value };
@@ -1592,10 +1594,10 @@ test('holding the oil', async t => {
     && s.before.note === 'The heater holds the block at this temperature. The oil runs a little cooler.', s.before);
   t.check('K choosing Oil sends nothing by itself; the setpoint box now means the oil, starting from where it is', s.chosen.pressed === 'false,true' && s.chosen.sent.length === 0 && s.chosen.field === '22.00'
     && s.chosen.pref === 'oil' && s.chosen.key && /^The heater holds the oil at this temperature by moving the block’s setpoint\./.test(s.chosen.note), s.chosen);
-  t.check('K typing an oil setpoint with the heater off is remembered and sends nothing', s.typed.sent.length === 0 && s.typed.target === 23 && s.typed.stored === 23, s.typed);
+  t.check('K typing an oil setpoint with the heater off sends nothing; in the simulator neither it nor the choice of Oil is stored for the real stage', s.typed.sent.length === 0 && s.typed.target === 23 && s.typed.stored === null && s.chosen.stored === 'blk', [s.typed, s.chosen.stored]);
   t.check('K turning the heater on sends the block’s setpoint for it first (22 + 1 ÷ 0.68 = 23.471), then the hold',
     s.start.sent.length === 2 && /^sp 23\.4[67]\d$/.test(s.start.sent[0]) && s.start.sent[1] === 'mode pi' && s.start.mode === 'pi' && Math.abs(s.start.sp - 23.471) < 0.005 && s.start.ot === 23 && s.start.field === '23.00', s.start);
-  t.check('K the tile says "Heating the oil to 23.00 °C"', s.start.tile === 'Heating the oil to 23.00 °C', s.start.tile);
+  t.check('K the tile says "Heating the oil to 23.00 °C", with the block’s time to get there', /^Heating the oil to 23\.00 °C( · (about \d+ min|\d+ to \d+ min|under a minute))?$/.test(s.start.tile), s.start.tile);
   t.check('K the first guess leaves the oil short; the screen then nudges the block up until the oil is within 0.05 °C of 23', Math.abs(s.settled.oil - 23) < 0.05 && s.settled.sp > 23.55 && s.settled.sp < 23.75
     && s.settled.moves >= 2 && s.settled.moves <= 6 && s.settled.tile === 'Holding the oil at 23.00 °C' && s.settled.field === '23.00', [s.at5, s.settled]);
   t.check('K it never overshoots: this stage can only cool by waiting', s.settled.peak < 23.05, s.settled.peak);
@@ -1611,7 +1613,7 @@ test('holding the oil', async t => {
     && Math.abs(s.used.target - (25 + (1.7010 - 1.7) / -0.00068)) < 0.006 && s.used.field === s.used.target.toFixed(2) && /^The oil setpoint is now 23\.53 °C, where its index is 1\.701\.$/.test(s.used.hint), [s.use, s.used]);
   t.check('K back on Block nothing is sent: the block stays where the oil hold left it, and the box shows its setpoint', s.back.sent.length === 0 && s.back.ot === null
     && s.back.field === s.back.sp.toFixed(2) && /^(Holding|Heating to|Cooling to)/.test(s.back.tile) && /holds the block/.test(s.back.note), s.back);
-  t.check('K back on Oil while holding, it carries on from where the oil is, with nothing sent', s.again.sent.length === 0 && Math.abs(s.again.target - s.again.oil) < 0.02, s.again);
+  t.check('K back on Oil while the block is still on its way, nothing is sent and the oil setpoint becomes where the oil will land (23.53)', s.again.sent.length === 0 && Math.abs(s.again.target - 23.53) < 0.05, s.again);
 });
 
 test('the oil hold turns the heater off if the oil reading strays', async t => {
@@ -1671,7 +1673,347 @@ test('the oil hold turns the heater off if the oil reading strays', async t => {
     out.notice = __kit.shown('notice') ? __kit.text('noticeText') : ''; out.blk = D.latest.blk;
     return out;
   });
-  t.check('L a sensor that never follows the block: the block goes where it was first sent and no further, and once it has settled there the heater is turned off', b.took !== null && b.took < 900 && b.moves === 1 && Math.abs(b.top - b.first) < 0.001, b);
-  t.check('L "Heater turned off: the oil is N °C below its setpoint and isn’t following the block as it should. Check that the oil sensor is in the oil, then turn the heater on again."',
-    /^Heater turned off: the oil is \d\.\d\d °C below its setpoint and isn’t following the block as it should\. Check that the oil sensor is in the oil, then turn the heater on again\.$/.test(b.notice), b.notice);
+  t.check('L a sensor that never follows the block: the heater is turned off on the way up, within two minutes, and the block is sent nowhere else', b.took !== null && b.took < 120 && b.moves === 1 && Math.abs(b.top - b.first) < 0.001, b);
+  t.check('L "Heater turned off: the block has moved 0.6 °C and the oil reading has not moved. Check that the oil sensor is in the oil, then turn the heater on again."',
+    b.notice === 'Heater turned off: the block has moved 0.6 °C and the oil reading has not moved. Check that the oil sensor is in the oil, then turn the heater on again.', b.notice);
+});
+
+// What the audit of 19 December found in the oil hold, one case each. All on the pretend board
+// (room 22 °C, oil at 0.6 of the block's rise) with the gains in use on the stage.
+test('the oil hold: ways in, and changes while it is under way', async t => {
+  const setup = `async () => {
+    const D = AUTOOPTICS.dev;
+    await __kit.go(3000); document.querySelector('#tuning').open = true;
+    __kit.change('kp', '4'); __kit.change('ki', '0.016'); await __kit.go(1500);
+    return D;
+  }`;
+  const oilMean = `n => { const r = AUTOOPTICS.dev.samples.slice(-n); return r.reduce((a, x) => a + x.oil, 0) / r.length; }`;
+
+  // Manual, then back to Hold temperature, with Oil selected and a stale block setpoint of 30 on the board.
+  const p1 = await t.open({ kit: { granted: true } });
+  const a = await p1.fn(async (setup, oilMean) => {
+    const D = await eval(`(${setup})`)(), mean = eval(oilMean), out = {};
+    await __kit.go(30000);
+    __kit.change('spInput', '30'); await __kit.go(1500);                 // the board's own setpoint is now 30
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '22.6'); await __kit.go(100);
+    document.querySelector('#modeSeg [data-mode=man]').click();
+    __kit.click('powerBtn'); await __kit.go(1500);
+    const range = __kit.$('dutyRange'); range.value = '100'; range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true }));
+    await __kit.go(60000);
+    out.manual = { mode: D.latest.mode, sp: D.latest.sp, duty: D.latest.duty };
+    const at = __kit.now();
+    document.querySelector('#modeSeg [data-mode=pi]').click();
+    await __kit.go(3000);
+    out.sent = __kit.sent(at).filter(l => !/^ping/.test(l));
+    out.after = { mode: D.latest.mode, sp: D.latest.sp, ot: D.latest.ot, tile: __kit.text('modeSub') };
+    await __kit.go(20 * 60000);
+    out.later = { mode: D.latest.mode, oil: mean(60), sp: D.latest.sp, tile: __kit.text('modeSub'), notice: __kit.shown('notice') ? __kit.text('noticeText') : '' };
+    return out;
+  }, setup, oilMean);
+  t.check('M Manual → Hold temperature with Oil selected sends the block’s setpoint for the oil before the hold, not the stale 30 °C', a.manual.mode === 'man' && a.manual.sp === 30
+    && a.sent.length >= 2 && /^sp 2[23]\.\d+$/.test(a.sent[0]) && a.sent[1] === 'mode pi' && a.after.mode === 'pi' && a.after.sp < 24 && a.after.ot === 22.6, a);
+  t.check('M and the oil is then held at 22.60 °C, with nothing tripped', a.later.mode === 'pi' && Math.abs(a.later.oil - 22.6) < 0.06 && a.later.notice === '' && a.later.tile === 'Holding the oil at 22.60 °C', a.later);
+
+  // The target changed in the second after "Turn heater on", and again while the block is on its way.
+  const p2 = await t.open({ kit: { granted: true } });
+  const b = await p2.fn(async (setup, oilMean) => {
+    const D = await eval(`(${setup})`)(), mean = eval(oilMean), out = {};
+    await __kit.go(60000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '22.8'); await __kit.go(100);
+    const at = __kit.now();
+    __kit.click('powerBtn');
+    __kit.change('spInput', '23.2');                                    // before the board has said it is holding
+    await __kit.go(3000);
+    out.sent = __kit.sent(at).filter(l => /^sp |^mode/.test(l));
+    await __kit.go(57000);
+    const at2 = __kit.now();
+    __kit.click('spUp');                                                // 23.3, a minute into the heat-up
+    await __kit.go(1500);
+    out.nudge = { sent: __kit.sent(at2).filter(l => /^sp /.test(l)), target: D.oilHold.target };
+    let peak = -Infinity;
+    for (let i = 0; i < 50; i++) { await __kit.go(30000); peak = Math.max(peak, mean(30)); }
+    out.end = { oil: mean(60), peak, mode: D.latest.mode, notice: __kit.shown('notice') ? __kit.text('noticeText') : '' };
+    return out;
+  }, setup, oilMean);
+  const lastSp = l => +l[l.length - 1].split(' ')[1];
+  t.check('M a target typed in the second after "Turn heater on" is sent as soon as the hold is running', b.sent.filter(l => /^sp /.test(l)).length >= 2
+    && Math.abs(lastSp(b.sent.filter(l => /^sp /.test(l))) - (22 + 1.2 / 0.6)) < 0.45, b.sent);
+  t.check('M a target changed while the block is on its way allows for the oil’s lag: the oil lands on 23.30 without going more than 0.08 °C over', b.nudge.target === 23.3 && b.nudge.sent.length === 1
+    && b.end.mode === 'pi' && b.end.notice === '' && Math.abs(b.end.oil - 23.3) < 0.06 && b.end.peak < 23.38, [b.nudge, b.end]);
+
+  // Choosing Oil while a block hold is still heating up.
+  const p3 = await t.open({ kit: { granted: true } });
+  const c = await p3.fn(async (setup, oilMean) => {
+    const D = await eval(`(${setup})`)(), mean = eval(oilMean), out = {};
+    await __kit.go(60000);
+    __kit.change('spInput', '24.2'); await __kit.go(1500);
+    __kit.click('powerBtn'); await __kit.go(45000);
+    const at = __kit.now();
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    out.chosen = { target: D.oilHold.target, oilNow: mean(10), sent: __kit.sent(at).filter(l => /^sp |^mode|^off/.test(l)), field: __kit.$('spInput').value };
+    await __kit.go(15 * 60000);
+    out.end = { mode: D.latest.mode, oil: mean(60), target: D.oilHold.target, notice: __kit.shown('notice') ? __kit.text('noticeText') : '', tile: __kit.text('modeSub') };
+    return out;
+  }, setup, oilMean);
+  t.check('M choosing Oil during a block heat-up sends nothing and sets the oil setpoint to where the oil is heading (22 + 0.6 × 2.2 = 23.32), not where it is', c.chosen.sent.length === 0
+    && Math.abs(c.chosen.target - 23.32) < 0.25 && c.chosen.target > c.chosen.oilNow + 0.3 && c.chosen.field === c.chosen.target.toFixed(2), c.chosen);
+  t.check('M and it is not turned off a minute later: the oil arrives and is held', c.end.mode === 'pi' && c.end.notice === '' && Math.abs(c.end.oil - c.end.target) < 0.08 && /^Holding the oil at/.test(c.end.tile), c.end);
+
+  // The room warms by 0.7 °C over 70 minutes during a hold.
+  const p4 = await t.open({ kit: { granted: true } });
+  const d = await p4.fn(async (setup, oilMean) => {
+    const D = await eval(`(${setup})`)(), mean = eval(oilMean), out = {}, K = __kit.board.knobs;
+    await __kit.go(60000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '23'); await __kit.go(100);
+    __kit.click('powerBtn');
+    await __kit.go(15 * 60000);
+    out.before = { oil: mean(60), sp: D.latest.sp, arrived: D.oilHold.arrived, budget: D.oilHold.budget };
+    let worst = 0;
+    for (let m = 1; m <= 70; m++) { K.room = 22 + 0.01 * m; await __kit.go(60000); worst = Math.max(worst, Math.abs(mean(60) - 23)); }
+    out.after = { mode: D.latest.mode, oil: mean(60), sp: D.latest.sp, worst, notice: __kit.shown('notice') ? __kit.text('noticeText') : '' };
+    return out;
+  }, setup, oilMean);
+  t.check('M once the oil has arrived the trims are counted afresh, with room to follow the room (1.5 °C)', d.before.arrived && d.before.budget === 1.5 && Math.abs(d.before.oil - 23) < 0.06, d.before);
+  t.check('M the room warming 0.7 °C over 70 minutes is followed, not tripped on: the block comes down about 0.47 °C and the oil stays within 0.08 °C', d.after.mode === 'pi' && d.after.notice === ''
+    && d.after.worst < 0.08 && d.before.sp - d.after.sp > 0.3 && d.before.sp - d.after.sp < 0.65, [d.before, d.after]);
+
+  // Reconnecting part-way up, changing the sensor correction, Restore defaults, and what the simulator leaves behind.
+  const p5 = await t.open({ kit: { granted: true } });
+  const e = await p5.fn(async (setup, oilMean) => {
+    const D = await eval(`(${setup})`)(), mean = eval(oilMean), out = {};
+    await __kit.go(60000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '23.4'); await __kit.go(100);
+    __kit.click('powerBtn'); await __kit.go(60000);
+    out.kept = JSON.parse(localStorage.getItem('autooptics.oilhold.v1'));
+    __kit.unplug(); await __kit.go(2000); __kit.replug(); await __kit.go(5000);
+    await __kit.go(2000);
+    out.resumed = { mode: D.latest.mode, aimedFor: D.oilHold.aimedFor, budget: D.oilHold.budget, what: D.holdWhat, resent: __kit.sentOf('^sp ', __kit.now() - 7000).length };
+    await __kit.go(25 * 60000);
+    out.held = { mode: D.latest.mode, oil: mean(60), notice: __kit.shown('notice') ? __kit.text('noticeText') : '' };
+    // the sensor correction is changed by 0.4 °C during the hold
+    document.querySelector('#calBox').open = true;
+    const at = __kit.now(), spWas = D.latest.sp;
+    __kit.change('calOil', '0.4'); await __kit.go(2000);
+    out.cal = { sent: __kit.sent(at).filter(l => /^sp |^off/.test(l)), spWas };
+    await __kit.go(15 * 60000);
+    out.afterCal = { mode: D.latest.mode, oil: mean(60), notice: __kit.shown('notice') ? __kit.text('noticeText') : '' };
+    // Restore defaults under Preferences
+    document.querySelector('#viewSeg [data-view=prefs]').click();
+    __kit.click('prefsResetBtn');
+    document.querySelector('#viewSeg [data-view=stage]').click();
+    await __kit.go(3000);
+    out.reset = { what: D.holdWhat, ot: D.latest.ot, tile: __kit.text('modeSub') };
+    // the simulator: its own choice and target
+    __kit.click('connectBtn'); await __kit.go(600);
+    __kit.click('simBtn'); __kit.click('simBtn'); await __kit.go(300);
+    out.simStart = { what: D.holdWhat, target: D.oilHold.target };
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '30'); await __kit.go(100);
+    out.simSet = { what: D.holdWhat, target: D.oilHold.target };
+    __kit.click('connectBtn'); await __kit.go(600);
+    out.backToStage = { what: D.holdWhat, target: D.oilHold.target, stored: JSON.parse(localStorage.getItem('autooptics.oilhold.v1')).target, pref: D.prefs.holdWhat };
+    return out;
+  }, setup, oilMean);
+  t.check('M what the hold needs to carry on is kept: the target, which target the block was sent for, where to, and the allowance', e.kept.target === 23.4 && e.kept.aimedFor === 23.4
+    && typeof e.kept.aimSp === 'number' && e.kept.budget > 0.3, e.kept);
+  t.check('M a reconnect part-way up carries on without sending the block anywhere, with the same allowance', e.resumed.mode === 'pi' && e.resumed.aimedFor === 23.4 && e.resumed.what === 'oil'
+    && Math.abs(e.resumed.budget - e.kept.budget) < 1e-9 && e.resumed.resent === 0, e.resumed);
+  t.check('M and the oil is brought to 23.40 °C all the same, with nothing tripped', e.held.mode === 'pi' && e.held.notice === '' && Math.abs(e.held.oil - 23.4) < 0.06, e.held);
+  t.check('M changing the sensor correction by +0.4 °C during a hold moves the block down to suit (0.4 ÷ 0.6) and does not turn the heater off', e.cal.sent.length === 1 && /^sp /.test(e.cal.sent[0])
+    && Math.abs((e.cal.spWas - +e.cal.sent[0].split(' ')[1]) - 0.4 / 0.6) < 0.12 && e.afterCal.mode === 'pi' && e.afterCal.notice === '' && Math.abs(e.afterCal.oil - 23.4) < 0.08, [e.cal, e.afterCal]);
+  t.check('M "Restore defaults" leaves Block or Oil alone: the oil is still being held', e.reset.what === 'oil' && e.reset.ot === 23.4 && /the oil (at|to) 23\.40 °C/.test(e.reset.tile), e.reset);
+  t.check('M the simulator starts on Block with no oil target of its own, whatever the stage was doing', e.simStart.what === 'blk' && e.simStart.target === null, e.simStart);
+  t.check('M and an oil target of 30 °C set in the simulator is not there when the stage is next used', e.simSet.what === 'oil' && e.simSet.target === 30
+    && e.backToStage.what === 'oil' && e.backToStage.target === 23.4 && e.backToStage.stored === 23.4 && e.backToStage.pref === 'oil', [e.simSet, e.backToStage]);
+});
+
+test('the oil hold and a sensor that is not in the oil', async t => {
+  const setup = `async () => {
+    const D = AUTOOPTICS.dev;
+    await __kit.go(3000); document.querySelector('#tuning').open = true;
+    __kit.change('kp', '4'); __kit.change('ki', '0.016'); await __kit.go(1500);
+    return D;
+  }`;
+  // Out of the oil from the start, and a target the heater cannot reach: before, 100 % for ever with nothing said.
+  const p1 = await t.open({ kit: { granted: true } });
+  const a = await p1.fn(async setup => {
+    const D = await eval(`(${setup})`)(), out = {}, K = __kit.board.knobs;
+    K.fixOil = 22.3;
+    await __kit.go(60000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '25'); await __kit.go(100);
+    const at = __kit.now();
+    __kit.click('powerBtn');
+    let took = null;
+    for (let i = 1; i <= 900 && took === null; i++) { await __kit.go(1000); if (i > 5 && D.latest.mode === 'off') took = i; }
+    out.first = { took, sp: +__kit.sentOf('^sp ', at)[0].line.split(' ')[1], blk: D.latest.blk, notice: __kit.shown('notice') ? __kit.text('noticeText') : '' };
+    // Turned on again three times with the sensor still out: the block is never sent further than before.
+    out.aims = [];
+    for (let k = 0; k < 3; k++) {
+      await __kit.go(4000);
+      const from = __kit.now();
+      __kit.click('powerBtn'); await __kit.go(2000);
+      const sp = __kit.sentOf('^sp ', from).map(r => +r.line.split(' ')[1]);
+      let off = null;
+      for (let i = 1; i <= 900 && off === null; i++) { await __kit.go(1000); if (D.latest.mode === 'off') off = i; }
+      out.aims.push({ sp: sp[0], off });
+    }
+    return out;
+  }, setup);
+  t.check('N a sensor out of the oil from the start, with a target out of the heater’s reach: turned off within two minutes, saying the oil has not moved', a.first.took !== null && a.first.took < 120
+    && /^Heater turned off: the block has moved 0\.6 °C and the oil reading has not moved\./.test(a.first.notice), a.first);
+  t.check('N turning it on again with the sensor still out never sends the block further than the time before, and it is turned off again each time', a.aims.every(x => x.sp <= a.first.sp + 0.001 && x.off !== null && x.off < 300), [a.first.sp, a.aims]);
+
+  // A slide change with the heater off: the sensor reads the room for five minutes, then goes back.
+  const p2 = await t.open({ kit: { granted: true } });
+  const b = await p2.fn(async setup => {
+    const D = await eval(`(${setup})`)(), out = {}, K = __kit.board.knobs;
+    const mean = n => { const r = D.samples.slice(-n); return r.reduce((x, y) => x + y.oil, 0) / r.length; };
+    await __kit.go(60000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '23.2'); await __kit.go(100);
+    __kit.click('powerBtn'); await __kit.go(20 * 60000);
+    out.held = { oil: mean(60), sp: D.latest.sp, line: D.oilLine(), gain: JSON.parse(localStorage.getItem('autooptics.oilhold.v1')).gain };
+    __kit.click('powerBtn'); await __kit.go(3000);                       // heater off for the change
+    K.fixOil = 22.2; await __kit.go(5 * 60000);
+    delete K.fixOil; await __kit.go(60000);
+    out.lineAfter = D.oilLine(); out.gainAfter = JSON.parse(localStorage.getItem('autooptics.oilhold.v1')).gain;
+    const at = __kit.now();
+    __kit.click('powerBtn'); await __kit.go(2000);
+    out.aim = +__kit.sentOf('^sp ', at)[0].line.split(' ')[1];
+    let peak = -Infinity;
+    for (let i = 0; i < 30; i++) { await __kit.go(30000); peak = Math.max(peak, mean(30)); }
+    out.end = { mode: D.latest.mode, oil: mean(60), peak };
+    // the fit itself, with a quarter of its readings a degree low
+    const xs = [], ys = [];
+    for (let i = 0; i < 900; i++) { const x = 23 + 1.5 * Math.sin(i / 140); xs.push(x); ys.push(8.8 + 0.6 * x + 0.03 * Math.sin(i * 1.3) - (i >= 300 && i < 525 ? 1 : 0)); }
+    out.robust = D.fitOilLine(xs, ys);
+    out.mostlyOut = D.fitOilLine(xs, ys.map((y, i) => i < 600 ? 22.2 : y));
+    return out;
+  }, setup);
+  t.check('N five minutes of readings with the sensor out of the oil do not bend the oil-to-block line: the next aim is where the block was holding (within 0.06 °C), not 0.2 above', Math.abs(b.aim - b.held.sp) < 0.06
+    && b.lineAfter && Math.abs(b.lineAfter.c - 0.6) < 0.03 && Math.abs(b.gainAfter - 0.6) < 0.03, [b.held, b.lineAfter, b.gainAfter, b.aim]);
+  t.check('N so the oil comes back to 23.20 °C without overshooting', b.end.mode === 'pi' && Math.abs(b.end.oil - 23.2) < 0.06 && b.end.peak < 23.27, b.end);
+  t.check('N the fit drops a quarter of its readings lying a degree low (0.6 recovered to 0.01), and gives no line at all when most of them are out', b.robust && Math.abs(b.robust.c - 0.6) < 0.01 && Math.abs(b.robust.a - 8.8) < 0.3
+    && b.mostlyOut === null, [b.robust, b.mostlyOut]);
+});
+
+test('kept readings: a recording left for days, a second window, a demo window', async t => {
+  const rowsStored = `new Promise(done => { const r = indexedDB.open('autooptics.readings'); r.onsuccess = () => { const g = r.result.transaction('chunks').objectStore('chunks').getAll();
+    g.onsuccess = () => { r.result.close(); done(g.result.reduce((a, c) => a + c.rows.length, 0)); }; }; })`;
+  const p = await t.open({ viaServer: true, kit: { granted: true, journal: true } });
+  const a = await p.fn(async () => {
+    const D = AUTOOPTICS.dev;
+    await __kit.go(15300);
+    __kit.click('recBtn');
+    await __kit.go(20000);
+    await __kit.settle(250);
+    const out = { n: D.samples.length, rec: __kit.text('recInfo'), recKey: localStorage.getItem('autooptics.rec.v1') };
+    __kit.setDateOffset(49 * 3600e3);                     // the window stays closed for two days; readings are kept for 24 hours
+    return out;
+  });
+  await p.load();
+  const b = await p.fn(async rowsStored => {
+    const D = AUTOOPTICS.dev;
+    await __kit.settle(250);
+    return { n0: D.samples.length, rec: [__kit.text('recBtn'), __kit.text('recInfo')], log: __kit.logText(), stored: await eval(rowsStored), recKey: localStorage.getItem('autooptics.rec.v1'), firstQ: D.samples.length ? D.samples[0].q : null };
+  }, rowsStored);
+  t.check('O a recording left running and reopened two days later still has its readings: only those from before it are aged out', a.n >= 34 && b.n0 >= 19 && b.n0 <= 21 && b.firstQ === +a.recKey
+    && b.rec[0] === 'Stop and save' && new RegExp(`recording, ${b.n0} readings`).test(b.rec[1]) && b.stored >= b.n0 && b.stored <= b.n0 + 9 && b.recKey === a.recKey, [a, b]);
+  t.check('O and the log says what was dropped: "N readings from last time are still here, and the recording is still running; 15 readings older than 24 hours were dropped"',
+    b.log.some(l => new RegExp(`^${b.n0} readings from last time are still here, and the recording is still running; \\d+ readings older than 24 hours were dropped$`).test(l)), b.log);
+
+  // A second window of the screen while the first is open.
+  const p2 = await t.open({ site: p.site, viaServer: true, kit: { granted: false, journal: true }, clean: false });
+  const c = await p2.fn(async rowsStored => {
+    const D = AUTOOPTICS.dev, out = {};
+    await __kit.go(500);
+    out.start = { n: D.samples.length, kept: D.kept, log: __kit.logText(), rec: __kit.text('recBtn') };
+    __kit.click('simBtn'); await __kit.go(300);            // the simulator in the second window: clears its own plot
+    D.link.step(30);
+    await __kit.settle(250);
+    out.afterSim = { stored: await eval(rowsStored), recKey: localStorage.getItem('autooptics.rec.v1') };
+    return out;
+  }, rowsStored);
+  t.check('O a second window does not take the kept readings: it works from memory and says so', c.start.n === 0 && c.start.kept.on === false && c.start.rec === 'Start recording'
+    && c.start.log.some(l => l === 'Another window of this screen is open and is keeping the readings, so this one holds its own in memory only'), c.start);
+  t.check('O and starting the simulator there neither empties the first window’s store nor cancels its recording', c.afterSim.stored === b.stored && c.afterSim.recKey === a.recKey, [c.afterSim, b.stored]);
+
+  // A ?demo window in the same browser.
+  const p3 = await t.open({ site: p.site, viaServer: true, query: '?demo', kit: { granted: false, journal: true }, clean: false });
+  const d = await p3.fn(async rowsStored => { await __kit.go(500); await __kit.settle(200); return { recKey: localStorage.getItem('autooptics.rec.v1'), stored: await eval(rowsStored), status: __kit.text('statusText') }; }, rowsStored);
+  t.check('O nor does opening index.html?demo', d.status === 'Simulation, no hardware' && d.recKey === a.recKey && d.stored === b.stored, d);
+});
+
+test('loading matches: rows that cannot be read, and numbers that are not numbers', async t => {
+  const p = await t.open({ kit: { granted: false } });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    const head = 'number,iso_time,grain,direction,light_nm,oil_C,oil_err_C,index,index_err,approach,rate_C_per_min,block_C,setpoint_C,oil_label_index,oil_label_temp_C,oil_dndt_per_C,note,source,index_noise,oil_label_tolerance,oil_correction_C,sensor_accuracy_C,match_judgement,oil_label_light_nm,firmware,screen';
+    const row = (n, time, extra) => `${n},${time},1,ω,589,24.5000,0.0100,1.700340,0.000270,warming,0.150,25.0000,25.000,1.70000,25.00,-0.00068,${extra || ''},stage,0.000007,0.0002,0.0000,0.2600,0.00020,589.0,0.3.1,0.9.0`;
+    D.loadMatchesText([head, row(1, '2026-01-02T03:04:05.000Z'), row(2, 'the day before yesterday'), row(3, '2026-01-02T03:04:07.000Z').replace('24.5000', '')].join('\n'), 'some-bad.csv');
+    out.bad = { n: D.matches.length, hint: __kit.text('hint') };
+    D.loadMatchesText([head, row('9007199254740992', '2026-01-02T03:05:00.000Z'), row('-4', '2026-01-02T03:05:01.000Z'), row('2.5', '2026-01-02T03:05:02.000Z')].join('\n'), 'odd-numbers.csv');
+    out.ids = D.matches.map(m => m.id);
+    D.loadMatchesText(head + '\n' + Array.from({ length: 20001 }, (x, i) => row(i + 1, new Date(Date.UTC(2026, 1, 1) + i * 1000).toISOString())).join('\n'), 'huge.csv');
+    out.huge = { n: D.matches.length, hint: __kit.text('hint') };
+    // Text typed with a leading apostrophe comes back as typed.
+    D.matches.length = 0;
+    D.loadMatchesText([head, row(1, '2026-01-03T03:04:05.000Z', `'=sum`), row(2, '2026-01-03T03:04:06.000Z', `=sum`), row(3, '2026-01-03T03:04:07.000Z', `it's`)].join('\n').replace(`,'=sum,`, `,''=sum,`).replace(`,=sum,`, `,'=sum,`), 'typed.csv');
+    out.notes = D.matches.map(m => m.note);
+    out.again = D.parseCsv(D.matchesCsv()).slice(1).map(r => r[16]);
+    out.cell = [D.csvCell("'=x"), D.csvCell("'plain"), D.csvCell('=x')];
+    out.dndt = D.matchesCsv().split('\n')[1].split(',')[15];
+    return out;
+  });
+  t.check('P rows that cannot be read are counted: "Loaded 1 match from some-bad.csv. 2 rows couldn’t be read and were left out."', s.bad.n === 1 && s.bad.hint === 'Loaded 1 match from some-bad.csv. 2 rows couldn’t be read and were left out.', s.bad);
+  t.check('P a number that is not a match number (2^53, −4, 2.5) is replaced by the next free one, and numbering carries on', JSON.stringify(s.ids) === '[1,2,3,4]', s.ids);
+  t.check('P a file with more rows than any matches file is turned away whole', s.huge.n === 4 && s.huge.hint === 'That file has more rows than a matches file would, so nothing was loaded.', s.huge);
+  t.check('P a note typed as \'=sum, =sum or it\'s comes back as typed after saving and loading', JSON.stringify(s.notes) === JSON.stringify(["'=sum", '=sum', "it's"]) && JSON.stringify(s.again) === JSON.stringify(["''=sum", "'=sum", "it's"])
+    && JSON.stringify(s.cell) === JSON.stringify(["''=x", "'plain", "'=x"]), [s.notes, s.again, s.cell]);
+});
+
+test('measurement maths: what the audit found', async t => {
+  const mk = (id, grain, dir, n, extra) => Object.assign({ id, time: `2026-01-02T03:04:${String(id).padStart(2, '0')}.000Z`, grain, dir, wave: '589', note: '',
+    oil: 24.5, oilErr: 0.01, blk: 25, sp: 25, n, nErr: 0.00027, nRand: 0.0000068, nTol: null, nJudge: 0.0002, calC: 0.26, wRef: 589,
+    approach: 'steady', rate: 0, nRef: 1.7, tRef: 25, dndt: -0.00068, x: 10, plot: 'old' }, extra || {});
+  const seeded = [
+    mk(1, 'A', 'α', 1.7000), mk(2, 'A', 'β', 1.7002), mk(3, 'A', 'γ', 1.7100),                 // β within one error of α
+    mk(4, 'B', 'α', 1.6512), mk(5, 'B', 'β', 1.6555), mk(6, 'B', 'γ', 1.6601),                 // well separated
+    mk(7, 'C', 'ω', 1.7000, { approach: 'warming', rate: 0.3 }), mk(8, 'C', 'ω', 1.7100, { approach: 'cooling', rate: -0.3 }), mk(9, 'C', 'ε', 1.7200),
+    mk(10, 'D', 'ω', 1.7010, { wave: '589' }), mk(11, 'D', 'ω', 1.7012, { wave: '' }), mk(12, 'D', 'ε', 1.7100, { wave: '589.0' }),
+    mk(13, 'E', 'n1', 1.7010, { wave: 'white' }), mk(14, 'E', 'n2', 1.7110, { wave: 'white' }),
+    mk(15, 'F', 'ω', 1.7000, { approach: 'heating', rate: 0.3 }), mk(16, 'F', 'ω', 1.7000, { approach: 'heating', rate: 0.3 }), mk(17, 'F', 'ω', 1.7000, { approach: 'heating', rate: 0.3 }), mk(18, 'F', 'ω', 1.7010, { approach: 'cooling', rate: -0.3 }),
+  ];
+  const p = await t.open({ kit: { granted: false }, before: seedOil + `localStorage.setItem('autooptics.matches.v1', ${JSON.stringify(JSON.stringify(seeded))});` });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    await __kit.go(1000);
+    out.summary = Array.from(document.querySelectorAll('#matchSummary div')).map(d => d.textContent);
+    const g = (dir, grain) => D.groupStats(dir, D.matches.filter(m => m.grain === grain && m.dir === dir));
+    out.gap = g('ω', 'C'); out.old = g('ω', 'F');
+    const a = D.groupStats('ω', [{ n: 1.70, nRand: 0, nJudge: 0, oil: 22, dndt: -0.00068, nRef: 1.7, tRef: 25 }]), b = D.groupStats('ε', [{ n: 1.71, nRand: 0, nJudge: 0, oil: 27, dndt: -0.00068, nRef: 1.7, tRef: 25 }]);
+    out.apart = D.diffErr(a, b);
+    const oil = dndt => D.oilProblem({ nRef: 1.7, tRef: 25, wRef: 589, dndt, nTol: null, nTarget: null });
+    out.oil = { slip: oil(-0.000068), slipUp: oil(-0.0068), right: oil(-0.00068), low: oil(-0.00035), high: oil(-0.001), sign: oil(0.00068) };
+    __kit.change('dndt', '0.00068');
+    out.positive = { now: __kit.text('nNow'), warn: __kit.text('dndtWarn'), tile: __kit.shown('oilIdxRow') };
+    return out;
+  });
+  const line = grain => s.summary.find(l => l.startsWith(`Grain ${grain},`)) || '';
+  t.check('Q with β within one error of α, 2V is not quoted (it was "16.3(2)°"): "… · 2V not resolved"', / · 2V not resolved$/.test(line('A')), line('A'));
+  t.check('Q with the three well apart it is quoted as before: "2V 88(4)°, sign not resolved"', / · 2V 88\(4\)°, sign not resolved$/.test(line('B')), line('B'));
+  t.check('Q one warming and one cooling match 0.010 apart do not make a mean good to 0.0002: the gap goes into its uncertainty (about 0.005)', Math.abs(s.gap.mean - 1.705) < 1e-9 && s.gap.rand > 0.004 && s.gap.rand < 0.0051
+    && /ω 1\.705\(5\), mean of 2/.test(line('C')), [s.gap.rand, line('C')]);
+  t.check('Q 589, 589.0 and an empty wavelength are the same light: one line for the grain, with its birefringence', /^Grain D, 589 nm: ω 1\.7011\(3\), mean of 2 · ε 1\.7100\(3\) · birefringence ε − ω 0\.0089\(3\), positive$/.test(line('D')), s.summary);
+  t.check('Q a wavelength that is not a number is shown as typed, without "nm"', /^Grain E, white: /.test(line('E')), line('E'));
+  t.check('Q matches saved by 0.3.4 as "heating" count as warming: three of them and one cooling balance to 1.7005', Math.abs(s.old.mean - 1.7005) < 1e-9 && s.old.missing === '', s.old);
+  t.check('Q two directions matched 5 °C apart carry the sensor’s 1 % slope error between them (0.01 × 5 × 0.00068)', Math.abs(s.apart - 0.01 * 5 * 0.00068) < 1e-9, s.apart);
+  t.check('Q a change per °C a decimal place out either way is caught (−0.000068 and −0.0068), and real ones from −0.00035 to −0.001 are not', /^Check the change per °C/.test(s.oil.slip) && /^Check the change per °C/.test(s.oil.slipUp)
+    && s.oil.right === '' && s.oil.low === '' && s.oil.high === '', s.oil);
+  t.check('Q a positive change per °C gives no index, only the warning about its sign', /^Check the sign/.test(s.oil.sign) && s.positive.now === '–' && !s.positive.tile && /^Check the sign/.test(s.positive.warn), [s.oil.sign, s.positive]);
 });
