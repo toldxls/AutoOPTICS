@@ -29,6 +29,9 @@ SCREEN="$(sed -n "s/.*var BUILT_IN = '\([0-9][0-9.]*\)'.*/\1/p" app/index.html |
 FW="$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' firmware/autooptics/autooptics.ino)"
 [[ "$SCREEN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ok "screen version is $SCREEN" || bad "screen version (BUILT_IN) is not x.y.z: '$SCREEN'"
 [[ "$FW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ok "firmware version is $FW" || bad "firmware version (FW_VERSION) is not x.y.z: '$FW'"
+# The README's flashing commands name the release's firmware file, which has its version in it.
+NAMED="$(grep -o 'autooptics-firmware-[0-9][0-9.]*\.bin' README.md | sort -u | tr '\n' ' ')"
+[ "$NAMED" = "autooptics-firmware-$FW.bin " ] && ok "the README names the firmware download as autooptics-firmware-$FW.bin" || bad "the README should name the firmware download autooptics-firmware-$FW.bin, and names: ${NAMED:-nothing}"
 [ "$(grep -c "var BUILT_IN = '[0-9]" app/index.html)" = 1 ] && ok "BUILT_IN is defined exactly once" || bad "BUILT_IN must be defined exactly once (the updater checks for it)"
 grep -q "UPDATE_PUBLIC_KEY = '[A-Za-z0-9+/=]\{80,\}'" app/index.html && ok "update public key is present" || bad "update public key is present"
 

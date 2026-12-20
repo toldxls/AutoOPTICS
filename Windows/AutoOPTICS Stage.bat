@@ -44,7 +44,7 @@ echo Cannot find the screen: the "app" folder that belongs next to this file.
 echo.
 echo The usual cause is opening this file from inside the downloaded zip.
 echo Right-click the zip, choose "Extract All", then open the extracted
-echo "AutoOPTICS Stage" folder and start this file from its "Windows" folder.
+echo "AutoOPTICS Stage" folder and start this file from there.
 echo.
 echo Otherwise, keep "AutoOPTICS Stage.bat" in the same folder as "app".
 pause

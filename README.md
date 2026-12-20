@@ -13,15 +13,18 @@ temperature stays put, not that its absolute value is known exactly.
 ## Download
 
 The [latest release](https://github.com/toldxls/AutoOPTICS/releases/latest) has
-two files:
+three files, each with its version in its name:
 
-- **`AutoOPTICS-Stage.zip`**: the screen. Unzip it, open the `Mac` or the
-  `Windows` folder, and double-click **AutoOPTICS Stage**. `READ ME FIRST.txt`
-  in the zip covers the security prompt each system shows the first time.
-- **`autooptics-firmware.bin`**: the firmware, already built, in case you'd
-  rather not install the toolchain (see Getting started).
+- **`AutoOPTICS-Stage-…-Mac.zip`** and **`AutoOPTICS-Stage-…-Windows.zip`**:
+  the screen, for macOS and for Windows. Unzip the one for your computer and
+  double-click **AutoOPTICS Stage**. `READ ME FIRST.txt` in the zip covers the
+  security prompt the system shows the first time.
+- **`autooptics-firmware-….bin`**: the firmware, already built, in case you'd
+  rather not install the toolchain (see Getting started). The firmware has its
+  own version number, separate from the screen's.
 
-Once it's installed, the screen keeps itself up to date (see Updates below).
+Once it's installed, the screen keeps itself up to date (see Updates below), so
+the number on a zip is only the version it started as.
 
 ## Measure a grain
 
@@ -249,12 +252,12 @@ arduino-cli core install STMicroelectronics:stm32 \
 firmware/flash.sh
 ```
 
-To flash the ready-made `autooptics-firmware.bin` from the release page
-instead, only `dfu-util` is needed:
+To flash the ready-made firmware from the release page instead (the file's
+name carries its version, here 0.3.2), only `dfu-util` is needed:
 
 ```bash
 brew install dfu-util
-firmware/flash.sh --bin ~/Downloads/autooptics-firmware.bin
+firmware/flash.sh --bin ~/Downloads/autooptics-firmware-0.3.2.bin
 ```
 
 Either way the script finds the board by its USB ID, writes the firmware,
@@ -272,7 +275,7 @@ If you'd rather not use the script, the same thing is one command on any system
 that has `dfu-util`, with the board in its bootloader (B0 jumper, RESET):
 
 ```bash
-dfu-util -a 0 --dfuse-address 0x08000000:leave -D autooptics-firmware.bin
+dfu-util -a 0 --dfuse-address 0x08000000:leave -D autooptics-firmware-0.3.2.bin
 ```
 
 `flash.sh` also has code for Linux (`/dev/ttyACM*`), but that hasn't been
@@ -289,8 +292,8 @@ Google Chrome or Microsoft Edge. Safari and Firefox won't work.
 
 | | |
 |---|---|
-| **macOS** | Double-click `AutoOPTICS Stage.app` in the `Mac` folder. |
-| **Windows** | Double-click `AutoOPTICS Stage.bat` in the `Windows` folder. Extract the zip first; it won't run from inside it. |
+| **macOS** | Double-click `AutoOPTICS Stage.app` from the Mac download (in a copy of the repository it's in the `Mac` folder). |
+| **Windows** | Double-click `AutoOPTICS Stage.bat` from the Windows download (in a copy of the repository it's in the `Windows` folder). Extract the zip first; it won't run from inside it. |
 | **Anything else** | Open `app/index.html` in Chrome or Edge. |
 
 The first time on macOS, the system blocks a downloaded app that isn't signed

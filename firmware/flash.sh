@@ -63,7 +63,7 @@ need python3 "It is needed to talk to the board."
 # The version the board should report afterwards. For our own build it is
 # FW_VERSION in the sketch. A ready-made file carries it as text.
 if [ -n "$PREBUILT" ]; then
-  python3 - "$BIN" <<'PY' || fail "$BIN is not a firmware image for this board. Use autooptics-firmware.bin from the release page."
+  python3 - "$BIN" <<'PY' || fail "$BIN is not a firmware image for this board. Use the autooptics-firmware .bin from the release page."
 import struct, sys
 data = open(sys.argv[1], "rb").read()
 # An STM32F405 image starts with its stack pointer (in RAM) and its reset
