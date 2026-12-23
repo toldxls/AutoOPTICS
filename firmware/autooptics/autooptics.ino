@@ -11,6 +11,15 @@
 //                     +--[100k 0.1%]-- A1 --[NTC oil]  -- GND
 //   Ref- -> GND,  heater MOSFET gate on pin 6 through 330 ohm.
 //
+// Three boards run this firmware, and it works out which it is on:
+//   hand-wired, or a carrier up to rev F: pin 6 switches the heater's MOSFET on
+//     and off, for a fraction of each second. Rev C to F also carry a current
+//     monitor (INA226), which is read if it answers.
+//   carrier rev G (pin 11 tied to ground): the board has its own heater supply.
+//     Pin 6 enables it, a DAC sets a steady heater current, and a latch on the
+//     board cuts the supply by itself if the block gets too hot, a sensor lead
+//     opens, the current is too high or the supply misbehaves.
+//
 // Serial protocol, one line each way (written down in docs/protocol.json; docs/protocol.md is the reference):
 //   board -> host : JSON objects, one per line. Telemetry once per second.
 //   host -> board : "<command> [value]\n"
@@ -23,11 +32,41 @@
 #include <stdlib.h>
 #include "bootloader.h"
 
-#define FW_VERSION "0.3.2"
+#define FW_VERSION "0.4.0"
 
 // ---- hardware ---------------------------------------------------------------
-const uint8_t HEATER_PIN = 6;
+const uint8_t HEATER_PIN = 6;      // the MOSFET's gate; on carrier rev G, the heater supply's enable
 const uint8_t ADC_ADDR = 0x40;
+const uint8_t MON_ADDR = 0x41;     // INA226 current monitor on the carrier boards (rev C and later)
+const double MON_SHUNT_OHMS = 0.05;
+
+// ---- carrier rev G ------------------------------------------------------------
+const uint8_t BOARD_ID_PIN = 11;     // tied to ground on rev G, left open on everything before it
+const uint8_t LATCH_RESET_PIN = 5;   // a rising edge sets the board's cutoff latch, unless something is tripping it
+const uint8_t LATCH_RUN_PIN = 9;     // high while the latch is set, low once it has cut the heater supply
+const uint8_t DAC_PIN = A0;          // PA4, a true DAC: sets the heater current
+const uint8_t DRAIN_PIN = A1;        // PA5: the heater's low side, through a 30.1k / 10k divider
+// The heater current on rev G is
+//     (Vdac * DAC_DIV - VDDA * DAC_BIAS) / R_SENSE,   and never below zero.
+// DAC_DIV is the 34.8k / 1.00k divider in front of the current loop. DAC_BIAS
+// (10k against 4.7M from the 3.3 V rail) is there because the DAC's output
+// cannot be relied on below 0.2 V: with it, anything up to 0.25 V is zero
+// current, so "off" does not depend on the DAC reaching the rail. Both the DAC
+// and the bias scale with the same 3.3 V, so that rail's tolerance moves the
+// current by its own percentage and no more. The monitor reads what really
+// flows.
+const double DAC_DIV = 1000.0 / 35800.0;
+const double DAC_BIAS = 10000.0 / 4710000.0;
+const double R_SENSE = 0.1;
+const double VDDA = 3.3;
+// The current at 100 % power. It needs 3.04 V from the DAC, inside the 3.1 V it
+// is good for; with the DAC flat out the board cannot pass more than 0.85 A.
+const double I_FULL_A = 0.78;
+const double DRAIN_DIV = 10000.0 / 40100.0;
+// The board's own over-temperature trip sits between 37.1 and 38.8 C on the
+// block (hardware/carrier-revG/sim/run.py), so on rev G the firmware's cutoff may
+// not be set above 37 C: it then acts first, and says why.
+const double TMAX_HARD_REV_G = 37.0;
 
 // ---- sensor constants -------------------------------------------------------
 const double R_SERIES = 100000.0;  // divider top leg; put the measured value here
@@ -44,7 +83,7 @@ const double T_VALID_MIN = 5.0;     // below this the reading is a fault, not a 
 const double T_VALID_MAX = 90.0;
 
 // ---- limits that cannot be changed over serial -------------------------------
-const double TMAX_HARD = 60.0;  // ceiling for the adjustable over-temperature cutoff
+const double TMAX_HARD = 60.0;  // ceiling for the adjustable over-temperature cutoff (37 on rev G, see tmaxHard)
 const double TMAX_FLOOR = 20.0;
 const double SP_MARGIN = 1.0;   // setpoint must sit this far below the cutoff
 
@@ -93,6 +132,8 @@ const uint8_t FAULT_OVERTEMP = 4;  // either sensor above the cutoff
 const uint8_t FAULT_ADC = 8;       // ADC not answering on I2C
 const uint8_t FAULT_LINK = 16;     // screen stopped talking while the heater was enabled
 const uint8_t FAULT_NO_RESPONSE = 32;  // block reading is not following the heater (see below)
+const uint8_t FAULT_CUTOFF = 64;   // rev G: the board's own latch cut the heater supply
+const uint8_t FAULT_HEATER = 128;  // rev G: the heater is not taking the current it was asked to (see heaterCheck)
 
 // ---- "is the block sensor really reading a heated block?" ---------------------
 // Every other cutoff trusts the block sensor. If the bead has come out of the
@@ -175,6 +216,7 @@ double ki = 0.016;         // duty per C per s
 // wrong reason is FAULT_NO_RESPONSE, not this number.
 double maxDuty = 1.0;
 double tmax = 40.0;        // over-temperature cutoff, C
+double tmaxHard = TMAX_HARD;  // the highest it may be set
 bool swapChannels = false; // false: A0 = block, A1 = oil (as built)
 bool senseWire = false;    // true: read each sensor against A3 (see REG0_SENSE)
 uint32_t linkTimeoutMs = 10000;  // host-link watchdog; always on, LINK_MIN_S..LINK_MAX_S
@@ -204,6 +246,17 @@ bool loopStalled = false;  // the loop was held up at some point in this cycle
 uint8_t missedCycles = 0;  // cycles in a row dropped because of that
 uint8_t adcFailStreak = 0; // cycles in a row the ADC failed
 bool heaterOn = false;
+
+bool boardG = false;       // carrier rev G: steady current drive and a cutoff latch on the board
+uint16_t dacCode = 0;      // what the DAC was last set to
+uint32_t enabledAtMs = 0;  // when the heater supply was last enabled
+const uint32_t DAC_HOLD_MS = 20;  // the step-down's soft start is about 1.3 ms
+bool monOk = false;        // a current monitor answered at start-up
+bool monRead = false;      // it has been read in this cycle
+double monAmps = NAN;      // heater current while the heater is on, A
+double monVolts = NAN;     // voltage across the heater (rev G) or from its + side to ground (earlier boards), V
+const uint32_t MON_SETTLE_MS = 80;  // on a switched board, how long the MOSFET has been on before the monitor is read
+uint8_t heaterBadCount = 0;  // cycles in a row the heater's current or voltage has been wrong
 
 enum AdcState : uint8_t { ADC_IDLE, ADC_WAIT, ADC_DONE, ADC_FAILED };
 AdcState adcState = ADC_IDLE;
@@ -235,12 +288,55 @@ static double clampd(double v, double lo, double hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }
 
-static void setHeater(bool on) {
+// The DAC value that gives this fraction of full power on rev G. Power goes as
+// current squared, so the current is the square root: "power" then means the
+// same thing on every board, and the gains and limits carry over unchanged.
+static uint16_t dacFor(double power) {
+  if (!(power > 0.0)) return 0;
+  double amps = I_FULL_A * sqrt(power > 1.0 ? 1.0 : power);
+  double code = 4095.0 * (amps * R_SENSE / VDDA + DAC_BIAS) / DAC_DIV + 0.5;
+  return (uint16_t)(code > 4095.0 ? 4095.0 : code);
+}
+
+static void writeDac(uint16_t code) {
+  if (code != dacCode) {
+    dacCode = code;
+    analogWrite(DAC_PIN, code);
+  }
+}
+
+// Up to rev F, `on` is the MOSFET. On rev G, `on` is the heater supply's enable
+// and `power` sets the current.
+//
+// On rev G the DAC is at zero whenever the supply is disabled, and stays there
+// for DAC_HOLD_MS after it is enabled. The current loop on the board is an
+// integrator: asked for current while the supply is down, it winds its output
+// up to the rail, and when the supply then arrives the pass transistor is fully
+// on until the loop has unwound (simulated: 1.1 A for some milliseconds, over
+// the board's 0.9 A trip). With the DAC at zero the loop rests at zero, and the
+// current is only asked for once the supply has come up.
+static void setHeater(bool on, double power = 0.0) {
+  if (boardG && !on) writeDac(0);  // the current goes to zero before the supply does
   if (on != heaterOn) {
     heaterOn = on;
+    if (on) enabledAtMs = millis();
     digitalWrite(HEATER_PIN, on ? HIGH : LOW);
     digitalWrite(LED_BUILTIN, on ? HIGH : LOW);
   }
+  if (boardG && on) writeDac(millis() - enabledAtMs >= DAC_HOLD_MS ? dacFor(power) : 0);
+}
+
+// ---- rev G: the cutoff latch on the board ---------------------------------------
+// The latch powers up tripped and is set by a rising edge on its reset line,
+// which does nothing while any of its trips is present.
+static bool latchSet() { return digitalRead(LATCH_RUN_PIN) == HIGH; }
+static bool armLatch() {
+  if (latchSet()) return true;
+  digitalWrite(LATCH_RESET_PIN, HIGH);
+  delay(1);
+  digitalWrite(LATCH_RESET_PIN, LOW);
+  delay(1);
+  return latchSet();
 }
 
 // Every path that turns the heater off goes through here.
@@ -282,7 +378,7 @@ static void sendConfig() {
   jsonNum("ki", ki, 6);         Serial.print(',');
   jsonNum("maxduty", maxDuty, 3); Serial.print(',');
   jsonNum("tmax", tmax, 2);     Serial.print(',');
-  jsonNum("hardmax", TMAX_HARD, 1); Serial.print(',');
+  jsonNum("hardmax", tmaxHard, 1); Serial.print(',');
   jsonNum("link", linkTimeoutMs / 1000.0, 0); Serial.print(',');
   Serial.print("\"swap\":");
   Serial.print(swapChannels ? 1 : 0);
@@ -290,6 +386,13 @@ static void sendConfig() {
   Serial.print(senseWire ? 1 : 0);
   Serial.print(",\"wdt\":");
   Serial.print(wdtReset ? 1 : 0);
+  // How the heater is driven: "sw" switched on and off each second, "dc" a
+  // steady current (rev G). ifull is the current at 100 % power where the
+  // board sets it, 0 where the supply does. mon: a current monitor is fitted.
+  Serial.print(boardG ? ",\"drive\":\"dc\"," : ",\"drive\":\"sw\",");
+  jsonNum("ifull", boardG ? I_FULL_A : 0.0, 2);
+  Serial.print(",\"mon\":");
+  Serial.print(monOk ? 1 : 0);
   Serial.println('}');
 }
 
@@ -310,7 +413,57 @@ static void sendTelemetry(uint32_t now, double tOil, double tBlk, double rOil, d
   Serial.print(liveFault);
   Serial.print(",\"trip\":");
   Serial.print(tripFault);
+  Serial.print(',');
+  jsonNum("i", monAmps, 4);       Serial.print(',');
+  jsonNum("v", monVolts, 3);
   Serial.println('}');
+}
+
+// ---- INA226 current monitor -----------------------------------------------------
+// On the carrier boards from rev C. It sits in the heater's supply line: its
+// shunt reading is the heater current, its bus reading the voltage on the
+// heater's + side. Registers are 16 bits, high byte first.
+const uint8_t MON_REG_CONFIG = 0x00;
+const uint8_t MON_REG_SHUNT = 0x01;   // signed, 2.5 uV a count
+const uint8_t MON_REG_BUS = 0x02;     // 1.25 mV a count
+const uint8_t MON_REG_MAKER = 0xFE;   // reads 0x5449, "TI"
+// 16 averages of 1.1 ms conversions on each of shunt and bus, continuously:
+// a fresh pair every 35 ms.
+const uint16_t MON_CONFIG = 0x4527;
+
+static bool monReadReg(uint8_t reg, uint16_t &val) {
+  Wire.beginTransmission(MON_ADDR);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(MON_ADDR, (uint8_t)2) != 2) return false;
+  uint16_t hi = (uint16_t)Wire.read();
+  val = (uint16_t)((hi << 8) | (uint16_t)Wire.read());
+  return true;
+}
+
+static bool monInit() {
+  uint16_t maker = 0;
+  if (!monReadReg(MON_REG_MAKER, maker) || maker != 0x5449) return false;
+  Wire.beginTransmission(MON_ADDR);
+  Wire.write(MON_REG_CONFIG);
+  Wire.write((uint8_t)(MON_CONFIG >> 8));
+  Wire.write((uint8_t)(MON_CONFIG & 0xFF));
+  return Wire.endTransmission() == 0;
+}
+
+// Reads the heater current and voltage as they are at this moment. Anything
+// that cannot be read is left as NAN and goes out as null.
+static void monSample() {
+  monAmps = NAN;
+  monVolts = NAN;
+  monRead = true;
+  uint16_t raw = 0;
+  if (monReadReg(MON_REG_SHUNT, raw)) monAmps = (int16_t)raw * 2.5e-6 / MON_SHUNT_OHMS;
+  if (!monReadReg(MON_REG_BUS, raw)) return;
+  double plus = raw * 1.25e-3;
+  // Rev G can see the heater's other side too, so there it is the voltage
+  // across the heater and its leads. Earlier boards cannot: + side to ground.
+  monVolts = boardG ? plus - analogRead(DRAIN_PIN) * (VDDA / 4095.0) / DRAIN_DIV : plus;
 }
 
 // ---- ADS122C04 driver -------------------------------------------------------
@@ -568,6 +721,54 @@ static uint8_t checkSenseWire() {
   return a3 < SENSE_TIED_BELOW_V ? SENSE_TIED : SENSE_FLOATING;
 }
 
+// ---- rev G: is the heater taking the current it was asked to? -------------------
+// The board sets the heater current and measures it, and measures the voltage
+// across the heater. Three things those can show that nothing else notices in
+// time, each latching FAULT_HEATER once it has been seen HEATER_BAD_CYCLES
+// seconds in a row:
+//
+//   hardly any current when a real one was asked for: the heater is unplugged,
+//   a lead is broken, or the adapter is not plugged in. (Without this the block
+//   simply fails to warm, and FAULT_NO_RESPONSE says so five minutes later.)
+//
+//   clearly more current than was asked for: the board's regulator is not in
+//   control. The board's own trip only acts above 0.86 A.
+//
+//   hardly any voltage for the current flowing: the heater's leads are shorted
+//   together. The regulator holds the current regardless, so the heater makes
+//   no heat and the pass transistor takes all of it.
+//
+// Nothing is judged below HEATER_MIN_A, where the readings are too small to
+// divide. The heater and its leads measure about 1.4 ohm.
+const double HEATER_MIN_A = 0.1;
+const double HEATER_SHORT_OHMS = 0.5;
+const uint8_t HEATER_BAD_CYCLES = 3;
+
+static void heaterCheck() {
+  const char *why = NULL;
+  double asked = I_FULL_A * sqrt(clampd(windowDuty, 0.0, 1.0));
+  if (!isfinite(monAmps)) {
+    heaterBadCount = 0;
+    return;
+  }
+  if (asked >= HEATER_MIN_A && monAmps < 0.25 * asked) {
+    why = "no heater current: check the heater's leads, and that the adapter is plugged in";
+  } else if (monAmps > asked + fmax(0.1, 0.3 * asked)) {
+    why = "more heater current than was asked for: the board's current regulator is not in control";
+  } else if (monAmps >= HEATER_MIN_A && isfinite(monVolts) && monVolts < HEATER_SHORT_OHMS * monAmps) {
+    why = "the heater reads as a short circuit: check its leads";
+  }
+  if (why == NULL) {
+    heaterBadCount = 0;
+    return;
+  }
+  if (++heaterBadCount < HEATER_BAD_CYCLES) return;
+  heaterBadCount = 0;
+  tripFault |= FAULT_HEATER;
+  setMode(MODE_OFF);
+  sendMsg(why);
+}
+
 // ---- control ----------------------------------------------------------------
 // PI on the block temperature. The integrator is held whenever the output is
 // saturated in the direction the error is pushing, so a long ramp at the duty
@@ -685,17 +886,43 @@ static void processCycle(uint32_t now) {
     duty = 0.0;
   }
   plausibilityStep(temp[blkCh], temp[oilCh]);
+  // The heater's current and voltage. A steady current (rev G) can be read at
+  // any moment, so it is read here. A switched heater's is read while it is on
+  // (serviceMonitor); if it was not on for long enough in this cycle there is
+  // nothing to report.
+  if (monOk && boardG && heaterOn) {
+    monSample();
+    heaterCheck();
+  } else {
+    heaterBadCount = 0;
+  }
+  if (!monRead) monAmps = monVolts = NAN;
   sendTelemetry(now, temp[oilCh], temp[blkCh], ohms[oilCh], ohms[blkCh]);
 }
 
-// Time-proportioned output: on for duty * CYCLE_MS at the start of each window.
+// Up to rev F, time-proportioned output: on for duty * CYCLE_MS at the start of
+// each window. On rev G the supply is enabled for as long as the heater is
+// wanted, and the power sets its current.
 static void serviceHeater(uint32_t now) {
+  bool wanted = mode != MODE_OFF && tripFault == 0 && liveFault == 0;
+  if (boardG) {
+    setHeater(wanted, windowDuty);
+    return;
+  }
   bool on = false;
-  if (mode != MODE_OFF && tripFault == 0 && liveFault == 0) {
+  if (wanted) {
     uint32_t onMs = (uint32_t)(windowDuty * CYCLE_MS + 0.5);
     on = (now - tickMs) < onMs;
   }
   setHeater(on);
+}
+
+// A switched heater's current only means something while the MOSFET is on: read
+// the monitor once per window, after it has been on long enough for two fresh
+// conversions.
+static void serviceMonitor(uint32_t now) {
+  if (!monOk || boardG || monRead) return;
+  if (heaterOn && now - tickMs >= MON_SETTLE_MS) monSample();
 }
 
 // ---- commands ---------------------------------------------------------------
@@ -781,6 +1008,11 @@ static bool handleLine(char *line) {
         sendMsg("refused: fault active, clear it first");
       } else if (!measured) {
         sendMsg("refused: no measurement yet");
+      } else if (boardG && !armLatch()) {
+        // Something is holding the board's cutoff tripped, and no reading says
+        // what: the block over its limit, the block sensor's lead, or the
+        // heater supply.
+        sendMsg("refused: the board's own cutoff will not reset");
       } else if (!strcmp(arg, "pi")) {
         if (mode != MODE_PI) {
           // Bumpless transfer: pick the integrator so that the first PI output,
@@ -878,7 +1110,7 @@ static bool handleLine(char *line) {
     }
     maxDuty = v;
   } else if (!strcmp(cmd, "tmax")) {
-    if (v < TMAX_FLOOR || v > TMAX_HARD) {
+    if (v < TMAX_FLOOR || v > tmaxHard) {
       sendMsg("refused: cutoff outside the allowed range");
       return true;
     }
@@ -935,6 +1167,22 @@ void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);
 
+  // Which board is this? Rev G ties one pin to ground; before it, the pin goes
+  // nowhere and the pull-up reads high.
+  pinMode(BOARD_ID_PIN, INPUT_PULLUP);
+  delay(2);
+  boardG = digitalRead(BOARD_ID_PIN) == LOW;
+  if (boardG) {
+    digitalWrite(LATCH_RESET_PIN, LOW);
+    pinMode(LATCH_RESET_PIN, OUTPUT);
+    pinMode(LATCH_RUN_PIN, INPUT);
+    analogReadResolution(12);
+    analogWriteResolution(12);
+    analogWrite(DAC_PIN, 0);   // until this, the DAC line's pulldown holds the current at zero
+    tmaxHard = TMAX_HARD_REV_G;
+    tmax = TMAX_HARD_REV_G;
+  }
+
   Serial.begin(115200);  // USB CDC; the baud rate is ignored
   Wire.begin();
   Wire.setClock(100000);
@@ -947,6 +1195,7 @@ void setup() {
   IWatchdog.begin(WATCHDOG_US);
 
   adcOk = adcInit();
+  monOk = monInit();
   tickMs = millis();
   lastHostMs = tickMs;
   lastLoopMs = tickMs;
@@ -1006,6 +1255,14 @@ void loop() {
     setMode(MODE_OFF);
   }
 
+  // Rev G: the board has cut the heater supply by itself. The power is already
+  // off; this is the firmware finding out, and saying so.
+  if (boardG && mode != MODE_OFF && !latchSet()) {
+    tripFault |= FAULT_CUTOFF;
+    setMode(MODE_OFF);
+    sendMsg("the board's own cutoff turned the heater off: the block got too hot, the block sensor's lead is open, the heater current was too high, or the heater supply is faulty");
+  }
+
   if (now - tickMs >= CYCLE_MS) {
     if (now - tickMs - CYCLE_MS > STALL_MS) {
       // Late for this tick: the loop was held up. Start the cycle from now
@@ -1031,6 +1288,7 @@ void loop() {
     loopStalled = false;
     if (adcState == ADC_FAILED) processCycle(now);
     windowDuty = duty;
+    monRead = false;
     if (diagRequested || probeCount > 0) {
       if (mode == MODE_OFF) {
         if (diagRequested) runDiag();
@@ -1054,4 +1312,5 @@ void loop() {
   if (adcState == ADC_DONE || adcState == ADC_FAILED) processCycle(now);
 
   serviceHeater(now);
+  serviceMonitor(now);
 }

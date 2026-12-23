@@ -1,5 +1,6 @@
 // Register-level model of the ADS122C04 behind a fake Wire bus, with the ways
-// the bus and the chip can misbehave. Test use only.
+// the bus and the chip can misbehave, and of the INA226 current monitor that
+// the carrier boards have beside it. Test use only.
 #pragma once
 #include "Arduino.h"
 
@@ -21,6 +22,15 @@ struct WireSim {
   bool senseWired = true;    // A3 and Ref- tied to the sensors' ground
   double a3Float = 0.0;      // where an unconnected A3 sits, volts above the chip's ground
   double a3SeriesOhms = 1000.0;  // resistance between a wired A3 and the sensors' ground
+
+  // ---- the current monitor (INA226 at 0x41): absent on a hand-wired stage ----
+  bool monPresent = false;
+  double monAmps = 0.0;      // through its 0.05 ohm shunt, now
+  double monBusVolts = 0.0;  // on its bus pin (the heater's + side), now
+  uint16_t monConfig = 0x4127;
+  uint8_t monPointer = 0;
+  int monReads = 0;
+  uint8_t addr = 0;          // the address of the transaction in hand
 
   // ---- the bus ----
   uint32_t latencyUs = 0;    // time every transaction takes
@@ -46,7 +56,7 @@ struct WireSim {
   void begin() { begins++; if (ended) { ended = false; stuck = false; } }
   void end() { ends++; ended = true; }
   void setClock(long) {}
-  void beginTransmission(uint8_t) { tx.clear(); }
+  void beginTransmission(uint8_t a) { tx.clear(); addr = a; }
   size_t write(uint8_t b) { tx.push_back(b); return 1; }
 
   // The chip loses power for a moment: registers back to their defaults and
@@ -135,6 +145,13 @@ struct WireSim {
 
   uint8_t endTransmission(bool = true) {
     if (!transact()) return 2;
+    if (addr == 0x41) {
+      if (!monPresent) return 2;
+      if (!tx.empty()) monPointer = tx[0];
+      if (tx.size() >= 3 && monPointer == 0x00) monConfig = (uint16_t)((tx[1] << 8) | tx[2]);
+      return 0;
+    }
+    if (addr != 0x40) return 2;                   // nothing else is on the bus
     uint8_t cmd = tx.empty() ? 0 : tx[0];
     pending = 0;
     if (cmd == 0x06) { memset(reg, 0, 4); converting = drdy = false; resets++; }
@@ -144,9 +161,22 @@ struct WireSim {
     return 0;
   }
 
-  uint8_t requestFrom(uint8_t, uint8_t n) {
+  uint8_t requestFrom(uint8_t a, uint8_t n) {
     rx.clear();
     if (!transact()) return 0;
+    if (a == 0x41) {
+      if (!monPresent) return 0;
+      monReads++;
+      uint16_t v = 0;
+      if (monPointer == 0x00) v = monConfig;
+      else if (monPointer == 0x01) v = (uint16_t)(int16_t)lround(monAmps * 0.05 / 2.5e-6);
+      else if (monPointer == 0x02) v = (uint16_t)lround(monBusVolts / 1.25e-3);
+      else if (monPointer == 0xFE) v = 0x5449;
+      else if (monPointer == 0xFF) v = 0x2260;
+      rx.push_back((uint8_t)(v >> 8)); rx.push_back((uint8_t)(v & 0xFF));
+      return n;
+    }
+    if (a != 0x40) return 0;
     finishConversion();
     if ((pending & 0xF0) == 0x20) {
       uint8_t r = (pending >> 2) & 3;

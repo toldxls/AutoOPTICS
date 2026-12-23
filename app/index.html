@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.9.3';
+  var BUILT_IN = '0.10.0';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -281,6 +281,15 @@
   input[type=range] { flex: 1; min-width: 120px; accent-color: var(--duty); }
   details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
   details[open] summary { margin-bottom: 4px; }
+  #camBox { margin-top: 12px; }
+  #camBox .field label { flex: none; }
+  #camNow { margin-left: 8px; }
+  .camrow { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; margin-top: 10px; }
+  .camstage { position: relative; width: 320px; max-width: 100%; line-height: 0; cursor: crosshair; touch-action: none; user-select: none; }
+  .camstage video { width: 100%; display: block; background: #000; border-radius: 6px; }
+  #camRoi { position: absolute; border: 2px solid var(--oil); box-shadow: 0 0 0 1px rgba(0,0,0,0.45); border-radius: 2px; pointer-events: none; }
+  #camPlotWrap { flex: 1 1 260px; min-width: 240px; }
+  #camPlot { width: 100%; display: block; }
   hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
 
   .maincol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
@@ -442,6 +451,23 @@
         <option value="n"><option value="n1"><option value="n2"><option value="ω"><option value="ε"><option value="ε′"><option value="α"><option value="β"><option value="γ">
       </datalist>
       <div id="matchHint" class="muted"></div>
+      <details id="camBox">
+        <summary>Watch the grain with a camera</summary>
+        <div class="muted small" style="margin-top:8px">Shows the microscope’s camera and puts a number on how strongly the grain’s outline shows inside the box you draw. The number is saved with every reading, so a sweep through the match can be looked at afterwards. It doesn’t judge the match for you yet.</div>
+        <div class="field">
+          <button id="camBtn">Start camera</button>
+          <label for="camPick" class="small">Camera</label><select id="camPick" disabled><option value="">the default one</option></select>
+          <span id="camNow" class="num" role="status"></span>
+        </div>
+        <div id="camNote" class="muted small" style="margin-top:6px"></div>
+        <div class="camrow">
+          <div id="camStage" class="camstage" hidden><video id="camVideo" playsinline muted></video><div id="camRoi"></div></div>
+          <div id="camPlotWrap" hidden>
+            <svg id="camPlot" height="180" role="img" aria-label="Outline strength against oil temperature"></svg>
+            <div class="muted small">Outline against oil temperature, readings since the camera was started.</div>
+          </div>
+        </div>
+      </details>
       <h3 class="part" id="matchHead" hidden>Matches</h3>
       <div class="tablewrap" id="matchWrap" hidden><table id="matchTable">
         <thead><tr><th>#</th><th>Time</th><th>Grain</th><th>Direction</th><th>Wavelength, nm</th><th>Oil °C</th><th>Index</th><th>Approach</th><th style="text-align:left">Note</th><th></th></tr></thead>
@@ -585,7 +611,7 @@
         <h2>Heater estimate</h2>
         <div class="field" style="margin-top:0"><label for="prefSupplyA">Supply current when on</label><input id="prefSupplyA" type="number" step="0.05" min="0" max="10"><span class="unit small">A</span></div>
         <div class="field"><label for="prefHeaterR">Heater resistance</label><input id="prefHeaterR" type="number" step="0.01" min="0" max="100"><span class="unit small">Ω</span></div>
-        <div class="muted small" style="margin-top:10px">Nothing measures the heater current. The amps and watts on the Heater tile are worked out from the power setting and these two numbers. Set the current to your supply’s limit.</div>
+        <div class="muted small" style="margin-top:10px">Used when the board doesn’t measure the heater current itself: the amps and watts on the Heater tile are then worked out from the power setting and these two numbers. Set the current to your supply’s limit.</div>
       </section>
 
       <section class="card">
@@ -790,6 +816,7 @@ function plainRefusal(text) {
   if (/turn the heater off/.test(text)) return 'Turn the heater off first, then try again.';
   if (/no measurement yet/.test(text)) return 'There’s no temperature reading yet. Try again in a moment.';
   if (/needs a number/.test(text)) return 'That setting has to be a number.';
+  if (/own cutoff will not reset/.test(text)) return 'The board’s own cutoff won’t reset. Let the block cool, check the block sensor’s wires and the heater supply, then try again.';
   if (/maxduty/.test(text)) return tuningLimit('maxduty')[2];
   if (/duty/.test(text)) return 'Manual power must be between 0 and 100 %.';
   if (/cutoff/.test(text)) return tuningLimit('tmax')[2];
@@ -834,7 +861,9 @@ function faultSentences(bits) {
   if (bits & 8) out.push('Heater turned off: the sensor board isn’t answering. Check the small cable between the boards.');
   if (bits & 16) out.push('Heater turned off: the stage lost contact with this computer. Did it go to sleep?');
   if (bits & 32) out.push('Heater turned off: the block didn’t warm up at full power, or the oil read hotter than the block. Check that the block sensor is in the block and the heater supply is on.');
-  if (bits & ~63) out.push(`Heater turned off: the board reported fault code ${bits & ~63}.`);
+  if (bits & 64) out.push('Heater turned off by the board’s own cutoff: the block got too hot, the block sensor’s lead is open, the heater current was too high, or the heater supply is faulty.');
+  if (bits & 128) out.push('Heater turned off: the heater isn’t taking the current it was asked to. Check its two leads, and that the adapter is plugged in.');
+  if (bits & ~255) out.push(`Heater turned off: the board reported fault code ${bits & ~255}.`);
   return out;
 }
 
@@ -993,6 +1022,8 @@ function restoreTuning(c) {
   const changed = [];
   for (const k of SAVED_KEYS) {
     if (typeof saved[k] === 'number' && isFinite(saved[k]) && Math.abs(saved[k] - c[k]) > 1e-9) {
+      // A cutoff remembered from one board can be more than another allows (60 °C on most, 37 on carrier rev G).
+      if (k === 'tmax' && saved[k] > c.hardmax) continue;
       send(`${k} ${saved[k]}`);
       changed.push(`${k} ${saved[k]}`);
     }
@@ -1020,6 +1051,8 @@ function onTelemetry(m) {
   const oilRaw = num(m.oil), corr = onStage() ? cal.oil : 0;
   const s = { q: nextQ++, x: t + xBase, seg: segment, wall, t, oil: oilRaw === null ? null : oilRaw + corr, oilRaw, corr, blk: num(m.blk), ro: num(m.ro), rb: num(m.rb),
               sp: num(m.sp), duty: num(m.duty) || 0, mode, fault: m.fault | 0, live: m.live | 0, trip: m.trip | 0,
+              ha: num(m.i), hv: num(m.v),                                // heater amps and volts, from boards that measure them (firmware 0.4.0)
+              cam: camTake(),                                            // how strongly the grain's outline shows, if a camera is watching
               n: null, ot: null, meta: null, eo: null, eb: null };       // filled in below; named here so that every reading has the same layout
   s.n = indexAt(s.oil, oilSettings());
   s.ot = holdingOil() && s.mode === 'pi' ? oilHold.target : null;      // the oil target in force, for the plot and the file
@@ -1379,7 +1412,8 @@ function makeSim() {
   const late = new Array(PLANT_DELAY_S).fill(0);
   const emit = obj => setTimeout(() => onLine(JSON.stringify(obj)), 0);
   const cfgOut = () => emit({ cfg: 1, fw: 'simulated', sp: s.sp, kp: s.kp, ki: s.ki, maxduty: s.maxduty,
-                              tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap, sense: s.sense, wdt: 0 });
+                              tmax: s.tmax, hardmax: 60, link: s.link, swap: s.swap, sense: s.sense, wdt: 0,
+                              drive: 'sw', ifull: 0, mon: 0 });     // a hand-wired stage: switched heater, nothing measuring its current
   const off = () => { s.mode = 'off'; s.duty = 0; s.man = 0; s.integ = 0; };
   const noise = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.0006;
   const ohm = T => T === null ? null : +(10000 * Math.exp(3435 * (1 / (T + 273.15) - 1 / 298.15))).toFixed(1);
@@ -1400,7 +1434,7 @@ function makeSim() {
     else s.duty = 0;
     onLine(JSON.stringify({ t: s.t, oil: oil === null ? null : +oil.toFixed(4), blk: blk === null ? null : +blk.toFixed(4),
       ro: ohm(oil), rb: ohm(blk), sp: s.sp, duty: +s.duty.toFixed(4), mode: s.mode,
-      fault: s.live | s.trip, live: s.live, trip: s.trip }));
+      fault: s.live | s.trip, live: s.live, trip: s.trip, i: null, v: null }));
   }
   function setSpeed(x) { clearInterval(timer); timer = setInterval(tick, 1000 / x); }
   setSpeed(+$('simSpeed').value);
@@ -1709,7 +1743,7 @@ function csvText(rows) {
   // them can change part-way through a file.
   const g = v => (v === null || v === undefined || !isFinite(v)) ? '' : String(+(+v).toPrecision(7));
   const out = ['iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C'
-    + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm,oil_target_C'];
+    + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm,oil_target_C,heater_A,heater_V,camera_outline'];
   let meta = null, tail = '';
   for (const s of rows) {
     if (s.meta !== meta || !meta) {
@@ -1718,7 +1752,7 @@ function csvText(rows) {
               g(meta.nRef), g(meta.tRef), g(meta.dndt), g(meta.wRef)].join(',');
     }
     out.push([s.wall.toISOString(), s.x.toFixed(3), s.t.toFixed(3), n(s.oil, 4), n(s.blk, 4), n(s.ro, 1), n(s.rb, 1),
-              n(s.sp, 3), n(s.duty, 4), csvCell(s.mode), s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4), n(s.corr || 0, 4), tail, n(s.ot, 3)].join(','));
+              n(s.sp, 3), n(s.duty, 4), csvCell(s.mode), s.fault, n(s.n, 6), n(s.eo, 4), n(s.eb, 4), n(s.corr || 0, 4), tail, n(s.ot, 3), n(s.ha, 4), n(s.hv, 3), n(s.cam, 5)].join(','));
   }
   return out.join('\n') + '\n';
 }
@@ -2235,7 +2269,7 @@ function roomNow(rows, lift, tau) {
 // is scaled to the current typed in under Preferences.
 const PLANT_KEY = 'autooptics.plant.v1', PLANT_FIRST = { lift: 5.64, tau: 590, amps: 0.5 };
 function plantPrior() {
-  const amps = +prefs.supplyA > 0 ? +prefs.supplyA : PLANT_FIRST.amps;
+  const amps = fullPowerAmps();
   let from = PLANT_FIRST;
   if (onStage()) {
     const kept = readJson(PLANT_KEY);
@@ -2256,7 +2290,7 @@ function plantNow() {
     plantSeen = { q: last.q, seg: last.seg, fit };
     if (fit.sure && onStage() && performance.now() - plantSavedMs > 60000) {
       plantSavedMs = performance.now();
-      writeJson(PLANT_KEY, { lift: +fit.lift.toFixed(3), tau: +fit.tau.toFixed(1), amps: +prefs.supplyA > 0 ? +prefs.supplyA : PLANT_FIRST.amps, at: new Date().toISOString() });
+      writeJson(PLANT_KEY, { lift: +fit.lift.toFixed(3), tau: +fit.tau.toFixed(1), amps: fullPowerAmps(), at: new Date().toISOString() });
     }
   }
   const room = roomNow(rows, plantSeen.fit.lift, plantSeen.fit.tau);
@@ -2661,6 +2695,23 @@ function steerOil(s) {
   sendBlockFor(next);
 }
 
+// The heater's amps and watts as the board measured them, for the Heater tile: averaged over the
+// second, like the estimate they replace. A steady-current board (carrier rev G) reports the current
+// as it flows and the voltage across the heater. A switched one reports both as they are while the
+// heater is on, so the average is that times the fraction of the second it is on.
+function heaterMeasured(s) {
+  if (!s || s.ha === null || s.ha === undefined || !(s.duty > 0)) return '';
+  const part = steadyDrive() ? 1 : s.duty;
+  return ` · ${(s.ha * part).toFixed(2)} A` + (s.hv !== null && s.hv !== undefined ? `, ${(s.ha * s.hv * part).toFixed(2)} W` : '');
+}
+const steadyDrive = () => !!cfg && cfg.drive === 'dc';
+// The heater current at full power: what the board sets (rev G), else what it last measured with the
+// heater on, else the supply's limit as typed under Preferences.
+function fullPowerAmps() {
+  if (steadyDrive() && cfg.ifull > 0) return cfg.ifull;
+  if (onStage() && !steadyDrive()) for (let i = samples.length - 1; i >= Math.max(0, samples.length - 600); i--) if (samples[i].ha > 0.05) return samples[i].ha;
+  return +prefs.supplyA > 0 ? +prefs.supplyA : PLANT_FIRST.amps;
+}
 function renderPower() {
   const s = latest, now = performance.now();
   if (heaterPending && now - heaterPending.at > 3000) heaterPending = null;
@@ -2763,8 +2814,8 @@ function renderReadouts() {
   setText($('heatVal'), !s ? '–' : s.mode !== 'off' ? 'On' : 'Off');
   setText($('modeSub'), doing);
   const iOn = +prefs.supplyA || 0, rHeat = +prefs.heaterR || 0;
-  setText($('heatSub'), !s ? '\u00a0' : `${(s.duty * 100).toFixed(0)} % power`
-    + (iOn > 0 && s.duty > 0 ? ` · ≈${(s.duty * iOn).toFixed(2)} A` + (rHeat > 0 ? `, ${(s.duty * iOn * iOn * rHeat).toFixed(2)} W` : '') + ' (estimated)' : ''));
+  setText($('heatSub'), !s ? '\u00a0' : `${(s.duty * 100).toFixed(0)} % power` + heaterMeasured(s)
+    + (heaterMeasured(s) === '' && iOn > 0 && s.duty > 0 ? ` · ≈${(s.duty * iOn).toFixed(2)} A` + (rHeat > 0 ? `, ${(s.duty * iOn * iOn * rHeat).toFixed(2)} W` : '') + ' (estimated)' : ''));
 
   // Hold temperature / Manual follows the board, except for a moment after it
   // was switched here.
@@ -3029,7 +3080,7 @@ function renderTable() {
 }
 $('tableDetails').addEventListener('toggle', renderTable);
 
-function renderAll() { renderReadouts(); renderCharts(); renderCapture(); renderTable(); renderMatches(); }
+function renderAll() { renderReadouts(); renderCharts(); renderCapture(); renderTable(); renderMatches(); renderCam(); }
 
 new ResizeObserver(() => renderCharts()).observe($('charts'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
@@ -3527,6 +3578,171 @@ $('matchFillBtn').onclick = () => {
   renderMatches(true);
 };
 
+// ---- camera -------------------------------------------------------------------
+// The match is judged by eye, and that is the largest uncertainty in an index.
+// This is the groundwork for letting a camera judge it: the camera's picture,
+// a box drawn round the grain, and one number per reading for how strongly the
+// grain's outline shows inside that box.
+//
+// The number is not compared with anything here. Whether one frame looks
+// "matched" depends on the lamp, the focus, the grain and the camera; where the
+// number bottoms out as the oil is taken through the match does not. So it is
+// saved with every reading, beside the oil temperature, and finding the bottom
+// of a sweep is left to what comes next.
+//
+// Outline strength: the root-mean-square brightness gradient inside the box,
+// divided by the mean brightness, on a copy shrunk to CAM_SIDE pixels at the
+// most. Dividing by the brightness makes it a contrast, so that turning the
+// lamp up or down does not move it; shrinking averages the camera's own noise
+// away. It is measured five times a second and averaged over each reading.
+const CAM_KEY = 'autooptics.cam.v1', CAM_SIDE = 96, CAM_EVERY_MS = 200;
+const cam = { stream: null, timer: null, roi: { x: 0.3, y: 0.3, w: 0.4, h: 0.4 }, device: '', sum: 0, n: 0, last: null, sinceQ: null, note: '',
+              canvas: document.createElement('canvas') };
+{
+  const kept = readJson(CAM_KEY), r = kept && kept.roi, ok = v => typeof v === 'number' && v >= 0 && v <= 1;
+  if (r && ok(r.x) && ok(r.y) && ok(r.w) && ok(r.h) && r.w >= 0.05 && r.h >= 0.05 && r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001) cam.roi = { x: r.x, y: r.y, w: r.w, h: r.h };
+  if (kept && typeof kept.device === 'string') cam.device = kept.device;
+}
+const saveCam = () => writeJson(CAM_KEY, { roi: cam.roi, device: cam.device });
+// From pixels (RGBA, w by h) to the number. null when the picture is too dark to say anything.
+function outlineStrength(d, w, h) {
+  const g = new Float32Array(w * h);
+  let sum = 0;
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) { const v = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]; g[i] = v; sum += v; }
+  const mean = sum / g.length;
+  if (!(mean > 4) || w < 3 || h < 3) return null;
+  let ss = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) { const i = y * w + x, gx = g[i + 1] - g[i - 1], gy = g[i + w] - g[i - w]; ss += gx * gx + gy * gy; n++; }
+  }
+  return Math.sqrt(ss / n) / (2 * mean);
+}
+// Measure the frame the camera is showing now, and add it to this reading's average.
+function camMeasure() {
+  const v = $('camVideo');
+  if (!cam.stream || !v.videoWidth || !v.videoHeight) return null;
+  const sx = cam.roi.x * v.videoWidth, sy = cam.roi.y * v.videoHeight, sw = cam.roi.w * v.videoWidth, sh = cam.roi.h * v.videoHeight;
+  const scale = Math.min(1, CAM_SIDE / Math.max(sw, sh)), w = Math.max(3, Math.round(sw * scale)), h = Math.max(3, Math.round(sh * scale));
+  const c = cam.canvas;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  let value = null;
+  try { ctx.drawImage(v, sx, sy, sw, sh, 0, 0, w, h); value = outlineStrength(ctx.getImageData(0, 0, w, h).data, w, h); }
+  catch (e) { return null; }                       // a frame that cannot be read is a frame without a number
+  if (value !== null) { cam.sum += value; cam.n++; cam.last = value; }
+  return value;
+}
+// The average since the last reading, for the reading being made now. null if no camera is watching.
+function camTake() {
+  const value = cam.n ? +(cam.sum / cam.n).toFixed(5) : null;
+  cam.sum = 0; cam.n = 0;
+  return cam.stream ? value : null;
+}
+async function listCameras() {
+  const pick = $('camPick');
+  let found = [];
+  try { found = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch (e) { /* none to list */ }
+  while (pick.options.length > 1) pick.remove(1);
+  found.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `camera ${i + 1}`; pick.appendChild(o); });
+  pick.value = found.some(d => d.deviceId === cam.device) ? cam.device : '';
+  pick.disabled = found.length < 2;
+}
+async function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { cam.note = 'This browser can’t show a camera here.'; renderCam(); return; }
+  stopCamera();
+  cam.note = 'Waiting for the camera…'; renderCam();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: cam.device ? { deviceId: { exact: cam.device } } : true, audio: false });
+  } catch (e) {
+    // The camera that was remembered may have been unplugged: fall back to whichever there is.
+    if (cam.device && e && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) { cam.device = ''; saveCam(); return startCamera(); }
+    cam.note = e && e.name === 'NotAllowedError' ? 'The browser wasn’t allowed to use the camera. Allow it for this page, then try again.'
+      : e && e.name === 'NotFoundError' ? 'No camera was found. Check that the microscope’s camera is plugged in and shows up as a webcam.'
+      : e && e.name === 'NotReadableError' ? 'The camera is in use by another program. Close that, then try again.'
+      : `The camera wouldn’t start (${e && e.message ? e.message : e}).`;
+    log(cam.note); renderCam(); return;
+  }
+  cam.stream = stream;
+  cam.note = ''; cam.sum = 0; cam.n = 0; cam.last = null;
+  cam.sinceQ = latest ? latest.q + 1 : 0;
+  const v = $('camVideo');
+  v.srcObject = stream;
+  v.play().catch(() => {});
+  // If the camera is unplugged, or another program takes it, say so and stop cleanly.
+  for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => { if (cam.stream === stream) { stopCamera(); cam.note = 'The camera stopped. Was it unplugged?'; log(cam.note); renderCam(); } });
+  cam.timer = setInterval(camMeasure, CAM_EVERY_MS);
+  log('Camera started');
+  await listCameras();
+  renderCam();
+}
+function stopCamera() {
+  if (cam.timer) { clearInterval(cam.timer); cam.timer = null; }
+  if (cam.stream) { for (const track of cam.stream.getTracks()) track.stop(); cam.stream = null; $('camVideo').srcObject = null; log('Camera stopped'); }
+  cam.sum = 0; cam.n = 0; cam.last = null;
+}
+$('camBtn').onclick = () => { if (cam.stream) { stopCamera(); renderCam(); } else startCamera(); };
+$('camPick').onchange = e => { cam.device = e.target.value; saveCam(); if (cam.stream) startCamera(); };
+// The box is drawn by dragging on the picture.
+{
+  const stage = $('camStage');
+  let from = null;
+  const at = e => { const b = stage.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), y: Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)) }; };
+  const box = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  stage.addEventListener('pointerdown', e => { from = at(e); try { stage.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ } e.preventDefault(); });
+  stage.addEventListener('pointermove', e => { if (from) showRoi(box(from, at(e))); });
+  const done = e => {
+    if (!from) return;
+    const r = box(from, at(e)); from = null;
+    // A click, or a box too small to measure in, changes nothing.
+    if (r.w >= 0.05 && r.h >= 0.05) { cam.roi = r; cam.sum = 0; cam.n = 0; saveCam(); }
+    renderCam();
+  };
+  stage.addEventListener('pointerup', done);
+  stage.addEventListener('pointercancel', () => { from = null; renderCam(); });
+}
+function showRoi(r) {
+  const box = $('camRoi').style;
+  box.left = `${r.x * 100}%`; box.top = `${r.y * 100}%`; box.width = `${r.w * 100}%`; box.height = `${r.h * 100}%`;
+}
+function renderCam() {
+  const on = !!cam.stream;
+  setText($('camBtn'), on ? 'Stop camera' : 'Start camera');
+  $('camStage').hidden = !on;
+  setText($('camNow'), on && cam.last !== null ? `Outline ${cam.last.toFixed(3)}` : '');
+  setText($('camNote'), cam.note || (on ? 'Drag a box round the grain on the picture. Keep this window where you can see it: a browser slows a hidden window’s camera down.' : ''));
+  if (!on) { $('camPlotWrap').hidden = true; return; }
+  showRoi(cam.roi);
+  if (!$('camBox').open) return;
+  // Outline against oil temperature, for the readings made since the camera was started.
+  const pts = [];
+  for (let i = samples.length - 1; i >= 0 && pts.length < 3600 && samples[i].q >= cam.sinceQ; i--) {
+    const r = samples[i];
+    if (r.cam !== null && r.cam !== undefined && r.oil !== null) pts.push(r);
+  }
+  $('camPlotWrap').hidden = pts.length < 2;
+  if (pts.length < 2) return;
+  const svg = $('camPlot');
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const W = svg.clientWidth || 300, H = +svg.getAttribute('height'), m = { l: 44, r: 8, t: 8, b: 22 };
+  let x0 = Infinity, x1 = -Infinity, y1 = 0;
+  for (const r of pts) { if (r.oil < x0) x0 = r.oil; if (r.oil > x1) x1 = r.oil; if (r.cam > y1) y1 = r.cam; }
+  if (x1 - x0 < 0.2) { const mid = (x0 + x1) / 2; x0 = mid - 0.1; x1 = mid + 0.1; }
+  if (!(y1 > 0)) y1 = 1;
+  y1 *= 1.1;
+  const sx = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r), sy = v => H - m.b - v / y1 * (H - m.t - m.b);
+  el(svg, 'line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: 'var(--axis)', 'stroke-width': 1 });
+  el(svg, 'line', { x1: m.l, x2: m.l, y1: m.t, y2: H - m.b, stroke: 'var(--axis)', 'stroke-width': 1 });
+  const label = (x, y, text, anchor) => { const t = el(svg, 'text', { x, y, 'text-anchor': anchor, 'font-size': 11, fill: 'var(--text2)' }); t.textContent = text; };
+  label(m.l, H - 6, `${x0.toFixed(2)} °C`, 'start'); label(W - m.r, H - 6, `${x1.toFixed(2)} °C`, 'end');
+  label(m.l - 6, m.t + 9, y1.toFixed(2), 'end'); label(m.l - 6, H - m.b, '0', 'end');
+  for (let i = pts.length - 1; i >= 0; i--) {
+    el(svg, 'circle', { cx: sx(pts[i].oil).toFixed(1), cy: sy(pts[i].cam).toFixed(1), r: i === 0 ? 3.5 : 1.8, fill: 'var(--oil)', 'fill-opacity': i === 0 ? 1 : 0.45 });
+  }
+}
+$('camBox').addEventListener('toggle', renderCam);
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', () => { if (cam.stream) listCameras(); });
+
 // ---- views ------------------------------------------------------------------
 function showView(name) {
   $('viewStage').hidden = name !== 'stage';
@@ -3818,6 +4034,12 @@ const TIPS = [
   ['#nTol', 'The tolerance printed on the bottle, such as ±0.0002. It is included in the index uncertainty.', 'row'],
   ['#nTarget', 'The index you want. Shows the oil temperature needed to reach it.', 'row'],
   ['#calBox summary', 'Correct the oil sensor against the melting point of gallium.'],
+  ['#camBox summary', 'Show the microscope’s camera and measure how strongly the grain’s outline shows.'],
+  ['#camBtn', 'Turn the camera picture on or off.'],
+  ['#camPick', 'Which camera to use, if the computer has more than one.', 'row'],
+  ['#camNow', 'How strongly edges show inside the box: it falls as the oil comes to match the grain.'],
+  ['#camStage', 'The camera’s picture. Drag a box round the grain to choose what is measured.'],
+  ['#camPlot', 'Each dot is one reading: outline strength against oil temperature, the newest one largest.'],
   ['#calOil', 'Added to every oil reading from the stage. Type 0 to remove it.', 'row'],
   ['#tuning summary', 'Settings kept on the board. Change with care.'],
   ['#kp', 'How hard the heater reacts when the block is off target. Higher is faster but can overshoot.', 'row'],
@@ -3835,8 +4057,8 @@ const TIPS = [
   ['#prefUpdate', 'Install new versions automatically, or ask first.', 'row'],
   ['#checkBtn', 'Look for a new version now.'],
   ['#versionText', 'The version of the screen you are running.'],
-  ['#prefSupplyA', 'Your power supply’s current limit. Used only for the heater estimate.', 'row'],
-  ['#prefHeaterR', 'Resistance of the heater wire. Used only for the heater estimate.', 'row'],
+  ['#prefSupplyA', 'Your power supply’s current limit, used for the heater estimate when the board doesn’t measure the current.', 'row'],
+  ['#prefHeaterR', 'Resistance of the heater wire, used for the heater estimate when the board doesn’t measure it.', 'row'],
   ['#prefJudge', 'How closely you can judge a match by eye, as a difference in index.', 'row'],
   ['#prefsResetBtn', 'Put the settings on this page back to their defaults.'],
   ['#dlgInstall', 'Get the new version and restart the screen.'],
@@ -3898,7 +4120,8 @@ APP.dev = { get samples() { return samples; }, get latest() { return latest; }, 
             get oil() { return oil; }, oilProblem, lightMatches, parseCsv, matchesFromCsv, loadMatchesText,
             get kept() { return { loaded: keptLoaded, on: !!keep.db }; },
             piStep, fitPlant, roomNow, plantNow, plantPrior, reachEstimate, reachText, get integ() { return integSeen; },
-            get oilHold() { return oilHold; }, get holdWhat() { return holdWhat; }, oilLine, oilGain, fitOilLine, approachNow };
+            get oilHold() { return oilHold; }, get holdWhat() { return holdWhat; }, oilLine, oilGain, fitOilLine, approachNow,
+            get cam() { return cam; }, outlineStrength, camMeasure };
 
 if (demo !== null) {
   $('simSpeed').value = '60';

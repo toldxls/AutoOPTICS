@@ -8,6 +8,98 @@ The notes for a release are written here first. `tools/release.sh` and
 `tools/release-firmware.sh` publish the section for the version being released
 as that release's notes on GitHub, and refuse to go on without one.
 
+## Screen 0.10.0 (23 December 2026)
+
+Two additions: a camera that watches the grain, and support for firmware 0.4.0
+and the boards that measure their heater current. Nothing changes with older
+firmware, and nothing changes at all unless the camera is started.
+
+### Watching the grain with a camera
+
+The match is judged by eye, and that is the largest uncertainty in an index.
+This is the groundwork for letting a camera judge it. It measures and records;
+it doesn't decide the match yet.
+
+- **Watch the grain with a camera**, a new section of the Measurements box,
+  shows any camera the computer sees as a webcam. Drag a box round the grain
+  on the picture.
+- **One number per reading** says how strongly the grain's outline shows
+  inside the box. It is a contrast, so turning the lamp up or down doesn't move
+  it, and it falls toward zero as the oil comes to match the grain.
+- **It is saved with the readings** (`camera_outline`, the last column of the
+  readings file) and plotted against oil temperature beside the picture. A
+  slow sweep through the match draws a V with the match at the bottom.
+- The box and the camera chosen are remembered. The camera is only ever
+  started by its button.
+
+It has been tried on a drawn picture of a grain, not yet on a microscope.
+
+### Heater current, and carrier revision G
+
+- **Measured amps and watts.** On a board with a current monitor, the Heater
+  tile shows the current and power as measured, in place of the estimate worked
+  out from the two numbers under Preferences. The estimate is still used, and
+  still marked as one, when nothing measures them. The readings file gains two
+  columns at the end, `heater_A` and `heater_V`.
+- **The time estimate uses the real current.** It scaled its first guess by the
+  supply current typed under Preferences; it now uses the board's figure when
+  there is one.
+- **Carrier revision G.** Its cutoff shows as a fault in plain words, a cutoff
+  remembered from another board isn't sent to one that allows less, and the
+  simulator and the tests' pretend board speak the new fields.
+
+## Firmware 0.4.0 (23 December 2026)
+
+One firmware for every board, including the carrier that isn't built yet. It
+finds out which board it is on when it starts, and on the boards that exist it
+behaves as 0.3.2 did. It has run in simulation only, like 0.3.2 before it: the
+first real board is still on 0.2.4.
+
+### The heater current is read where a board measures it
+
+Carriers from revision C have a current monitor beside the heater supply that
+the firmware never used. It is now read once a second, while the heater is on,
+and each reading carries two new figures: `i`, the heater current, and `v`, the
+voltage on the heater. A board without the monitor, or a second in which the
+heater was on too briefly to read, reports them as `null`. `cfg` says whether a
+monitor is fitted (`mon`).
+
+### Carrier revision G
+
+Revision G has its own heater supply: a steady current set by the firmware
+instead of a MOSFET switched on and off each second, and a cutoff on the board
+that needs no firmware. The firmware tells it by one pin tied to ground.
+
+- **Power means the same thing as before.** 100 % is 0.78 A, and the current
+  goes as the square root of the power asked for, so the gains, the power
+  limit and every figure learned on the switched boards carry over.
+- **The board's own cutoff is fault 64.** If the block passes about 38 °C, the
+  block sensor's lead opens, the current is too high or the supply misbehaves,
+  the board cuts the heater by itself. The firmware notices within a
+  millisecond, turns everything else off, and says so. Heating is refused for
+  as long as the cutoff won't reset.
+- **The over-temperature cutoff stops at 37 °C** on this board, so that the
+  firmware's own cutoff acts first and can say why. The highest setpoint is
+  therefore 36 °C.
+- **A heater that isn't taking its current is fault 128.** The board measures
+  the heater's current and the voltage across it, and the firmware turns the
+  heater off after three seconds of hardly any current when some was asked for
+  (heater unplugged, a broken lead, the adapter not plugged in), clearly more
+  than was asked for, or current with no voltage across the heater (its leads
+  shorted together). Without this the first would only show as a block that
+  fails to warm, five minutes later.
+- **The current is only asked for once the supply is up.** The request stays
+  at zero while the heater supply is disabled and for 20 ms after it is
+  enabled, because the board's current regulator would otherwise wind itself
+  up and overshoot as the supply arrives.
+- `cfg` reports how the heater is driven (`drive`: `sw` or `dc`) and the
+  current at full power (`ifull`).
+
+### Tests
+
+374 checks, up from 313, with the new board modelled from its simulated
+design. Twenty-three deliberate faults put into the new code were each caught.
+
 ## Screen 0.9.3 (22 December 2026)
 
 Four faults found by a review of the whole project, all in the screen. Three

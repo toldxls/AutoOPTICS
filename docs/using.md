@@ -120,6 +120,33 @@ output. Each nanometre of error in the centre wavelength is worth about 0.0001
 of index in these oils, so the ±2 nm tolerance is small beside everything else.
 The same filter comes in 12.5 mm and 50 mm sizes if the port needs it.
 
+## Watching the grain with a camera
+
+Judging the match by eye is the largest uncertainty in an index. The screen
+can watch the grain through the microscope's camera and put a number on how
+strongly its outline shows, which is the groundwork for letting the camera find
+the match. So far it measures and records; it doesn't judge the match for you.
+
+Open **Watch the grain with a camera** in the Measurements box and click
+**Start camera**. The browser asks once for permission. Any camera the computer
+sees as a webcam will do, and if there is more than one, choose it from the
+list. Drag a box round the grain on the picture: only what is inside the box is
+measured.
+
+The number is the contrast of the edges inside the box. It doesn't change when
+the lamp is turned up or down, and it falls toward zero as the oil comes to
+match the grain and the outline fades. It is saved with every reading (the
+`camera_outline` column of the readings file), and the small plot beside the
+picture shows it against oil temperature. Take the oil slowly through the
+match and the plot draws a V: the bottom of the V is the match, wherever the
+lamp, the focus and the grain happen to put the sides.
+
+Keep the screen's window where you can see it while the camera runs. A browser
+slows down the camera of a window that is hidden or minimised.
+
+None of this has been tried on a real microscope camera yet, only on a drawn
+picture of a grain.
+
 ## Calibrating the oil sensor
 
 Out of the box the oil sensor is a 1 % part, good to about ±0.26 °C, and that is

@@ -2,9 +2,9 @@
 # description and run `node tools/protocol.mjs write`. The columns are explained
 # at the top of tools/protocol.mjs.
 # state	lines	expect	only
-off	get	cfgfields:fw,sp,kp,ki,maxduty,tmax,hardmax,link,swap,sense,wdt	
+off	get	cfgfields:fw,sp,kp,ki,maxduty,tmax,hardmax,link,swap,sense,wdt,drive,ifull,mon	
 off	get	cfg:sp=25 && cfg:kp=4 && cfg:ki=0.016 && cfg:maxduty=1 && cfg:tmax=40 && cfg:hardmax=60 && cfg:link=10 && cfg:swap=0 && cfg:sense=0	
-off	ping	telfields:t,oil,blk,ro,rb,sp,duty,mode,fault,live,trip	
+off	ping	telfields:t,oil,blk,ro,rb,sp,duty,mode,fault,live,trip,i,v	
 off	frobnicate	msg:refused: unknown command && nocfg	
 off	frobnicate 1	msg:refused: unknown command && nocfg	
 off	{"t":1}	none	firmware

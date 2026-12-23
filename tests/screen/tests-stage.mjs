@@ -5,7 +5,7 @@ import { test, BUILT_IN } from './harness.mjs';
 
 const OIL = { nRef: 1.7, tRef: 25, dndt: -0.00068 };
 const READINGS_HEAD = 'iso_time,elapsed_s,board_s,oil_C,block_C,oil_ohm,block_ohm,setpoint_C,duty,mode,fault,oil_index,oil_err_C,block_err_C,oil_correction_C'
-  + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm,oil_target_C';
+  + ',kp,ki,max_duty,cutoff_C,firmware,screen,oil_label_index,oil_label_temp_C,oil_dndt_per_C,oil_label_light_nm,oil_target_C,heater_A,heater_V,camera_outline';
 const seedOil = `localStorage.setItem('autooptics.oil.v1', ${JSON.stringify(JSON.stringify(OIL))});`;
 
 test('first look', async t => {
@@ -1202,7 +1202,7 @@ test('how sure a match is', async t => {
     await __kit.go(2000);
     out.typed = { oil: D.oil.nRef, n: D.latest.n, was: D.samples[before].meta.nRef, now: D.latest.meta.nRef };
     const rows = D.csvText([D.samples[before], D.latest]).split('\n');
-    out.csv = [rows[0] === undefined ? '' : rows[0].split(',').slice(15).join(','), rows[1].split(',').slice(15).join(','), rows[2].split(',').slice(15).join(',')];
+    out.csv = [rows[0] === undefined ? '' : rows[0].split(',').slice(15, 26).join(','), rows[1].split(',').slice(15, 26).join(','), rows[2].split(',').slice(15, 26).join(',')];
 
     // Numbers that cannot be right.
     const state = () => ({ warn: __kit.shown('dndtWarn') ? __kit.text('dndtWarn') : '', now: __kit.text('nNow'), tile: __kit.shown('oilIdxRow'), why: __kit.text('nErr'), hint: __kit.text('matchHint') });
@@ -1370,7 +1370,7 @@ test('readings are kept when the screen is closed', async t => {
     __kit.click('recBtn');
     await __kit.settle(80);
     const lines = __kit.downloads[0].text.trim().split('\n');
-    out.saved = { rows: lines.length - 1, first: +lines[1].split(',')[1], last: +lines[lines.length - 1].split(',')[1], oldX: old.x, recKey: localStorage.getItem('autooptics.rec.v1'), tail: lines[1].split(',').slice(15).join(',') };
+    out.saved = { rows: lines.length - 1, first: +lines[1].split(',')[1], last: +lines[lines.length - 1].split(',')[1], oldX: old.x, recKey: localStorage.getItem('autooptics.rec.v1'), tail: lines[1].split(',').slice(15, 26).join(',') };
     __kit.click('clearDataBtn'); __kit.click('clearDataBtn');
     out.deleted = D.samples.length;
     await __kit.settle(250);
@@ -1564,7 +1564,7 @@ test('holding the oil', async t => {
     for (let i = 0; i < 20; i++) { D.link.step(30); peak = Math.max(peak, oilMean(10)); }
     Object.assign(out.second, { oil: oilMean(60), tile: tile(), peak, moves: sent.filter(l => /^sp /.test(l)).length });
     const rows = D.csvText(D.samples.slice(-1)).split('\n');
-    out.csv = [rows[0].split(',').pop(), rows[1].split(',').pop()];
+    out.csv = [rows[0].split(',')[25], rows[1].split(',')[25]];
     out.dashes = document.querySelectorAll('#tempChart path[stroke-dasharray]').length;
     // The oil's wander must not be chased: left alone on target, the block's setpoint stays put.
     sent.length = 0; D.link.step(600);
@@ -1606,7 +1606,7 @@ test('holding the oil', async t => {
   t.check('K by then it has learned how the oil follows the block here (0.6, not the 0.68 it started with)', Math.abs(s.settled.gain - 0.6) < 0.03, s.settled.gain);
   t.check('K a new oil setpoint goes straight to the right block setpoint (24.167 for 23.3) and lands within 0.05 °C without overshoot',
     /^sp 24\.1[5-8]\d$/.test(s.second.first) && Math.abs(s.second.oil - 23.3) < 0.05 && s.second.peak < 23.35 && s.second.tile === 'Holding the oil at 23.30 °C', s.second);
-  t.check('K the readings file has the oil target in its last column, and the plot draws it dashed', s.csv[0] === 'oil_target_C' && s.csv[1] === '23.300' && s.dashes === 2, [s.csv, s.dashes]);
+  t.check('K the readings file has the oil target in its own column, and the plot draws it dashed', s.csv[0] === 'oil_target_C' && s.csv[1] === '23.300' && s.dashes === 2, [s.csv, s.dashes]);
   t.check('K settled on target, the block’s setpoint is left alone', s.quiet === 0, s.quiet);
   t.check('K an oil setpoint the block cannot be allowed to reach: the block stops at 39 °C and the screen says so', Math.abs(s.capped.sp - 39) < 0.001
     && s.capped.hint === 'The block would have to go above 39 °C to bring the oil to 38.00 °C, so it stops there.' && / · the block is at its limit$/.test(s.capped.tile), s.capped);
@@ -2176,4 +2176,156 @@ test('“Hold the oil there” changes nothing when the temperature is out of ra
   t.check('H and were it clicked all the same, the block hold carries on at 23.50 °C: still Block, nothing sent, the old 30 °C oil setpoint not gone after',
     s.after.hold === 'blk' && s.after.sent.length === 0 && s.after.sp === 23.5 && s.after.mode === 'pi' && s.after.box === '23.50' && /23\.50 °C/.test(s.after.tile), s.after);
   t.check('H an index within reach still switches to the oil and sets its setpoint (1.6996 is 25.59 °C)', s.offer2 && s.ok.hold === 'oil' && s.ok.box === '25.59' && s.ok.target === 25.59, s.ok);
+});
+
+// Boards that measure the heater's current (firmware 0.4.0): the carriers up to rev F, where the heater is
+// switched and the monitor is read while it is on, and carrier rev G, which sets a steady current itself and
+// has its own cutoff.
+test('boards that measure the heater current, and carrier rev G', async t => {
+  // A hand-wired stage first: nothing measured, so the estimate from Preferences, marked as one.
+  const a = await t.open({ kit: { granted: true } });
+  const plain = await a.fn(async () => {
+    await __kit.go(2000);
+    document.querySelector('#modeSeg [data-mode=man]').click(); await __kit.go(100);
+    __kit.$('dutyRange').value = 50; __kit.$('dutyRange').dispatchEvent(new Event('input', { bubbles: true }));
+    __kit.click('powerBtn'); await __kit.go(4000);
+    const D = AUTOOPTICS.dev;
+    return { sub: __kit.text('heatSub'), ha: D.latest.ha, csv: D.csvText(D.samples.slice(-1)).split('\n').map(l => l.split(',').slice(26, 28).join(',')) };
+  });
+  t.check('M with nothing measuring the current the Heater tile gives the estimate, and says it is one: "50 % power · ≈0.25 A, 0.16 W (estimated)"',
+    plain.sub === '50 % power · ≈0.25 A, 0.16 W (estimated)' && plain.ha === null, plain);
+  t.check('M the readings file has heater_A and heater_V columns, empty when nothing measures them', plain.csv[0] === 'heater_A,heater_V' && plain.csv[1] === ',', plain.csv);
+
+  // A carrier with a monitor beside a switched heater: 0.48 A and 0.69 V while the heater is on.
+  const b = await t.open({ kit: { granted: true } });
+  const sw = await b.fn(async () => {
+    const K = __kit.board.knobs, D = AUTOOPTICS.dev;
+    K.monitor = { amps: 0.48, volts: 0.69 };
+    await __kit.go(2000); __kit.board.cfg(); await __kit.go(100);
+    document.querySelector('#modeSeg [data-mode=man]').click(); await __kit.go(100);
+    __kit.$('dutyRange').value = 50; __kit.$('dutyRange').dispatchEvent(new Event('input', { bubbles: true }));
+    __kit.click('powerBtn'); await __kit.go(4000);
+    const out = { sub: __kit.text('heatSub'), ha: D.latest.ha, hv: D.latest.hv, csv: D.csvText(D.samples.slice(-1)).split('\n')[1].split(',').slice(26, 28).join(',') };
+    __kit.$('dutyRange').value = 5; __kit.$('dutyRange').dispatchEvent(new Event('input', { bubbles: true })); __kit.$('dutyRange').dispatchEvent(new Event('change', { bubbles: true }));
+    await __kit.go(3000);
+    out.brief = __kit.text('heatSub');
+    return out;
+  });
+  t.check('M with a monitor it gives what was measured, averaged over the second: "50 % power · 0.24 A, 0.17 W" (0.48 A and 0.69 V for half of it)',
+    sw.sub === '50 % power · 0.24 A, 0.17 W' && sw.ha === 0.48 && sw.hv === 0.69, sw);
+  t.check('M and writes it to the readings file as measured: 0.4800 A, 0.690 V', sw.csv === '0.4800,0.690', sw.csv);
+  t.check('M when the heater is on too briefly for the board to measure, the tile goes back to the estimate', sw.brief === '5 % power · ≈0.03 A, 0.02 W (estimated)', sw.brief);
+
+  // Carrier rev G: a steady current the board sets, a 37 °C ceiling on the cutoff, and its own cutoff as fault 64.
+  const c = await t.open({ kit: { granted: true }, before: `try { localStorage.setItem('autooptics.tuning.v1', '{"kp":4,"ki":0.016,"maxduty":1,"tmax":45,"swap":0}'); } catch (e) {}` });
+  const g = await c.fn(async () => {
+    const B = __kit.board, K = B.knobs, D = AUTOOPTICS.dev, out = {};
+    // The board as rev G starts: steady current, 0.78 A at full power, cutoff 37 and no higher.
+    __kit.unplug(); await __kit.go(300);
+    Object.assign(K, { drive: 'dc', ifull: 0.78, monitor: { ohms: 1.4 } }); Object.assign(B.s, { tmax: 37, hardmax: 37 });
+    const at = __kit.now();
+    __kit.replug(); await __kit.go(3000);
+    out.sent = __kit.sent(at).filter(l => /^tmax/.test(l)); out.cutoffBox = __kit.$('tmax').value; out.max = __kit.$('tmax').max;
+    document.querySelector('#modeSeg [data-mode=man]').click(); await __kit.go(100);
+    __kit.$('dutyRange').value = 25; __kit.$('dutyRange').dispatchEvent(new Event('input', { bubbles: true }));
+    __kit.click('powerBtn'); await __kit.go(4000);
+    out.sub = __kit.text('heatSub'); out.ha = D.latest.ha;
+    __kit.change('tmax', '40'); await __kit.go(300);
+    out.refused = { hint: __kit.text('hint'), box: __kit.$('tmax').value };
+    __kit.change('spInput', '36.5'); await __kit.go(300);
+    out.sp = __kit.text('hint');
+    // The board's own cutoff trips.
+    B.s.trip |= 64; B.off(); await __kit.go(2500);
+    out.fault = { banner: __kit.text('bannerText'), shown: __kit.shown('banner'), btn: __kit.text('powerBtn') };
+    B.s.trip = 128; await __kit.go(2500);
+    out.heater = __kit.text('bannerText');
+    // And will not reset: the firmware's refusal, in plain words.
+    B.emit({ msg: "refused: the board's own cutoff will not reset" }); await __kit.go(100);
+    out.wont = __kit.text('hint');
+    return out;
+  });
+  t.check('G a cutoff of 45 °C remembered from another board is not sent to one that allows 37 at the most', g.sent.length === 0 && g.cutoffBox === '37' && g.max === '37', [g.sent, g.cutoffBox, g.max]);
+  t.check('G at 25 % power a steady-current board is running half its full current: "25 % power · 0.39 A, 0.21 W"', g.sub === '25 % power · 0.39 A, 0.21 W' && Math.abs(g.ha - 0.39) < 1e-9, [g.sub, g.ha]);
+  t.check('G a cutoff of 40 °C is refused here, with the board’s own ceiling in the sentence: "The cutoff must be between 20 and 37 °C."', g.refused.hint === 'The cutoff must be between 20 and 37 °C.' && g.refused.box === '37', g.refused);
+  t.check('G and so is a setpoint of 36.5 °C: "Setpoint must be 36 °C or lower (1 °C under the cutoff)."', g.sp === 'Setpoint must be 36 °C or lower (1 °C under the cutoff).', g.sp);
+  t.check('G fault 64 is said in words: the board’s own cutoff, and the four things it can mean',
+    g.fault.shown && g.fault.banner === 'Heater turned off by the board’s own cutoff: the block got too hot, the block sensor’s lead is open, the heater current was too high, or the heater supply is faulty.', g.fault);
+  t.check('G fault 128 too: "Heater turned off: the heater isn’t taking the current it was asked to. Check its two leads, and that the adapter is plugged in."',
+    g.heater === 'Heater turned off: the heater isn’t taking the current it was asked to. Check its two leads, and that the adapter is plugged in.', g.heater);
+  t.check('G "the board\'s own cutoff will not reset" becomes "The board’s own cutoff won’t reset. Let the block cool, check the block sensor’s wires and the heater supply, then try again."',
+    g.wont === 'The board’s own cutoff won’t reset. Let the block cool, check the block sensor’s wires and the heater supply, then try again.', g.wont);
+});
+
+// The camera: its picture, a box round the grain, and a number for how strongly the grain's outline shows
+// inside the box, saved with every reading. (The tests' camera is a drawing of a round grain; see page-kit.js.)
+test('watching the grain with a camera', async t => {
+  const p = await t.open({ kit: { granted: true } });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, C = __kit.camera, K = __kit.board.knobs;
+    const frame = async () => { C.draw(); await __kit.settle(150); };                    // a new picture, and time for the video to show it
+    const reading = async () => { await frame(); await __kit.go(2000); return D.latest.cam; };   // measured over two seconds of readings
+    const drag = (x0, y0, x1, y1) => {
+      const b = __kit.$('camStage').getBoundingClientRect(), ev = (type, x, y) => __kit.$('camStage').dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: b.left + x * b.width, clientY: b.top + y * b.height, pointerId: 1 }));
+      ev('pointerdown', x0, y0); ev('pointermove', (x0 + x1) / 2, (y0 + y1) / 2); ev('pointerup', x1, y1);
+    };
+    await __kit.go(3000);
+    out.before = { open: __kit.$('camBox').open, cam: D.latest.cam, asked: C.asked.length, csvHead: D.csvText([]).trim().split(',').pop() };
+    __kit.$('camBox').open = true; await __kit.go(50);
+    out.shut = { btn: __kit.text('camBtn'), stage: __kit.shown('camStage') };
+    __kit.click('camBtn'); await __kit.settle(300); await __kit.go(100);
+    out.started = { btn: __kit.text('camBtn'), stage: __kit.shown('camStage'), asked: C.asked.slice(), note: __kit.text('camNote'), log: __kit.logText().filter(l => /camera/i.test(l)),
+                    picks: Array.from(__kit.$('camPick').options).map(o => o.textContent), roi: Object.assign({}, D.cam.roi) };
+    C.contrast = 0.4; out.mid = await reading();
+    out.now = __kit.text('camNow'); out.csv = D.csvText(D.samples.slice(-1)).split('\n')[1].split(',').pop();
+    C.contrast = 0.8; out.strong = await reading();
+    C.contrast = 0.1; out.faint = await reading();
+    C.contrast = 0; out.none = await reading();
+    // The lamp turned down by half changes the picture, not the number.
+    C.contrast = 0.4; C.lamp = 0.5; out.dim = await reading(); C.lamp = 1;
+    // A box drawn over an empty corner of the picture: nothing to see there.
+    drag(0.02, 0.02, 0.22, 0.22); await __kit.go(50);
+    out.corner = { roi: Object.assign({}, D.cam.roi), kept: JSON.parse(localStorage.getItem('autooptics.cam.v1')).roi, value: await reading() };
+    // A click, or a box too small to measure in, changes nothing.
+    drag(0.5, 0.5, 0.51, 0.51); await __kit.go(50);
+    out.click = Object.assign({}, D.cam.roi);
+    // Back round the grain, and a sweep: the oil warms through the match at 25.00 °C, and the grain's outline fades and returns.
+    drag(0.25, 0.2, 0.75, 0.8); await __kit.go(50);
+    for (let i = 0; i <= 40; i++) { const oil = 24.0 + 0.05 * i; K.fixOil = oil; C.contrast = 0.6 * Math.abs(oil - 25.0); await frame(); await __kit.go(1000); }
+    const rows = D.samples.slice(-38).filter(r => r.cam !== null);
+    const low = rows.reduce((a, b) => b.cam < a.cam ? b : a);
+    out.sweep = { n: rows.length, lowAt: low.oil, low: low.cam, first: rows[0].cam, plot: __kit.shown('camPlotWrap'), dots: __kit.$('camPlot').querySelectorAll('circle').length };
+    const track = C.stream.getVideoTracks()[0];
+    __kit.click('camBtn'); await __kit.go(2500);
+    out.stopped = { btn: __kit.text('camBtn'), stage: __kit.shown('camStage'), cam: D.latest.cam, track: track.readyState, now: __kit.text('camNow') };
+    // Not allowed, and no camera at all.
+    C.deny = 'NotAllowedError'; __kit.click('camBtn'); await __kit.settle(50); await __kit.go(50);
+    out.denied = { note: __kit.text('camNote'), btn: __kit.text('camBtn') };
+    C.deny = 'NotFoundError'; __kit.click('camBtn'); await __kit.settle(50); await __kit.go(50);
+    out.missing = __kit.text('camNote');
+    return out;
+  });
+  t.check('V nothing asks for a camera until it is started, and readings then carry no outline figure (the file’s last column is camera_outline, empty)',
+    !s.before.open && s.before.cam === null && s.before.asked === 0 && s.before.csvHead === 'camera_outline' && s.shut.btn === 'Start camera' && !s.shut.stage, [s.before, s.shut]);
+  t.check('V Start camera asks the browser for video only, shows the picture and lists the cameras by name',
+    s.started.btn === 'Stop camera' && s.started.stage && s.started.asked.length === 1 && s.started.asked[0].video === true && s.started.asked[0].audio === false
+    && s.started.picks.join('|') === 'the default one|Microscope camera|Laptop camera' && s.started.log.includes('Camera started'), s.started);
+  t.check('V it says what to do: "Drag a box round the grain on the picture. …"', /^Drag a box round the grain on the picture\./.test(s.started.note), s.started.note);
+  t.check('V each reading then carries a number for the outline, shown as "Outline 0.0xx" and written to the file', typeof s.mid === 'number' && s.mid > 0.01 && /^Outline 0\.\d{3}$/.test(s.now) && Math.abs(+s.csv - s.mid) < 1e-9, [s.mid, s.now, s.csv]);
+  t.check('V a stronger outline gives a larger number, a fainter one a smaller, and none at all gives zero', s.strong > 1.5 * s.mid && s.faint < 0.5 * s.mid && s.faint > 0 && s.none < 0.002, [s.none, s.faint, s.mid, s.strong]);
+  t.check('V turning the lamp down by half leaves it where it was (within a tenth): it is a contrast, not a brightness', Math.abs(s.dim - s.mid) < 0.1 * s.mid, [s.mid, s.dim]);
+  t.check('V a box dragged over an empty corner is taken up, remembered, and measures nothing there',
+    Math.abs(s.corner.roi.x - 0.02) < 0.01 && Math.abs(s.corner.roi.w - 0.2) < 0.01 && Math.abs(s.corner.kept.x - s.corner.roi.x) < 1e-9 && s.corner.value < 0.002, s.corner);
+  t.check('V a click on the picture, with no box to speak of, changes nothing', Math.abs(s.click.x - s.corner.roi.x) < 1e-9 && Math.abs(s.click.w - s.corner.roi.w) < 1e-9, s.click);
+  t.check('V taken through the match, the outline bottoms out at the match: lowest at 25.00 °C to within 0.06 °C, a small fraction of where the sweep began',
+    s.sweep.n >= 30 && Math.abs(s.sweep.lowAt - 25.0) <= 0.06 && s.sweep.low < 0.15 * s.sweep.first, s.sweep);
+  t.check('V and the little plot of outline against oil temperature is drawn, a dot a reading', s.sweep.plot && s.sweep.dots >= 30, s.sweep);
+  t.check('V Stop camera lets the camera go, and readings stop carrying a figure', s.stopped.btn === 'Start camera' && !s.stopped.stage && s.stopped.cam === null && s.stopped.track === 'ended' && s.stopped.now === '', s.stopped);
+  t.check('V refused by the browser: "The browser wasn’t allowed to use the camera. Allow it for this page, then try again."',
+    s.denied.note === 'The browser wasn’t allowed to use the camera. Allow it for this page, then try again.' && s.denied.btn === 'Start camera', s.denied);
+  t.check('V no camera plugged in: "No camera was found. Check that the microscope’s camera is plugged in and shows up as a webcam."', s.missing === 'No camera was found. Check that the microscope’s camera is plugged in and shows up as a webcam.', s.missing);
+
+  // The box and the camera chosen are remembered for next time.
+  await p.load();
+  const again = await p.fn(async () => { await __kit.go(1000); return { roi: AUTOOPTICS.dev.cam.roi, running: !!AUTOOPTICS.dev.cam.stream }; });
+  t.check('V after a restart the box is where it was left, and the camera waits to be started', Math.abs(again.roi.x - 0.25) < 0.01 && Math.abs(again.roi.h - 0.6) < 0.01 && !again.running, again);
 });

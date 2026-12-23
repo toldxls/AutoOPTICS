@@ -63,11 +63,11 @@ firmware/flash.sh
 To flash the ready-made firmware instead, download the `.bin` from the newest
 release named **Firmware** on the
 [releases page](https://github.com/toldxls/AutoOPTICS/releases?q=Firmware&expanded=true).
-Its name carries its version, here 0.3.2, and only `dfu-util` is needed:
+Its name carries its version, here 0.4.0, and only `dfu-util` is needed:
 
 ```bash
 brew install dfu-util
-firmware/flash.sh --bin ~/Downloads/autooptics-firmware-0.3.2.bin
+firmware/flash.sh --bin ~/Downloads/autooptics-firmware-0.4.0.bin
 ```
 
 Either way the script finds the board by its USB ID, writes the firmware,
@@ -85,7 +85,7 @@ If you'd rather not use the script, the same thing is one command on any system
 that has `dfu-util`, with the board in its bootloader (B0 jumper, RESET):
 
 ```bash
-dfu-util -a 0 --dfuse-address 0x08000000:leave -D autooptics-firmware-0.3.2.bin
+dfu-util -a 0 --dfuse-address 0x08000000:leave -D autooptics-firmware-0.4.0.bin
 ```
 
 `flash.sh` also has code for Linux (`/dev/ttyACM*`), but that hasn't been

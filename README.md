@@ -50,7 +50,7 @@ anything here.
 | | |
 |---|---|
 | Sensing, USB, fault interlocks | Working on hardware (firmware 0.2.4) |
-| Firmware 0.3.2 (this version) | Passes its simulated tests. **Not yet run on the real board**, which is still on 0.2.4 |
+| Firmware 0.4.0 (this version) | Passes its simulated tests. **Not yet run on a real board**: the first one is still on 0.2.4 |
 | Both temperature sensors | Reading on hardware. A0 is the block, A1 the oil |
 | Screen on macOS (Chrome) | Working with the real board |
 | Screen on Windows | Has been run on a Windows PC. The launcher is run on a Windows machine by the automated tests, with Edge, from folders with awkward names and from the real download |

@@ -23,7 +23,7 @@ change that file first.
 Sent once a second.
 
 ```
-{"t":12.000,"oil":24.1234,"blk":24.2345,"ro":10380.1,"rb":10331.2,"sp":25.000,"duty":0.1720,"mode":"pi","fault":0,"live":0,"trip":0}
+{"t":12.000,"oil":24.1234,"blk":24.2345,"ro":10380.1,"rb":10331.2,"sp":25.000,"duty":0.1720,"mode":"pi","fault":0,"live":0,"trip":0,"i":0.3211,"v":0.449}
 ```
 
 | Field | Meaning |
@@ -39,6 +39,8 @@ Sent once a second.
 | `fault` | fault bits: `live` and `trip` together |
 | `live` | fault bits present now |
 | `trip` | fault bits that latched because they turned the heater off |
+| `i` | heater current while the heater is on, A; `null` if the board has no current monitor, or the heater was not on long enough in that second to read it (firmware 0.4.0) |
+| `v` | voltage across the heater and its leads, V (carrier rev G), or from the heater's + side to ground (earlier carriers); `null` whenever `i` is |
 
 ### Fault bits
 
@@ -50,6 +52,8 @@ Sent once a second.
 | 8 | the ADC is not answering |
 | 16 | the host stopped talking while the heater was enabled |
 | 32 | the block is not responding to heat (trip only, never live) |
+| 64 | carrier rev G: the board's own cutoff latch turned the heater supply off (trip only, never live) |
+| 128 | carrier rev G: the heater is not taking the current it was asked to: none, too much, or no voltage across it (trip only, never live) |
 
 ### Configuration
 
@@ -63,11 +67,14 @@ Sent once a second.
 | `ki` | integral gain, duty/°C·s | 0.016 |
 | `maxduty` | power limit, 0 to 1 | 1 |
 | `tmax` | over-temperature cutoff, °C | 40 |
-| `hardmax` | the highest cutoff the firmware allows, °C | 60 |
+| `hardmax` | the highest cutoff the firmware allows, °C (37 on carrier rev G, whose own cutoff acts just above that) | 60 |
 | `link` | host-link timeout, s | 10 |
 | `swap` | 0 = A0 block, A1 oil; 1 = reversed | 0 |
 | `sense` | 1 = sensors read against A3, the carrier's sense wire | 0 |
 | `wdt` | 1 if the board last restarted because its watchdog fired; `clear` resets it |  |
+| `drive` | how the heater is driven: `sw`, switched on and off within each second, or `dc`, a steady current (carrier rev G) |  |
+| `ifull` | heater current at full power, A, where the board sets it (`dc`); 0 where the supply does |  |
+| `mon` | 1 if the board has a heater current monitor |  |
 
 ### Messages
 
@@ -101,6 +108,11 @@ Sent once a second.
 | `sense wire lost: A3 is no longer tied to the sensor ground, so the sensors are read against the board ground again` | the wire fails its test while in use |
 | `entering bootloader` | `dfu` was accepted |
 | `loop held up; measurement repeated` | a measurement cycle was interrupted |
+| `refused: the board's own cutoff will not reset` | `mode pi` or `mode man` on carrier rev G while something holds its cutoff latch tripped (firmware only) |
+| `the board's own cutoff turned the heater off: the block got too hot, the block sensor's lead is open, the heater current was too high, or the heater supply is faulty` | carrier rev G's latch tripped while the heater was on; fault bit 64 latches (firmware only) |
+| `no heater current: check the heater's leads, and that the adapter is plugged in` | carrier rev G: under a quarter of the current asked for, three seconds running; fault bit 128 latches (firmware only) |
+| `more heater current than was asked for: the board's current regulator is not in control` | carrier rev G: clearly more current than asked for, three seconds running; fault bit 128 latches (firmware only) |
+| `the heater reads as a short circuit: check its leads` | carrier rev G: under 0.5 Ω across the heater, three seconds running; fault bit 128 latches (firmware only) |
 
 ### The wiring check
 

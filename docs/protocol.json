@@ -22,7 +22,7 @@
 
   "telemetry": {
     "about": "Sent once a second.",
-    "example": "{\"t\":12.000,\"oil\":24.1234,\"blk\":24.2345,\"ro\":10380.1,\"rb\":10331.2,\"sp\":25.000,\"duty\":0.1720,\"mode\":\"pi\",\"fault\":0,\"live\":0,\"trip\":0}",
+    "example": "{\"t\":12.000,\"oil\":24.1234,\"blk\":24.2345,\"ro\":10380.1,\"rb\":10331.2,\"sp\":25.000,\"duty\":0.1720,\"mode\":\"pi\",\"fault\":0,\"live\":0,\"trip\":0,\"i\":0.3211,\"v\":0.449}",
     "fields": [
       { "name": "t",     "is": "seconds since the board started" },
       { "name": "oil",   "is": "oil temperature, °C; `null` while that sensor is faulted" },
@@ -34,7 +34,9 @@
       { "name": "mode",  "is": "`off`, `pi` (holding the setpoint) or `man` (fixed power)" },
       { "name": "fault", "is": "fault bits: `live` and `trip` together" },
       { "name": "live",  "is": "fault bits present now" },
-      { "name": "trip",  "is": "fault bits that latched because they turned the heater off" }
+      { "name": "trip",  "is": "fault bits that latched because they turned the heater off" },
+      { "name": "i",     "is": "heater current while the heater is on, A; `null` if the board has no current monitor, or the heater was not on long enough in that second to read it (firmware 0.4.0)" },
+      { "name": "v",     "is": "voltage across the heater and its leads, V (carrier rev G), or from the heater's + side to ground (earlier carriers); `null` whenever `i` is" }
     ]
   },
 
@@ -44,7 +46,9 @@
     { "bit": 4,  "is": "either sensor above the cutoff" },
     { "bit": 8,  "is": "the ADC is not answering" },
     { "bit": 16, "is": "the host stopped talking while the heater was enabled" },
-    { "bit": 32, "is": "the block is not responding to heat (trip only, never live)" }
+    { "bit": 32, "is": "the block is not responding to heat (trip only, never live)" },
+    { "bit": 64, "is": "carrier rev G: the board's own cutoff latch turned the heater supply off (trip only, never live)" },
+    { "bit": 128, "is": "carrier rev G: the heater is not taking the current it was asked to: none, too much, or no voltage across it (trip only, never live)" }
   ],
 
   "config": {
@@ -56,11 +60,14 @@
       { "name": "ki",      "is": "integral gain, duty/°C·s" },
       { "name": "maxduty", "is": "power limit, 0 to 1" },
       { "name": "tmax",    "is": "over-temperature cutoff, °C" },
-      { "name": "hardmax", "is": "the highest cutoff the firmware allows, °C" },
+      { "name": "hardmax", "is": "the highest cutoff the firmware allows, °C (37 on carrier rev G, whose own cutoff acts just above that)" },
       { "name": "link",    "is": "host-link timeout, s" },
       { "name": "swap",    "is": "0 = A0 block, A1 oil; 1 = reversed" },
       { "name": "sense",   "is": "1 = sensors read against A3, the carrier's sense wire" },
-      { "name": "wdt",     "is": "1 if the board last restarted because its watchdog fired; `clear` resets it" }
+      { "name": "wdt",     "is": "1 if the board last restarted because its watchdog fired; `clear` resets it" },
+      { "name": "drive",   "is": "how the heater is driven: `sw`, switched on and off within each second, or `dc`, a steady current (carrier rev G)" },
+      { "name": "ifull",   "is": "heater current at full power, A, where the board sets it (`dc`); 0 where the supply does" },
+      { "name": "mon",     "is": "1 if the board has a heater current monitor" }
     ]
   },
 
@@ -76,7 +83,12 @@
       { "says": "refused: could not test the sense wire", "when": "`sense 1` and the ADC did not answer" },
       { "says": "sense wire lost: A3 is no longer tied to the sensor ground, so the sensors are read against the board ground again", "when": "the wire fails its test while in use" },
       { "says": "entering bootloader", "when": "`dfu` was accepted" },
-      { "says": "loop held up; measurement repeated", "when": "a measurement cycle was interrupted" }
+      { "says": "loop held up; measurement repeated", "when": "a measurement cycle was interrupted" },
+      { "says": "refused: the board's own cutoff will not reset", "when": "`mode pi` or `mode man` on carrier rev G while something holds its cutoff latch tripped (firmware only)" },
+      { "says": "the board's own cutoff turned the heater off: the block got too hot, the block sensor's lead is open, the heater current was too high, or the heater supply is faulty", "when": "carrier rev G's latch tripped while the heater was on; fault bit 64 latches (firmware only)" },
+      { "says": "no heater current: check the heater's leads, and that the adapter is plugged in", "when": "carrier rev G: under a quarter of the current asked for, three seconds running; fault bit 128 latches (firmware only)" },
+      { "says": "more heater current than was asked for: the board's current regulator is not in control", "when": "carrier rev G: clearly more current than asked for, three seconds running; fault bit 128 latches (firmware only)" },
+      { "says": "the heater reads as a short circuit: check its leads", "when": "carrier rev G: under 0.5 Ω across the heater, three seconds running; fault bit 128 latches (firmware only)" }
     ]
   },
 

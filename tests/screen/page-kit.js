@@ -71,7 +71,10 @@
     cfg() {
       const s = this.s;
       this.emit({ cfg: 1, fw: '0.9.9-test', sp: s.sp, kp: s.kp, ki: s.ki, maxduty: s.maxduty, tmax: s.tmax, hardmax: s.hardmax,
-                  link: s.link, swap: s.swap, ...(this.knobs.oldFirmware ? {} : { sense: s.sense }), wdt: this.knobs.wdt ? 1 : 0 });
+                  link: s.link, swap: s.swap, ...(this.knobs.oldFirmware ? {} : { sense: s.sense }), wdt: this.knobs.wdt ? 1 : 0,
+                  // How the heater is driven and measured. A test can make this a carrier with a current monitor
+                  // (knobs.monitor = { amps, volts }) or carrier rev G (knobs.drive = 'dc', knobs.ifull).
+                  ...(this.knobs.oldFirmware ? {} : { drive: this.knobs.drive || 'sw', ifull: this.knobs.ifull || 0, mon: this.knobs.monitor ? 1 : 0 }) });
     },
     off() { const s = this.s; s.mode = 'off'; s.duty = 0; s.man = 0; s.integ = 0; },
     receive(text) {
@@ -161,7 +164,17 @@
       if (this.knobs.silent) return;
       const ohm = T => T === null ? null : +(10000 * Math.exp(3435 * (1 / (T + 273.15) - 1 / 298.15))).toFixed(1);
       this.emit({ t: s.t, oil, blk, ro: ohm(oil), rb: ohm(blk), sp: s.sp, duty: +s.duty.toFixed(4), mode: s.mode,
-                  fault: s.live | s.trip, live: s.live, trip: s.trip });
+                  fault: s.live | s.trip, live: s.live, trip: s.trip,
+                  ...(this.knobs.oldFirmware ? {} : this.heaterReading()) });
+    },
+    // What a current monitor would report: nothing without one; on a switched board the supply's current
+    // and voltage while the heater is on (if it is on for long enough in the second to read); on a
+    // steady-current board the current that power asks for and the voltage it puts across the heater.
+    heaterReading() {
+      const m = this.knobs.monitor, s = this.s;
+      if (!m || s.mode === 'off') return { i: null, v: null };
+      if (this.knobs.drive === 'dc') { const i = (this.knobs.ifull || 0.78) * Math.sqrt(s.duty); return { i: +i.toFixed(4), v: +(i * (m.ohms || 1.4)).toFixed(3) }; }
+      return s.duty >= 0.09 ? { i: m.amps, v: m.volts } : { i: null, v: null };
     },
     restart() { const keep = this.s; this.reset(); this.s.t = 0; this.s.lastCmd = 0; this.s.tb = keep.tb; this.s.to = keep.to; },
   };
@@ -226,6 +239,32 @@
   if (!opt.noSerial) Object.defineProperty(navigator, 'serial', { value: serial, configurable: true });
   const fire = (type, p) => { for (const fn of listeners[type].slice()) fn({ type, target: p }); };
 
+  // ---- a pretend camera -------------------------------------------------------------
+  // What a microscope camera might show: a grey field with a round grain in the middle, whose
+  // outline shows more or less strongly (camera.contrast, 0 = invisible) under a lamp that can be
+  // turned up and down (camera.lamp). A test changes those and calls camera.draw().
+  const camera = {
+    contrast: 0.4, lamp: 1, deny: null, asked: [], stream: null,
+    devices: [{ kind: 'videoinput', deviceId: 'scope', label: 'Microscope camera' }, { kind: 'videoinput', deviceId: 'lid', label: 'Laptop camera' }, { kind: 'audioinput', deviceId: 'mic', label: 'Microphone' }],
+    canvas: document.createElement('canvas'),
+    draw() {
+      const c = this.canvas, g = c.getContext('2d'), shade = v => { const k = Math.round(Math.max(0, Math.min(255, v * this.lamp))); return `rgb(${k},${k},${k})`; };
+      g.fillStyle = shade(120); g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = shade(120 * (1 + this.contrast)); g.beginPath(); g.arc(c.width / 2, c.height / 2, 60, 0, 2 * Math.PI); g.fill();
+    },
+  };
+  camera.canvas.width = 320; camera.canvas.height = 240;
+  if (navigator.mediaDevices) {
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      camera.asked.push(constraints);
+      if (camera.deny) throw new DOMException('refused by the test', camera.deny);
+      camera.draw();
+      camera.stream = camera.canvas.captureStream();
+      return camera.stream;
+    };
+    navigator.mediaDevices.enumerateDevices = async () => camera.devices.slice();
+  }
+
   // ---- saving files ---------------------------------------------------------------
   const downloads = [];
   try { delete window.showSaveFilePicker; } catch (e) { /* not there */ }
@@ -239,7 +278,7 @@
 
   const $ = id => document.getElementById(id);
   window.__kit = {
-    opt, board, port, otherPort, serial, downloads, timerErrors, go, settle, hop, real, $,
+    opt, board, port, otherPort, serial, downloads, timerErrors, go, settle, hop, real, $, camera,
     now: () => now,
     setDateOffset(ms) { dateOffset = ms; localStorage.setItem('__kit.dateOffset', String(ms)); },
     text: id => { const e = $(id); return e ? e.textContent : null; },
