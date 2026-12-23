@@ -10,7 +10,7 @@
 // against UPDATE_PUBLIC_KEY, and it is checked every time, not only when it was
 // fetched: browser storage can be written by anything else that shares it.
 (function () {
-  var BUILT_IN = '0.9.2';
+  var BUILT_IN = '0.9.3';
   // Public half of the key that signs releases (tools/sign-update.mjs).
   var UPDATE_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtosP7FITCL5ylj2DUfNqAj7oVaOmShHHj0Onic+b8H3lzjXhcbKOeiK+eOkzYhuTUWxkT7cTCCJdG0zq0BvZcA==';
   // Web addresses (host names) this page may be served from and still be
@@ -547,7 +547,7 @@
           <div class="field" id="senseRow" hidden><label for="sense">Sensors read against</label>
             <select id="sense" disabled><option value="0">the board’s ground</option><option value="1">their own sense wire</option></select></div>
           <div class="field"><button id="diagBtn" disabled>Check sensor wiring</button></div>
-          <div class="muted small" style="margin-top:10px">These are remembered here and sent again each time the board connects. The cutoff turns the heater off if either sensor goes above it. If this screen stops talking for longer than the link timeout, the board turns the heater off.</div>
+          <div class="muted small" style="margin-top:10px">These are remembered here and sent again each time the board connects, all but the link timeout, which goes back to 10 s whenever the board restarts. The cutoff turns the heater off if either sensor goes above it. If this screen stops talking for longer than the link timeout, the board turns the heater off.</div>
         </details>
       </section>
 
@@ -657,6 +657,7 @@ if (prefs.update !== 'auto') prefs.update = 'notify';
 // wire, so the setting is left out of the screen for now. Change this to true
 // when a carrier is in use; everything else is already in place.
 const SENSE_WIRE = false;
+const LINK_MIN_S = 3, LINK_MAX_S = 3600, LINK_USUAL_S = 10;     // the board's link timeout: its limits, and what it starts at
 const SAVED_KEYS = ['kp', 'ki', 'maxduty', 'tmax', 'swap'].concat(SENSE_WIRE ? ['sense'] : []);
 const NEED_BOARD = 'Connect to the board first.';
 
@@ -675,6 +676,8 @@ let hoverIdx = null;
 let recStart = null;         // index into samples while recording
 let quiet = false;           // true while the simulator is stepped in bulk: skip redrawing
 let unplugged = false;       // the board was pulled out while connected
+let lastLinkS = null;        // the link timeout of the board that was last connected, in seconds
+let linkMended = false, linkWarned = false;      // a board found with its link timeout off: put back once, complained about once
 let manualOff = false;       // the person chose Disconnect, so do not reconnect by itself
 let opening = false;
 let chosenMode = 'pi';       // what "on" means: hold the setpoint, or manual power
@@ -787,13 +790,31 @@ function plainRefusal(text) {
   if (/turn the heater off/.test(text)) return 'Turn the heater off first, then try again.';
   if (/no measurement yet/.test(text)) return 'There’s no temperature reading yet. Try again in a moment.';
   if (/needs a number/.test(text)) return 'That setting has to be a number.';
-  if (/maxduty/.test(text)) return 'Max power must be between 0 and 100 %.';
+  if (/maxduty/.test(text)) return tuningLimit('maxduty')[2];
   if (/duty/.test(text)) return 'Manual power must be between 0 and 100 %.';
-  if (/cutoff/.test(text)) return `The cutoff must be between 20 and ${cfg ? cfg.hardmax : 60} °C.`;
-  if (/link timeout/.test(text)) return 'The link timeout must be between 3 and 3600 s.';
-  if (/\bkp\b/.test(text)) return 'Kp must be between 0 and 100.';
-  if (/\bki\b/.test(text)) return 'Ki must be between 0 and 10.';
+  if (/cutoff/.test(text)) return tuningLimit('tmax')[2];
+  if (/link timeout/.test(text)) return tuningLimit('link')[2];
+  if (/\bkp\b/.test(text)) return tuningLimit('kp')[2];
+  if (/\bki\b/.test(text)) return tuningLimit('ki')[2];
   return `The board refused that (${text.replace(/^refused:\s*/, '')}).`;
+}
+// What the board accepts for each of the settings under Tuning and limits (in the board's own units),
+// and how to say so. The screen checks a typed value against these before sending it, and does not
+// leave it to the board: firmware before 0.3.0 took a link timeout of 0 to mean "never", which left
+// the heater on with nobody listening.
+function tuningLimit(cmd) {
+  const top = cfg ? cfg.hardmax : 60;
+  return { kp: [0, 100, 'Kp must be between 0 and 100.'],
+           ki: [0, 10, 'Ki must be between 0 and 10.'],
+           maxduty: [0, 1, 'Max power must be between 0 and 100 %.'],
+           tmax: [20, top, `The cutoff must be between 20 and ${top} °C.`],
+           link: [LINK_MIN_S, LINK_MAX_S, `The link timeout must be between ${LINK_MIN_S} and ${LINK_MAX_S} s.`] }[cmd] || null;
+}
+// The sentence about the board turning its own heater off when it stops hearing from the screen,
+// with the board's own figure in it. `s` is its link timeout in seconds, or null if it never said.
+function heaterOffWithin(s, before, after) {
+  if (s !== null && s < LINK_MIN_S) return 'That board’s link timeout was switched off, so nothing turns its heater off for you. Check it yourself.';
+  return `${before} ${s === null ? LINK_USUAL_S : s} ${after}.`;
 }
 function setpointLimitText() {
   return cfg ? `Setpoint must be ${+(cfg.tmax - 1).toFixed(2)} °C or lower (1 °C under the cutoff).`
@@ -871,6 +892,20 @@ function onConfig(c) {
   }
   cfg = c;
   if (first) log(`Firmware ${c.fw} connected`);
+  // Firmware before 0.3.0 could be left with its link timeout switched off (0), and then nothing
+  // turns the heater off if this screen goes away. Nothing here asks for that, so a board found
+  // that way is put back to the usual ten seconds. Once a connection: if it won't take it, say so.
+  if (!link.sim && c.link < LINK_MIN_S) {
+    if (!linkMended) {
+      linkMended = true;
+      send(`link ${LINK_USUAL_S}`);
+      log(`The board’s link timeout was switched off. It has been set back to ${LINK_USUAL_S} s.`);
+    } else if (!linkWarned) {
+      linkWarned = true;
+      const text = 'This board’s link timeout is switched off and it didn’t take a new one, so its heater stays on if this screen stops. Restart the board to put it right.';
+      log(text); flashHint(text);
+    }
+  }
   if (!cfgSynced) {
     cfgSynced = true;
     if (!link.sim) restoreTuning(c);
@@ -1188,7 +1223,7 @@ function setConnected(newLink) {
   if (link) { const old = link; link = null; try { old.close(); } catch (e) { /* already closed */ } }
   if (newLink.sim || samplesFrom === 'sim') clearData();     // pretend readings and real ones are never mixed
   link = newLink;
-  cfg = null; cfgSynced = false; latest = null; integSeen = null;
+  cfg = null; cfgSynced = false; latest = null; integSeen = null; linkMended = false; linkWarned = false;
   loadOilHold();
   if (newLink.sim) { holdWhat = 'blk'; Object.assign(oilHold, { target: null, aimedFor: null, aimSp: null }); }      // the simulator starts from scratch each time
   heaterPending = null; modePending = null; spPending = null; holding = false; tripTemp = null;
@@ -1201,6 +1236,7 @@ function setConnected(newLink) {
 
 function setDisconnected(why, wasUnplugged) {
   if (!link) return;
+  lastLinkS = cfg ? +cfg.link : null;              // for the "unplugged" notice, which outlives cfg
   link = null; latest = null; cfg = null;
   heaterPending = null; modePending = null; spPending = null;
   unplugged = !!wasUnplugged;
@@ -1485,13 +1521,21 @@ function renderSetpoint(force) {
   else if (holdingOil() && input.value !== '') input.value = '';
   if (force) spTyping = false;
 }
+// What is wrong with `v` as a setpoint, in words, or '' if it will do. Block and oil have the same
+// limits: 0 °C up to 1 °C under the cutoff (under the highest cutoff there is, if no board has said).
+const spRound = v => Math.round(v * 100) / 100;                 // the field shows two decimals; send what it shows
+function setpointProblem(v) {
+  if (!isFinite(v)) return 'That isn’t a temperature.';
+  v = spRound(v);
+  return v < 0 ? 'Setpoint must be 0 °C or higher.' : v > (cfg ? cfg.tmax : 60) - 1 ? setpointLimitText() : '';
+}
 function commitSetpoint(v) {
   if (!isFinite(v)) { renderSetpoint(true); return false; }
-  v = Math.round(v * 100) / 100;                 // the field shows two decimals; send what it shows
+  v = spRound(v);
   if (holdingOil()) {
-    if (v < 0 || (cfg && v > cfg.tmax - 1)) {
+    if (setpointProblem(v)) {
       renderSetpoint(true);
-      flashHint(v < 0 ? 'Setpoint must be 0 °C or higher.' : setpointLimitText());
+      flashHint(setpointProblem(v));
       return false;
     }
     if (v === oilHold.target && performance.now() - oilHold.setMs < 300) { renderSetpoint(true); return true; }     // Enter then blur
@@ -1505,10 +1549,10 @@ function commitSetpoint(v) {
     return true;
   }
   if (spPending && spPending.v === v && performance.now() - spPending.at < 300) return true;   // Enter then blur
-  if (v < 0 || (cfg && v > cfg.tmax - 1)) {
+  if (setpointProblem(v)) {
     spPending = null;
     renderSetpoint(true);
-    flashHint(v < 0 ? 'Setpoint must be 0 °C or higher.' : setpointLimitText());
+    flashHint(setpointProblem(v));
     return false;
   }
   if (!send(`sp ${v.toFixed(3)}`)) return false;
@@ -1613,8 +1657,13 @@ $('holdSeg').onclick = e => {
 $('nTargetUse').onclick = () => {
   const o = oilSettings();
   if (o.nTarget === null || !oilKnown(o) || !o.dndt) return;
+  // Check the temperature before anything changes. (The first version switched to holding the oil
+  // and only then found the temperature was out of range: the switch stood, and the heater went
+  // after whatever oil setpoint had been left from the last time.)
+  const want = o.tRef + (o.nTarget - o.nRef) / o.dndt, wrong = setpointProblem(want);
+  if (wrong) { flashHint(wrong); return; }
   if (!holdingOil()) setHoldWhat('oil');
-  if (commitSetpoint(o.tRef + (o.nTarget - o.nRef) / o.dndt)) flashHint(`The oil setpoint is now ${oilHold.target.toFixed(2)} °C, where its index is ${o.nTarget}.`);
+  if (commitSetpoint(want)) flashHint(`The oil setpoint is now ${oilHold.target.toFixed(2)} °C, where its index is ${o.nTarget}.`);
 };
 $('spInput').addEventListener('input', () => { spTyping = true; });
 $('spInput').addEventListener('change', () => commitSetpoint(parseFloat($('spInput').value)));
@@ -1632,8 +1681,10 @@ $('dutyRange').onchange = e => {
 };
 for (const el of document.querySelectorAll('input[data-cmd]')) {
   el.onchange = () => {
-    const v = parseFloat(el.value);
-    const sent = isFinite(v) && send(`${el.dataset.cmd} ${v / (+el.dataset.scale || 1)}`);
+    const v = parseFloat(el.value) / (+el.dataset.scale || 1), limit = tuningLimit(el.dataset.cmd);
+    const outside = isFinite(v) && limit && (v < limit[0] || v > limit[1]);
+    if (outside) flashHint(limit[2]);
+    const sent = isFinite(v) && !outside && send(`${el.dataset.cmd} ${v}`);
     el.blur();
     if (!sent) showConfig();                  // nothing went out: put the board's value back
   };
@@ -1781,11 +1832,17 @@ function sigma(key) {
 // from reading-to-reading differences was tried first; on real captures it came
 // out about ten times too small, because the scatter is mostly slow wander.)
 // Calibration error of the sensor is not part of it.
-function measErr(key) {
+function measErr(key) { const line = lastMinute(key); return line ? line.sd : null; }
+// The straight line through the last minute of readings (60 of them, 20 at the least): how far
+// the readings scatter about it (sd), and where it puts the latest reading (now), which is that
+// reading with most of the noise of a single one taken out and no lag added.
+function lastMinute(key) {
   const xs = [], ys = [];
   const last = samples[samples.length - 1];
+  if (!last) return null;
   for (let i = samples.length - 1; i >= Math.max(0, samples.length - 60) && samples[i].seg === last.seg; i--) {
-    if (samples[i][key] !== null) { xs.push(samples[i].x); ys.push(samples[i][key]); }
+    const v = samples[i][key];
+    if (v !== null && v !== undefined) { xs.push(samples[i].x); ys.push(v); }
   }
   const n = xs.length;
   if (n < 20) return null;
@@ -1797,7 +1854,7 @@ function measErr(key) {
   const slope = sxx > 0 ? sxy / sxx : 0;
   let ss = 0;
   for (let i = 0; i < n; i++) ss += (ys[i] - my - slope * (xs[i] - mx)) ** 2;
-  return Math.sqrt(ss / (n - 2));
+  return { sd: Math.sqrt(ss / (n - 2)), now: my + slope * (last.x - mx), n };
 }
 // Is it warming or cooling, and how fast? From the last 30 readings, or `count` of them.
 function trend(key, count) {
@@ -1849,26 +1906,40 @@ function withErr(v, err, decimals) {
 // Kept in this browser, like the oil's numbers.
 const CAL_KEY = 'autooptics.cal.v1';
 const GALLIUM_C = 29.7646;
-let cal = { oil: 0, at: null, how: null };
+const CAL_ONE_READING_C = Math.hypot(0.03, 0.054);       // one oil reading on the stage scatters 0.054 °C about its mean (the 19 December hold)
+let cal = { oil: 0, at: null, how: null, pt: null };
 {
   const saved = readJson(CAL_KEY);
-  if (saved && typeof saved.oil === 'number' && isFinite(saved.oil)) cal = { oil: saved.oil, at: saved.at || null, how: saved.how || null };
+  if (saved && typeof saved.oil === 'number' && isFinite(saved.oil)) {
+    // pt: how well the fixed point was caught, in °C. Gallium calibrations made before 0.9.3 took a
+    // single reading and kept no figure for it: they get what a single oil reading scatters by.
+    const pt = typeof saved.pt === 'number' && saved.pt > 0 && saved.pt < 1 ? saved.pt : saved.how === 'gallium' ? CAL_ONE_READING_C : null;
+    cal = { oil: saved.oil, at: saved.at || null, how: saved.how || null, pt };
+  }
 }
 const onStage = () => !!link && !link.sim;
 // How far a reading may still be from the truth. Uncorrected, a 1 % NTC at
 // room temperature is 0.01 x T^2 / B = 0.26 degC. Corrected at one point, what
-// is left is how well that point was caught (taken as 0.03 degC: the melt is
-// judged by eye on a slowly warming stage) plus the sensor's 1 % slope
+// is left is how well that point was caught plus the sensor's 1 % slope
 // tolerance over the distance from that point. Neither averages away.
+//
+// How well the point was caught has two parts: the melt is judged by eye on a
+// slowly warming stage (taken as 0.03 degC), and the oil reading it was taken
+// from has its own scatter, which is measured at the moment of the click and
+// kept with the correction (cal.pt holds the two combined). The scatter was
+// left out at first, when the correction came from one reading: single oil
+// readings on the stage sit 0.05 degC or more from their own average, so the
+// 0.03 claimed after calibrating was two to six times too small.
 const SENSOR_CAL_C = 0.26, CAL_POINT_C = 0.03, CAL_SLOPE = 0.01;
 function calErrAt(tC) {
   if (!onStage() || !cal.at || tC === null || tC === undefined) return SENSOR_CAL_C;
-  return Math.hypot(CAL_POINT_C, CAL_SLOPE * (tC - GALLIUM_C));
+  return Math.hypot(cal.pt || CAL_POINT_C, CAL_SLOPE * (tC - GALLIUM_C));
 }
-function setCal(offset, how) {
+function setCal(offset, how, pt = CAL_POINT_C) {
   const shift = offset - cal.oil;
-  cal = { oil: offset, at: offset === 0 ? null : new Date().toISOString(), how: offset === 0 ? null : how };
+  cal = { oil: offset, at: offset === 0 ? null : new Date().toISOString(), how: offset === 0 ? null : how, pt: offset === 0 ? null : pt };
   writeJson(CAL_KEY, cal);
+  if (shift) oilHold.good = null;            // the oil's scale has moved: what held the old readings on target says nothing now
   // The oil is being held: its readings have just moved by `shift` with nothing having happened
   // to the oil. Move the block to suit, and start again on "has it arrived", so that the jump
   // in the readings is not taken for the slide being lifted.
@@ -1893,17 +1964,27 @@ function renderCal() {
   setText($('calNote'), !cal.at ? 'No correction yet. The sensor is used as it comes, good to about ±0.26 °C.'
     : (cal.how === 'gallium' ? `Set from gallium on ${when}.` : `Typed in on ${when}.`) + ' It is added to every oil reading from the stage.');
 }
+// The reading the correction is taken from is not the latest one on its own but the last minute's
+// trend read off at this moment (lastMinute): single oil readings scatter too much to hang every
+// later match on one of them, and a plain average would be a quarter of a minute behind on a
+// warming stage. The uncorrected readings are used, so that calibrating a second time works.
+// In the first twenty seconds of a connection there is no trend yet; the melt can't be asked to
+// wait, so the one reading is taken and marked as only as good as one reading is.
 function calibrateOnGallium() {
   if ($('calGaBtn').disabled) return;
-  const raw = latest.oilRaw, off = GALLIUM_C - raw;
-  if (Math.abs(off) > 2) {
-    flashHint(`The oil sensor reads ${raw.toFixed(2)} °C, too far from gallium’s 29.76 °C for this to be the melt, so nothing was changed.`);
+  const line = lastMinute('oilRaw');
+  const raw = line ? line.now : latest.oilRaw, off = GALLIUM_C - raw;
+  // Nowhere near the melt, by the trend or by the reading itself (after a jump the two differ).
+  if (Math.abs(off) > 2 || Math.abs(GALLIUM_C - latest.oilRaw) > 2) {
+    flashHint(`The oil sensor reads ${latest.oilRaw.toFixed(2)} °C, too far from gallium’s 29.76 °C for this to be the melt, so nothing was changed.`);
     return;
   }
-  const tr = trend('oil');
-  setCal(+off.toFixed(4), 'gallium');
-  log(`Calibrated on gallium: the sensor read ${raw.toFixed(3)} °C` + (tr.word === 'steady' || tr.rate === null ? '' : ` while ${tr.word} ${Math.abs(tr.rate).toFixed(2)} °C/min`) + `, correction ${signed(off)} °C`);
-  flashHint(`Oil sensor correction set to ${signed(off)} °C.`);
+  const tr = trend('oil'), pt = line ? Math.hypot(CAL_POINT_C, line.sd) : CAL_ONE_READING_C;
+  setCal(+off.toFixed(4), 'gallium', +pt.toFixed(4));
+  log(`Calibrated on gallium: the sensor read ${raw.toFixed(3)} °C` + (tr.word === 'steady' || tr.rate === null ? '' : ` while ${tr.word} ${Math.abs(tr.rate).toFixed(2)} °C/min`)
+    + `, correction ${signed(off)} °C, good to about ±${pt.toFixed(2)} °C at the melt`
+    + (line ? ` (the readings were scattering ${line.sd.toFixed(3)} °C)` : ' (from a single reading: there was no minute of readings to go by yet)'));
+  flashHint(`Oil sensor correction set to ${signed(off)} °C, good to about ±${pt.toFixed(2)} °C.`);
 }
 
 // ---- oil index ----------------------------------------------------------------
@@ -1992,7 +2073,7 @@ function renderIndex() {
     : n === null ? 'Waiting for an oil temperature.'
     : o.nTol === null ? 'Brackets = uncertainty in the last digit. Type the ± from the bottle to include it.'
     : 'Brackets = uncertainty in the last digit.');
-  let out = '';
+  let out = '', canHold = false;
   if (o.nTarget !== null && oilKnown(o) && o.dndt) {
     const need = o.tRef + (o.nTarget - o.nRef) / o.dndt;
     out = `The oil must be at ${need.toFixed(2)} °C`;
@@ -2003,9 +2084,10 @@ function renderIndex() {
       if (d < -0.5) out += ' This stage can only heat.';
     } else out += '.';
     if (cfg && need > cfg.tmax - 1) out += ` That is above what the ${cfg.tmax} °C cutoff allows.`;
+    canHold = !setpointProblem(need);
   }
   setText($('nTargetOut'), out);
-  $('nTargetUse').hidden = !out || !(o.nTarget !== null && oilKnown(o) && o.dndt) || (cfg && o.tRef + (o.nTarget - o.nRef) / o.dndt > cfg.tmax - 1);
+  $('nTargetUse').hidden = !canHold;
 }
 {
   const saved = readJson(OIL_KEY);
@@ -2337,8 +2419,9 @@ const OILHOLD_KEY = 'autooptics.oilhold.v1', OIL_GAIN_FIRST = 0.68, OIL_LAG_S = 
 // target: what the oil is to be held at.  aimedFor: the target the block was last sent for.
 // aimSp, budget: where the trims are counted from, and how far they may go.  from: block and oil when
 // the block was sent, to see whether the oil follows.  arrived: the oil has been on target since.
+// good: the last block setpoint seen holding the oil on a target with nothing left to trim, and when.
 const oilHold = { target: null, aimedFor: null, aimSp: null, budget: 0, from: null, arrived: false, settled: false,
-                  movedQ: -Infinity, onQ: null, capped: false, tripped: '', lastTrip: null, setMs: -Infinity };
+                  movedQ: -Infinity, onQ: null, capped: false, tripped: '', lastTrip: null, setMs: -Infinity, good: null };
 let stageOilGain = null;
 // What the setpoint is for: 'blk' or 'oil'. The simulator has its own choice and its own oil target,
 // kept nowhere, so that playing with it cannot leave the real stage set to hold the oil at 30 °C.
@@ -2352,11 +2435,16 @@ function loadOilHold() {
   oilHold.aimSp = oilHold.aimedFor !== null && ok(kept.aimSp) ? kept.aimSp : null;
   oilHold.budget = oilHold.aimSp !== null && ok(kept.budget) && kept.budget > 0 ? kept.budget : OIL_TRIM_MOST_C;
   stageOilGain = kept.gain >= 0.3 && kept.gain <= 1 ? kept.gain : null;
-  Object.assign(oilHold, { from: null, arrived: false, settled: false, movedQ: -Infinity, onQ: null, capped: false, tripped: '', lastTrip: null });
+  // "Arrived" comes back with the rest. (It used not to: after a reload in the middle of a hold the
+  // wide allowance of an arrived hold was in force without the check that goes with it, and a slide
+  // lifted just then had the block trimmed a degree up before anything turned the heater off.)
+  // If the heater turns out to be off, the first reading clears all of this in steerOil.
+  const there = oilHold.aimSp !== null && kept.arrived === true;
+  Object.assign(oilHold, { from: null, arrived: there, settled: false, movedQ: -Infinity, onQ: null, capped: false, tripped: '', lastTrip: null, good: null });
 }
 function saveOilHold() {
   if (link && link.sim) return;
-  writeJson(OILHOLD_KEY, { target: oilHold.target, aimedFor: oilHold.aimedFor, aimSp: oilHold.aimSp, budget: oilHold.budget, gain: stageOilGain });
+  writeJson(OILHOLD_KEY, { target: oilHold.target, aimedFor: oilHold.aimedFor, aimSp: oilHold.aimSp, budget: oilHold.budget, arrived: oilHold.arrived, gain: stageOilGain });
 }
 function setHoldWhat(what) {
   holdWhat = what;
@@ -2443,7 +2531,18 @@ function aimBlock() {
   const s = latest;
   if (oilHold.target === null || !s || s.blk === null || s.oil === null) return false;
   const line = oilLine(), mean = recentMean('blk', 10), blk = mean === null ? s.blk : mean, top = cfg ? cfg.tmax - 1 : 59;
-  let sp = line ? (oilHold.target - line.a) / line.c : blk + (oilHold.target - oilCaughtUp()) / oilGain();
+  // Three ways to work it out, best first. The line, when the last half hour has one. Failing that,
+  // the block setpoint that was seen holding the oil on a target within the last half hour, moved
+  // by the difference in targets. Only with neither, the oil's reading as it is now.
+  //
+  // The middle one is there for a slide change after a long steady hold. The block has then hardly
+  // moved in half an hour, so there is no line, and the reading is the worst thing to go by: the
+  // sensor has just been out of the oil, and the average still holds what it read in the air. (Aimed
+  // from that, the block went 1.1 to 1.6 °C too high and took the oil 0.7 to 1.0 °C over.)
+  const good = oilHold.good && performance.now() - oilHold.good.at < OIL_GOOD_FOR_MS ? oilHold.good : null;
+  let sp = line ? (oilHold.target - line.a) / line.c
+    : good ? good.sp + (oilHold.target - good.target) / oilGain()
+    : blk + (oilHold.target - oilCaughtUp()) / oilGain();
   // Turned on again after the screen turned it off, for the same target: never further than it was
   // sent before. If the sensor is still out of the oil, its low reading would otherwise ask for more
   // block each time.
@@ -2480,6 +2579,7 @@ function aimBlock() {
 // The board's own limits are all still there underneath (the cutoff, the
 // setpoint limit, the link timeout).
 const OIL_TRIP_C = 0.3, OIL_TRIM_MOST_C = 0.3, OIL_DRIFT_MOST_C = 1.5;
+const OIL_GOOD_FOR_MS = 30 * 60000;         // how long a setpoint that held the oil on target is trusted to do so again
 loadOilHold();
 function tripOil(why) {
   oilHold.lastTrip = { target: oilHold.target, sp: latest && latest.sp !== null ? latest.sp : Infinity, at: performance.now() };
@@ -2546,7 +2646,11 @@ function steerOil(s) {
   const rate = trend('oil', 60).rate, oil = recentMean('oil', span);
   if (rate === null || Math.abs(rate) > 0.06 || oil === null) return;
   const off = oilHold.target - oil;
-  if (Math.abs(off) < Math.max(0.03, 0.055 * Math.sqrt(90 / span))) return;
+  if (Math.abs(off) < Math.max(0.03, 0.055 * Math.sqrt(90 / span))) {
+    // Settled, on target, nothing to trim: this setpoint is known to hold this target (see aimBlock).
+    if (oilHold.arrived) oilHold.good = { target: oilHold.target, sp: s.sp, at: performance.now() };
+    return;
+  }
   const next = s.sp + Math.max(-0.5, Math.min(0.5, 0.5 * off / oilGain()));
   if (Math.abs(next - oilHold.aimSp) > oilHold.budget) {
     tripOil(oilHold.arrived
@@ -2612,8 +2716,8 @@ function renderReadouts() {
   // Old numbers must not look current.
   $('tiles').classList.toggle('old', stale);
   const notice = !link && unplugged
-    ? ['red', `The stage was unplugged. Its heater switches off within 10 seconds. Plug it back in to carry on.`]
-    : stale ? ['amber', `No readings for ${Math.round((now - lastRxMs) / 1000)} s, so the numbers below are out of date. After ${cfg ? +cfg.link : 10} s without contact the stage switches its heater off.`]
+    ? ['red', `The stage was unplugged. ${heaterOffWithin(lastLinkS, 'Its heater switches off within', 'seconds')} Plug it back in to carry on.`]
+    : stale ? ['amber', `No readings for ${Math.round((now - lastRxMs) / 1000)} s, so the numbers below are out of date. ${heaterOffWithin(cfg ? +cfg.link : null, 'After', 's without contact the stage switches its heater off')}`]
     : link && oilHold.tripped ? ['red', oilHold.tripped]
     : null;
   $('notice').classList.toggle('show', !!notice);

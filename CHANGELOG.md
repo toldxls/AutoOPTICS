@@ -8,6 +8,72 @@ The notes for a release are written here first. `tools/release.sh` and
 `tools/release-firmware.sh` publish the section for the version being released
 as that release's notes on GitHub, and refuse to go on without one.
 
+## Screen 0.9.3 (22 December 2026)
+
+Four faults found by a review of the whole project, all in the screen. Three
+of them could make the heater do something nobody asked for. None of the fixes
+has run on the stage yet: they were tried on the pretend board and on the
+stand-in built from the 19 December recording, where each fault was reproduced
+first and then seen gone.
+
+### The link timeout can no longer be switched off
+
+If the screen stops talking to the board, the board turns its heater off after
+the link timeout, ten seconds unless it's been changed. Firmware before 0.3.0,
+which is what the first board still runs, took a timeout of 0 to mean "never",
+and the screen sent whatever was typed into the box. So typing 0 left the
+heater with nothing to turn it off, and the screen went on saying it would be.
+
+- The screen now checks the Link timeout box itself and refuses anything
+  outside 3 to 3600 s. The other boxes under **Tuning and limits** are checked
+  the same way before anything is sent.
+- A board found with its timeout switched off is put back to 10 s when it
+  connects, with a line in the log.
+- The notices for "no readings" and "the stage was unplugged" give the board's
+  own figure. The second used to say "within 10 seconds" whatever it was.
+- The note under the boxes no longer says the link timeout is remembered. It
+  isn't: it goes back to 10 s whenever the board restarts.
+
+### "Hold the oil there" changes nothing when it can't be done
+
+With the heater holding the block, typing an index the oil only reaches below
+0 °C and clicking **Hold the oil there** was refused, but only after the screen
+had switched to holding the oil. It then went after whatever oil setpoint was
+left from the last time, which could be days old and several degrees up. The
+temperature is now checked before anything changes, and the button isn't
+offered for a temperature below 0 °C, as it already wasn't for one above the
+cutoff.
+
+### Changing a slide after a long hold
+
+After half an hour or more of holding the oil steady, turning the heater off to
+change the slide and on again soon after sent the block more than a degree too
+high, and the oil most of a degree over, before the screen gave up and turned
+the heater off. The oil sensor had just been in the air and its recent readings
+were low; the screen aimed from those. It now goes back to the block setpoint
+it last saw holding the oil on target, if that was within the last half hour.
+
+Reloading the screen in the middle of an oil hold used to leave it, for a
+while, without the check that turns the heater off when the oil reading falls
+away. That check now carries over a reload.
+
+### Calibrating on gallium uses more than one reading
+
+The correction was taken from the single oil reading at the moment of the
+click and then treated as good to 0.03 °C. One oil reading can easily sit
+0.05 °C from its neighbours, so that figure was too small, and every index
+measured afterwards inherited it.
+
+- The reading is now the trend of the last minute's readings, read off at the
+  moment of the click.
+- How much the readings were scattering in that minute is measured, kept with
+  the correction and counted in the uncertainty of every index after it. The
+  screen says what the calibration is good to when it stores it.
+- A gallium correction stored by an earlier version is kept, and taken as good
+  to about 0.06 °C, which is what one reading is worth.
+- The drawing in the guide said to press Match at the melt. It's
+  **Gallium melted now**, or G.
+
 ## Screen 0.9.2 (20 December 2026)
 
 Screen 0.9.2. The screen itself hasn't changed: this release is for the Mac

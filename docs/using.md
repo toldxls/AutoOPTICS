@@ -135,7 +135,10 @@ ruins aluminium. Open **Calibrate the oil sensor** on the screen and warm the
 stage slowly. Through the microscope the gallium goes from a faceted fragment
 to a round drop as it melts; click **Gallium melted now**, or press G, at that
 moment. The screen stores the difference between 29.7646 °C and what the sensor
-read, and adds it to every oil reading from then on.
+was reading, and adds it to every oil reading from then on. What the sensor was
+reading is taken from the trend of the last minute's readings, read off at the
+moment of the click, because any one oil reading can sit several hundredths of
+a degree from its neighbours.
 
 Because the gallium sits where the grain does, this corrects for the sensor and
 for any small difference in temperature between the sensor and the grain. Use
@@ -143,13 +146,19 @@ the melt, not the freeze: gallium supercools and will stay liquid well below
 its melting point. The stage has to reach nearly 30 °C, which at 0.5 A it can
 only do in a warm room; from 23 °C it needs something like 0.9 A.
 
-Once a correction is in place the screen treats the sensor as good to 0.03 °C
-at the melting point, widening by 1 % of the distance from it (about 0.06 °C
-five degrees away), and the index uncertainty shrinks to match. Those two
-figures are estimates, not measurements. The correction is kept in the browser,
-so it has to be typed into the **Correction** box on any other computer you
-use. Only the oil sensor needs it: the block sensor just steers the heater and
-never enters the index.
+Once a correction is in place the screen treats the sensor as good, at the
+melting point, to how well the melt was caught. That has two parts: 0.03 °C for
+judging the melt by eye, and however much the oil reading was scattering in the
+minute before the click, which the screen measures and keeps with the
+correction. On a quiet stage the two come to about 0.04 °C together, and to
+more when the reading is restless; the screen says what it came to when it
+stores the correction. Away from the melting point it widens by 1 % of the
+distance (another 0.05 °C five degrees away), and the index uncertainty shrinks
+to match. The 0.03 °C and the 1 % are estimates, not measurements. A correction
+typed in by hand is taken as good to 0.03 °C. The correction is kept in the
+browser, so it has to be typed into the **Correction** box on any other
+computer you use. Only the oil sensor needs it: the block sensor just steers
+the heater and never enters the index.
 
 ## The screen, part by part
 

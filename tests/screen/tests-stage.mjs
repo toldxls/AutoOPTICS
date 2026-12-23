@@ -709,7 +709,8 @@ test('calibrating the oil sensor on gallium', async t => {
     !s.start.open && !s.start.btn && s.start.box === '0' && s.start.note === 'No correction yet. The sensor is used as it comes, good to about ±0.26 °C.' && /^29\.64\(\d\)$/.test(s.start.tile), s.start);
   t.check('B G does nothing while the box is shut', shut.corr === 0, shut);
   t.check('B with the box open, G at the melt stores 29.7646 minus the reading', Math.abs(g.corr - 0.1246) < 0.001 && g.how === 'gallium' && Math.abs(g.stored.oil - g.corr) < 1e-9, [g.corr, g.stored]);
-  t.check('B it says so: "Oil sensor correction set to +0.12 °C." and logs the reading it was taken from', g.hint === 'Oil sensor correction set to +0.12 °C.' && g.log.length === 1 && /sensor read 29\.6\d\d °C/.test(g.log[0]), [g.hint, g.log]);
+  t.check('B it says so: "Oil sensor correction set to +0.12 °C, good to about ±0.03 °C." and logs the reading it was taken from',
+    g.hint === 'Oil sensor correction set to +0.12 °C, good to about ±0.03 °C.' && g.log.length === 1 && /sensor read 29\.6\d\d °C, correction \+0\.12 °C, good to about ±0\.03 °C at the melt \(the readings were scattering 0\.00\d °C\)$/.test(g.log[0]), [g.hint, g.log]);
   t.check('B from then on every oil reading has the correction added, and the raw reading is kept', Math.abs(g.after.oil - 29.7646) < 0.002 && Math.abs(g.after.raw - 29.64) < 0.002 && /^29\.76\(\d\)$/.test(g.after.tile), g.after);
   t.check('B the note says where it came from, and the box shows it', /^Set from gallium on .+\. It is added to every oil reading from the stage\.$/.test(g.after.note) && g.after.box === '0.1246', g.after);
   t.check('B a corrected sensor is taken as good to 0.03 °C at the melt and 0.06 °C five degrees away', Math.abs(g.calErr[0] - 0.03) < 1e-9 && Math.abs(g.calErr[1] - Math.hypot(0.03, 0.05)) < 1e-9, g.calErr);
@@ -2017,4 +2018,162 @@ test('measurement maths: what the audit found', async t => {
   t.check('Q a change per °C a decimal place out either way is caught (−0.000068 and −0.0068), and real ones from −0.00035 to −0.001 are not', /^Check the change per °C/.test(s.oil.slip) && /^Check the change per °C/.test(s.oil.slipUp)
     && s.oil.right === '' && s.oil.low === '' && s.oil.high === '', s.oil);
   t.check('Q a positive change per °C gives no index, only the warning about its sign', /^Check the sign/.test(s.oil.sign) && s.positive.now === '–' && !s.positive.tile && /^Check the sign/.test(s.positive.warn), [s.oil.sign, s.positive]);
+});
+
+// The correction comes from the last minute's trend, read off at the moment of the click, and how far the
+// readings scatter about that trend goes into how good the calibration is taken to be. (Before 0.9.3 it
+// came from the one latest reading and was called good to 0.03 °C whatever the readings were doing.)
+test('gallium: the reading is the last minute’s trend, and its scatter is counted', async t => {
+  const p = await t.open({ kit: { granted: true } });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, K = __kit.board.knobs;
+    // A stage warming 0.2 °C a minute, its oil reading 0.06 °C either side of that from one second to the next.
+    const truth = i => 29.40 + 0.2 / 60 * i, wobble = i => 0.06 * (i % 2 ? 1 : -1);
+    let i = 0;
+    for (; i < 90; i++) { K.fixOil = truth(i) + wobble(i); await __kit.go(1000); }
+    K.fixOil = truth(i) + 0.15; await __kit.go(1000);        // and the reading at the moment of the click is a poor one
+    out.latest = D.latest.oilRaw; out.truth = truth(i);
+    __kit.$('calBox').open = true; await __kit.go(50);
+    __kit.click('calGaBtn'); await __kit.go(100);
+    out.cal = Object.assign({}, D.cal); out.stored = JSON.parse(localStorage.getItem('autooptics.cal.v1'));
+    out.hint = __kit.text('hint'); out.log = __kit.logText().filter(l => /gallium/i.test(l));
+    out.calErr = [D.calErrAt(29.7646), D.calErrAt(24.7646)];
+    // Calibrating a second time works from the uncorrected readings, so it lands in the same place.
+    for (let k = 0; k < 70; k++, i++) { K.fixOil = truth(90) + wobble(i); await __kit.go(1000); }
+    __kit.click('calGaBtn'); await __kit.go(100);
+    out.again = { cal: D.cal.oil, want: 29.7646 - truth(90) };
+    return out;
+  });
+  const want = 29.7646 - s.truth;
+  t.check('G the correction is 29.7646 minus where the trend puts the reading (within 0.03 °C), not minus the one reading at the click, which was 0.15 °C out',
+    Math.abs(s.cal.oil - want) < 0.03 && Math.abs((29.7646 - s.latest) - want) > 0.12, [s.cal.oil, want, s.latest]);
+  t.check('G how far the readings were scattering (0.06 °C here) is kept with the correction, combined with the 0.03 °C for judging the melt',
+    s.cal.pt > 0.06 && s.cal.pt < 0.085 && s.stored.pt === s.cal.pt && s.cal.how === 'gallium', [s.cal, s.stored]);
+  t.check('G and that is what the sensor is then taken as good to at the melt, with the 1 % slope on top further away',
+    Math.abs(s.calErr[0] - s.cal.pt) < 1e-9 && Math.abs(s.calErr[1] - Math.hypot(s.cal.pt, 0.05)) < 1e-9, s.calErr);
+  t.check('G the hint and the log both give the figure', new RegExp(`^Oil sensor correction set to [+−]0\\.\\d\\d °C, good to about ±${s.cal.pt.toFixed(2)} °C\\.$`).test(s.hint)
+    && s.log.length === 1 && /good to about ±0\.0\d °C at the melt \(the readings were scattering 0\.0\d\d °C\)$/.test(s.log[0]), [s.hint, s.log]);
+  t.check('G calibrating again a minute later gives the correction for the readings as they come off the sensor, not for the corrected ones',
+    Math.abs(s.again.cal - s.again.want) < 0.03, s.again);
+
+  // In the first seconds of a connection there is no minute of readings: the one reading is used, and marked as such.
+  const q = await t.open({ kit: { granted: true } });
+  const early = await q.fn(async () => {
+    const D = AUTOOPTICS.dev;
+    __kit.board.knobs.fixOil = 29.70;
+    await __kit.go(6000);
+    __kit.$('calBox').open = true; await __kit.go(50);
+    __kit.click('calGaBtn'); await __kit.go(100);
+    return { n: D.samples.length, cal: Object.assign({}, D.cal), log: __kit.logText().filter(l => /gallium/i.test(l)) };
+  });
+  t.check('G six seconds after connecting, the one reading is taken and marked as only that good (0.06 °C)',
+    early.n < 20 && Math.abs(early.cal.oil - 0.0646) < 0.002 && Math.abs(early.cal.pt - Math.hypot(0.03, 0.054)) < 1e-3 && /from a single reading/.test(early.log[0]), early);
+
+  // A gallium correction stored by an earlier version came from one reading and has no figure with it.
+  const r = await t.open({ kit: { granted: true }, before: `try { localStorage.setItem('autooptics.cal.v1', '{"oil":0.5,"at":"2026-12-19T00:00:00.000Z","how":"gallium"}'); } catch (e) {}` });
+  const old = await r.fn(async () => { await __kit.go(3000); const D = AUTOOPTICS.dev; return { oil: D.cal.oil, calErr: D.calErrAt(29.7646) }; });
+  t.check('G a gallium correction from before 0.9.3 is kept, and taken as good to what one reading is (0.06 °C), not to 0.03 °C',
+    old.oil === 0.5 && Math.abs(old.calErr - Math.hypot(0.03, 0.054)) < 1e-9, old);
+});
+
+// The link timeout is what turns the heater off if this screen goes away. The firmware on the first board
+// (0.2.4) takes "link 0" to mean never, so the screen has to refuse it itself, and put a board right that
+// it finds that way.
+test('the link timeout cannot be switched off from the screen', async t => {
+  const p = await t.open({ kit: { granted: true } });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev, B = __kit.board;
+    await __kit.go(1500);
+    // A board that takes anything, as 0.2.4 does: if the screen sent it, it would be accepted.
+    const real = B.handle.bind(B);
+    B.handle = line => { const m = /^link (\S+)$/.exec(line); if (m && isFinite(+m[1])) { B.s.link = +m[1]; B.s.lastCmd = B.s.t; return B.cfg(); } return real(line); };
+    const tryIt = async (id, value) => { const at = __kit.now(); __kit.change(id, value); await __kit.go(300); return { hint: __kit.text('hint'), box: __kit.$(id).value, sent: __kit.sent(at).filter(l => l !== 'ping' && l !== 'get'), board: B.s.link }; };
+    out.zero = await tryIt('link', '0');
+    out.two = await tryIt('link', '2');
+    out.big = await tryIt('link', '4000');
+    out.ok = await tryIt('link', '30');
+    out.kp = await tryIt('kp', '150');
+    out.cutoff = await tryIt('tmax', '10');
+    out.power = await tryIt('maxduty', '150');
+    out.powerOk = await tryIt('maxduty', '80');
+    // The two notices use the board's own figure.
+    B.knobs.silent = true; await __kit.go(6000);
+    out.stale = __kit.text('noticeText');
+    B.knobs.silent = false; await __kit.go(2000);
+    __kit.unplug(); await __kit.go(500);
+    out.unplugged = __kit.text('noticeText');
+    return out;
+  });
+  const refused = (r, say, box) => r.hint === say && r.sent.length === 0 && r.box === box;
+  t.check('L a link timeout of 0 is refused here and never sent: "The link timeout must be between 3 and 3600 s.", and the box goes back to 10',
+    refused(s.zero, 'The link timeout must be between 3 and 3600 s.', '10') && s.zero.board === 10, s.zero);
+  t.check('L so are 2 and 4000', refused(s.two, 'The link timeout must be between 3 and 3600 s.', '10') && refused(s.big, 'The link timeout must be between 3 and 3600 s.', '10'), [s.two, s.big]);
+  t.check('L 30 is sent and taken', s.ok.sent.join() === 'link 30' && s.ok.box === '30' && s.ok.board === 30, s.ok);
+  t.check('L the other boxes are checked here in the same way: Kp 150, a cutoff of 10 °C and Max power 150 % are refused with their sentences and not sent',
+    refused(s.kp, 'Kp must be between 0 and 100.', '4') && refused(s.cutoff, 'The cutoff must be between 20 and 60 °C.', '40') && refused(s.power, 'Max power must be between 0 and 100 %.', '100'), [s.kp, s.cutoff, s.power]);
+  t.check('L Max power 80 goes out as a fraction', s.powerOk.sent.join() === 'maxduty 0.8' && s.powerOk.box === '80', s.powerOk);
+  t.check('L with no readings the notice gives the board’s own figure: "After 30 s without contact the stage switches its heater off."', /After 30 s without contact the stage switches its heater off\.$/.test(s.stale), s.stale);
+  t.check('L and so does the one for a board pulled out: "Its heater switches off within 30 seconds."', s.unplugged === 'The stage was unplugged. Its heater switches off within 30 seconds. Plug it back in to carry on.', s.unplugged);
+
+  // A board found with its link timeout off (left that way by an older screen) is put back to 10 s.
+  const q = await t.open({ kit: { granted: true } });
+  const found = await q.fn(async () => {
+    const out = {}, B = __kit.board;
+    await __kit.go(1500);
+    const real = B.handle.bind(B);
+    let takes = true;
+    B.handle = line => { const m = /^link (\S+)$/.exec(line); if (m) { if (takes) B.s.link = +m[1]; B.s.lastCmd = B.s.t; return B.cfg(); } return real(line); };
+    __kit.unplug(); await __kit.go(300);
+    B.s.link = 0;
+    let at = __kit.now();
+    __kit.replug(); await __kit.go(2500);
+    out.mended = { sent: __kit.sentOf('^link ', at).map(r => r.line), board: B.s.link, box: __kit.$('link').value, log: __kit.logText().filter(l => /link timeout/.test(l)) };
+    // One that will not take it: said once, plainly.
+    __kit.unplug(); await __kit.go(300);
+    B.s.link = 0; takes = false; at = __kit.now();
+    __kit.replug(); await __kit.go(2500);
+    B.knobs.silent = true; await __kit.go(8000);
+    out.stuck = { sent: __kit.sentOf('^link ', at).map(r => r.line), log: __kit.logText().filter(l => /didn’t take a new one/.test(l)), stale: __kit.text('noticeText') };
+    return out;
+  });
+  t.check('L a board found with its link timeout switched off is sent "link 10" on connecting, and the log says so',
+    found.mended.sent.join() === 'link 10' && found.mended.board === 10 && found.mended.box === '10' && found.mended.log.some(l => l === 'The board’s link timeout was switched off. It has been set back to 10 s.'), found.mended);
+  t.check('L one that will not take it is asked once and complained about once, and the no-readings notice no longer promises the heater turns off',
+    found.stuck.sent.join() === 'link 10' && found.stuck.log.length === 1 && /link timeout was switched off, so nothing turns its heater off for you\. Check it yourself\.$/.test(found.stuck.stale), found.stuck);
+});
+
+// "Hold the oil there" with an index the oil only has below 0 °C. (Before 0.9.3 the screen refused the
+// temperature but had already switched from holding the block to holding the oil, at whatever oil setpoint was
+// left from the last time, and the heater went after that.)
+test('“Hold the oil there” changes nothing when the temperature is out of range', async t => {
+  const p = await t.open({ kit: { granted: true } });
+  const s = await p.fn(async () => {
+    const out = {}, D = AUTOOPTICS.dev;
+    await __kit.go(60000);
+    // An oil hold at 30 °C from some earlier day is still remembered.
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '30'); await __kit.go(100);
+    document.querySelector('#holdSeg [data-hold=blk]').click(); await __kit.go(100);
+    out.kept = JSON.parse(localStorage.getItem('autooptics.oilhold.v1')).target;
+    // Today the block is held at 23.5.
+    __kit.change('spInput', '23.5'); await __kit.go(1200);
+    __kit.click('powerBtn'); await __kit.go(5 * 60000);
+    __kit.change('nRef', '1.700'); __kit.change('tRef', '25'); __kit.change('dndt', '-0.00068'); __kit.change('nTarget', '1.725');
+    await __kit.go(1100);
+    out.offer = { shown: __kit.shown('nTargetUse'), says: __kit.text('nTargetOut') };
+    const at = __kit.now();
+    __kit.$('nTargetUse').click();                           // even if it were still there to click
+    await __kit.go(5000);
+    out.after = { hold: D.holdWhat, sent: __kit.sent(at).filter(l => l !== 'ping' && l !== 'get'), sp: D.latest.sp, mode: D.latest.mode, box: __kit.$('spInput').value, tile: __kit.text('modeSub').trim() };
+    // An index the oil does have, a little way up: that still works.
+    __kit.change('nTarget', '1.6996'); await __kit.go(1100);
+    out.offer2 = __kit.shown('nTargetUse');
+    __kit.click('nTargetUse'); await __kit.go(3000);
+    out.ok = { hold: D.holdWhat, box: __kit.$('spInput').value, target: D.oilHold.target };
+    return out;
+  });
+  t.check('H an index that needs the oil at −11.76 °C: the screen says so and offers no button', s.kept === 30 && !s.offer.shown && /^The oil must be at -11\.76 °C/.test(s.offer.says), [s.kept, s.offer]);
+  t.check('H and were it clicked all the same, the block hold carries on at 23.50 °C: still Block, nothing sent, the old 30 °C oil setpoint not gone after',
+    s.after.hold === 'blk' && s.after.sent.length === 0 && s.after.sp === 23.5 && s.after.mode === 'pi' && s.after.box === '23.50' && /23\.50 °C/.test(s.after.tile), s.after);
+  t.check('H an index within reach still switches to the oil and sets its setpoint (1.6996 is 25.59 °C)', s.offer2 && s.ok.hold === 'oil' && s.ok.box === '25.59' && s.ok.target === 25.59, s.ok);
 });

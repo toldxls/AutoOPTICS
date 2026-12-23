@@ -127,3 +127,86 @@ test('stand-in for the real stage: holding the oil with its real wander', async 
   t.check('S the room cooling 0.8 °C in 40 minutes, which would take the oil 0.25 °C down, is followed: its two-minute mean stays within 0.15 °C and nothing is turned off', s.drift.mode === 'pi' && s.drift.notice === '' && s.drift.worst < 0.15, s.drift);
   t.check('S the slide lifted: the heater is off within a minute, with the reason shown', s.lifted.took !== null && s.lifted.took <= 60 && /^Heater turned off: the oil reading moved/.test(s.lifted.notice), s.lifted);
 });
+
+// A slide change after a long, steady hold. With the block hardly moving for half an hour there is no
+// oil-to-block line to aim by, and the oil's reading is no guide either: the sensor has just been in the
+// air. The screen goes back to the setpoint it saw holding the oil on target. (Before 0.9.3 it aimed
+// from the reading, sent the block 1.1 °C too high and took the oil 0.7 °C over.)
+test('stand-in for the real stage: a slide change after a long hold', async t => {
+  const p = await t.open({ kit: { granted: true } });
+  const s = await p.fn(async standIn => {
+    const D = AUTOOPTICS.dev, state = eval(standIn)(3, 23.67), out = {};
+    await __kit.go(1500); __kit.board.cfg(); await __kit.go(100);
+    await __kit.go(120000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '25'); await __kit.go(50);
+    __kit.click('powerBtn');
+    await __kit.go(50 * 60000);
+    out.held = { sp: D.latest.sp, line: D.oilLine(), mode: D.latest.mode };
+    __kit.click('powerBtn'); await __kit.go(3000);            // heater off for the change
+    state.out = true; await __kit.go(90000);                  // the sensor is out of the oil for a minute and a half
+    state.out = false; await __kit.go(10000);                 // back in, and the heater on ten seconds later
+    const mean30 = D.samples.slice(-30).reduce((x, y) => x + y.oil, 0) / 30;
+    out.atOn = { oilTrue: state.oil, mean30, line: D.oilLine() };
+    const at = __kit.now();
+    __kit.click('powerBtn'); await __kit.go(1500);
+    let peak = -Infinity, off = null;
+    for (let i = 1; i <= 900 && off === null; i++) { await __kit.go(1000); peak = Math.max(peak, state.oil); if (D.latest.mode === 'off') off = i; }
+    out.after = { first: __kit.sentOf('^sp ', at).map(r => +r.line.split(' ')[1])[0], peak, off, notice: __kit.shown('notice') ? __kit.text('noticeText') : '', tile: __kit.text('modeSub').trim() };
+    return out;
+  }, standIn);
+  t.check('S after 50 minutes of steady holding there is no line to aim by, and the oil’s 30-second mean still reads half a degree low from its time in the air',
+    s.held.mode === 'pi' && s.held.line === null && s.atOn.line === null && s.atOn.oilTrue - s.atOn.mean30 > 0.4, [s.held, s.atOn]);
+  t.check('S turned on again, the block is sent to within 0.1 °C of the setpoint that was holding the oil, not after the low reading',
+    Math.abs(s.after.first - s.held.sp) <= 0.1, [s.after.first, s.held.sp]);
+  t.check('S the oil comes back to 25.00 °C without going more than 0.15 °C over, and nothing is turned off',
+    s.after.peak <= 25.15 && s.after.off === null && s.after.notice === '' && s.after.tile === 'Holding the oil at 25.00 °C', s.after);
+});
+
+// The page is reloaded in the middle of an oil hold (the board carries on: same USB port, a second or two
+// of silence), and a few seconds later the slide is lifted. "Arrived" comes back with the rest of the hold,
+// so the check that goes with it is in force. (Before 0.9.3 it did not, and the block was trimmed a
+// degree up over nine minutes before the heater was turned off.)
+test('stand-in for the real stage: a reload in the middle of an oil hold', async t => {
+  const p = await t.open({ kit: { granted: true } });
+  const saved = await p.fn(async standIn => {
+    const D = AUTOOPTICS.dev, state = eval(standIn)(3, 23.67);
+    await __kit.go(1500); __kit.board.cfg(); await __kit.go(100);
+    await __kit.go(120000);
+    document.querySelector('#holdSeg [data-hold=oil]').click();
+    __kit.change('spInput', '25'); await __kit.go(50);
+    __kit.click('powerBtn');
+    await __kit.go(20 * 60000);
+    return JSON.stringify({ board: __kit.board.s, state, arrived: D.oilHold.arrived, sp: D.latest.sp, kept: JSON.parse(localStorage.getItem('autooptics.oilhold.v1')) });
+  }, standIn);
+  const before = JSON.parse(saved);
+  const resume = `async (standIn, saved) => {
+    const k = JSON.parse(saved), state = eval(standIn)(3, k.state.room);
+    Object.assign(state, k.state); Object.assign(__kit.board.s, k.board);
+    await __kit.go(1200); __kit.board.cfg(); await __kit.go(100);
+    return state;
+  }`;
+  const run = async liftAfter => {
+    await p.load();
+    return p.fn(async (standIn, resume, saved, liftAfter) => {
+      const state = await eval(`(${resume})`)(standIn, saved), D = AUTOOPTICS.dev, out = { arrived: D.oilHold.arrived, budget: D.oilHold.budget, sp0: D.latest.sp };
+      const at = __kit.now();
+      let off = null;
+      for (let i = 1; i <= 600 && off === null; i++) {
+        if (i === liftAfter) state.out = true;
+        await __kit.go(1000);
+        if (D.latest.mode === 'off') off = i;
+      }
+      out.off = off; out.moves = __kit.sentOf('^sp ', at).map(r => +r.line.split(' ')[1]);
+      out.notice = __kit.shown('notice') ? __kit.text('noticeText') : ''; out.tile = __kit.text('modeSub').trim();
+      return out;
+    }, standIn, resume, saved, liftAfter);
+  };
+  const quiet = await run(0);
+  t.check('S the hold had arrived, and that is kept with it', before.arrived === true && before.kept.arrived === true && before.kept.budget === 1.5, before.kept);
+  t.check('S after a reload with nothing else happening the hold carries on as arrived: no jump, nothing turned off in ten minutes',
+    quiet.arrived === true && quiet.budget === 1.5 && quiet.off === null && quiet.notice === '' && quiet.tile === 'Holding the oil at 25.00 °C' && quiet.moves.every(sp => Math.abs(sp - quiet.sp0) < 0.1), quiet);
+  const lifted = await run(5);
+  t.check('S the slide lifted five seconds after a reload: the heater is off within a minute, and the block was never sent higher',
+    lifted.off !== null && lifted.off <= 60 && lifted.moves.length === 0 && /^Heater turned off: the oil reading moved/.test(lifted.notice), lifted);
+});

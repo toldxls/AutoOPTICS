@@ -38,7 +38,7 @@
 <polyline points="120,775 180,735 235,704 255,700 500,700 520,696 580,660 660,628" fill="none" stroke="#257de0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="100" y="704" font-size="14" text-anchor="end" fill="#555" font-weight="400">29.7646 °C</text>
 <text x="378" y="684" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="400">flat while the gallium melts</text>
-<text x="262" y="746" font-size="15" text-anchor="start" fill="#555" font-weight="400">the sensor’s reading here, minus 29.7646, is its correction</text>
+<text x="262" y="746" font-size="15" text-anchor="start" fill="#555" font-weight="400">29.7646 minus the sensor’s reading here is its correction</text>
 <text x="680" y="812" font-size="14" text-anchor="end" fill="#555" font-weight="400">time</text>
 <text x="120" y="606" font-size="14" text-anchor="start" fill="#555" font-weight="400">oil sensor reading</text>
 <text x="40" y="856" font-size="15" text-anchor="start" fill="#555" font-weight="400">Corrects the oil sensor itself. Needs the cell, a second heater output and the third NTC.</text>
@@ -76,7 +76,7 @@
 <circle cx="1280" cy="690" r="33" fill="#8f9aa6" stroke="#5f6a75" stroke-width="1.4"/><ellipse cx="1269" cy="678" rx="9" ry="6" fill="#d5dbe1"/>
 <line x1="1058" y1="690" x2="1180" y2="690" stroke="#444" stroke-width="2"/><polygon points="1180,683 1194,690 1180,697" fill="#444"/>
 <text x="1120" y="676" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="400">melts</text>
-<text x="1120" y="716" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="600">press Match now</text>
+<text x="1120" y="716" font-size="16" text-anchor="middle" fill="#1c1c1c" font-weight="600">press G now</text>
 <text x="960" y="792" font-size="15" text-anchor="middle" fill="#555" font-weight="400">solid: a faceted fragment</text>
 <text x="1280" y="792" font-size="15" text-anchor="middle" fill="#555" font-weight="400">liquid: a round drop</text>
 <text x="780" y="832" font-size="15" text-anchor="start" fill="#1c1c1c" font-weight="400">The oil sensor’s reading at that moment is what it calls 29.7646 °C at the grain’s position.</text>
