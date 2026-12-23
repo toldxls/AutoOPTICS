@@ -1,0 +1,34 @@
+** Drc report for carrier.kicad_pcb **
+** Created on 2026-12-23T07:42:42 **
+** Report includes: Errors, Warnings, Exclusions **
+
+** Found 4 DRC violations **
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(103.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(116.0000 mm, 70.5800 mm): Polygon of J3 on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(103.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(165.4000 mm, 70.5800 mm): Polygon of J5 on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(103.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(125.0000 mm, 70.5800 mm): Polygon of J4 on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(186.0000 mm, 70.0000 mm): Segment on Edge.Cuts
+    @(185.4200 mm, 108.0000 mm): Polygon of J6 on F.Silkscreen
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** Ignored checks **
+    - Footprint has no courtyard defined
+    - Track endpoint not centered on via
+    - Tuning profile track geometries
+    - Footprint doesn't match symbol's footprint filters
+    - Footprint component type doesn't match footprint pads
+
+** End of Report **

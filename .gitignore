@@ -5,6 +5,7 @@ CLAUDE.md
 dist/
 *.kicad_prl
 fp-info-cache
+__pycache__/
 *-backups/
 # Signing keys never belong in the repository. The real one lives in
 # ~/.autooptics/ on the release machine.
@@ -13,3 +14,5 @@ fp-info-cache
 # Recordings too big for the repository live on the "Recordings" release on
 # GitHub (see data/README.md). Their copies here stay on this computer only.
 data/autooptics_20261219_123648.csv
+# The layout's working notes for carrier rev G stay on this computer; the board's guide is its README.
+hardware/carrier-revG/NOTES.md

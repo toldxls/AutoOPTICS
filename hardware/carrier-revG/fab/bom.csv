@@ -1,0 +1,46 @@
+Comment,Designator,Footprint,LCSC Part #,Part,Mounting,Used for
+10uF,"C1,C24",C_0805_2012Metric,C237493,"Murata GRM21BZ71E106KE15L (10 uF, X7R, 25 V, 0805)",surface-mount,C24 across the heater
+10nF C0G,"C2,C3,C25,C36",C_0603_1608Metric,C20042067,"Murata GCM1885C1H103GA16D (10 nF, C0G, 50 V, 2 %, 0603)",surface-mount,C25 loop compensation; C36 comparator input
+100nF,"C5,C6,C21,C26,C27,C28,C29,C30,C31,C32,C33,C35",C_0603_1608Metric,C14663,"Yageo CC0603KRX7R9BB104 (100 nF, X7R, 50 V, 0603)",surface-mount,C21 converter input; C26 U3 supply; C27 DAC filter; C28 fault hold; C29 U4 supply; C30 current-trip filter; C31 low-side filter; C32 U5 supply; C33 bootstrap; C35 U6 supply
+10uF 50V,C20,C_1206_3216Metric,C13585,"Samsung CL31A106KBHNNNE (10 uF, X5R, 50 V, 1206)",surface-mount,C20 converter input
+22uF 25V,"C22,C23,C37",C_1206_3216Metric,C12891,"Samsung CL31A226KAHNNNE (22 uF, X5R, 25 V, 1206)",surface-mount,C22 converter output; C23 converter output; C37 converter output
+10nF,"C34,C38",C_0603_1608Metric,C57112,"Fenghua 0603B103K500NT (10 nF, X7R, 50 V, 0603)",surface-mount,C34 soft start; C38 enable filter
+47uF 35V,C39,CP_Elec_5x5.8,C193627,"Panasonic EEE-FT1V470AR (47 uF, 35 V, 0.36 ohm, aluminium electrolytic, 5 x 5.8 mm)",surface-mount,C39 input bulk
+BZT52C10,D1,D_SOD-123,C155227,"Diodes Inc. BZT52C10-7-F (10 V zener, SOD-123)",surface-mount,D1 gate clamp for Q1
+SMBJ18A,D2,D_SMB,C151256,"Littelfuse SMBJ18A (600 W transient suppressor, 18 V stand-off, SMB)",surface-mount,D2 input clamp
+BAT54A,"D3,D4,D5",SOT-23,C130910,"Nexperia BAT54A,215 (two Schottky diodes, common anode, 30 V, SOT-23)",surface-mount,D3 enable gate; D4 trips to the fault line; D5 trips to the fault line
+PTC 1.5A,F1,Fuse_1812_4532Metric,C78695,"Bourns MF-MSMF150/24X-2 (resettable fuse, 1.5 A hold, 3 A trip, 24 V, 1812)",surface-mount,F1 input fuse
+Socket 1x6,"J1,J2",PinSocket_1x06_P2.54mm_Vertical,C40877,"BOOMELE 2.54-1*6P (1x6 socket strip, 2.54 mm pitch, 8.5 mm tall, through-hole)",through-hole,J1 ADC analog; J2 ADC power/I2C
+Screw terminal 2-way,"J3,J4,J5,J6","TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal",C474892,"Cixi Kefa KF350-3.5-2P (2-way screw terminal, 3.5 mm pitch, 24 to 18 AWG, through-hole)",through-hole,J3 NTC block; J4 NTC oil; J5 HEATER; J6 DC IN 5-12V
+Socket 1x12,J10,PinSocket_1x12_P2.54mm_Vertical,C2897375,"HCTL PM254-1-12-Z-8.5 (1x12 socket strip, 2.54 mm pitch, 8.5 mm tall, through-hole)",through-hole,"J10 Feather, short row"
+Socket 1x16,J11,PinSocket_1x16_P2.54mm_Vertical,C2897379,"HCTL PM254-1-16-Z-8.5 (1x16 socket strip, 2.54 mm pitch, 8.5 mm tall, through-hole)",through-hole,"J11 Feather, long row"
+Barrel jack 5.5/2.0,J20,BarrelJack_HRO_DC-005C-20A,C84007,"HRO DC-005C-20A (DC barrel jack, 5.5 mm barrel, 2.0 mm pin, through-hole)",through-hole,J20 DC in
+4.7uH,L1,L_Sunlord_MWSA0603S,C408447,"Sunlord MWSA0603S-4R7MT (4.7 uH, 33 milliohm, 7.2 A saturation, 7.0 x 6.6 mm)",surface-mount,L1 converter inductor
+AO3407A,Q1,SOT-23,C15155,"Alpha & Omega AO3407A (P-channel MOSFET, 30 V, SOT-23)",surface-mount,Q1 reverse-polarity switch
+DMN3032LE,Q2,SOT-223-3_TabPin2,C156338,"Diodes Inc. DMN3032LE-13 (N-channel MOSFET, 30 V, SOT-223)",surface-mount,Q2 pass transistor
+AO3400A,Q3,SOT-23,C20917,"Alpha & Omega AO3400A (N-channel MOSFET, 30 V, SOT-23)",surface-mount,Q3 gate clamp
+100R,R1,R_0603_1608Metric,C22775,"Uniroyal 0603WAF1000T5E (100 ohm, 1 %, 0603)",surface-mount,
+100k 0.1%,"R2,R3,R40",R_0603_1608Metric,C394537,"RESI PTFR0603B100KN9 (100 k, 0.1 %, 10 ppm/C thin film, 0603)",surface-mount,"R40 too-hot threshold, upper"
+0R05 1%,R7,R_1206_3216Metric,C912768,"TA-I RLM12FTCMR050 (50 milliohm, 1 %, 1 W, 1206 current-sense resistor)",surface-mount,R7 monitor shunt
+1k,"R8,R9,R10,R11,R31",R_0603_1608Metric,C21190,"Uniroyal 0603WAF1001T5E (1 k, 1 %, 0603)",surface-mount,"R31 DAC divider, lower"
+100k,"R20,R26,R29,R32,R33,R42,R49",R_0603_1608Metric,C25803,"Uniroyal 0603WAF1003T5E (100 k, 1 %, 0603)",surface-mount,"R20 Q1 gate to ground; R26 gate pull-down; R29 DAC pull-down; R32 reset pull-down; R33 fault pull-up; R42 open-lead threshold, upper; R49 current-trip reference, upper"
+24.9k,R21,R_0603_1608Metric,C25962,"Uniroyal 0603WAF2492T5E (24.9 k, 1 %, 0603)",surface-mount,"R21 feedback, upper"
+20.0k,R22,R_0603_1608Metric,C4184,"Uniroyal 0603WAF2002T5E (20.0 k, 1 %, 0603)",surface-mount,"R22 feedback, lower"
+33.2k,"R23,R43",R_0603_1608Metric,C23003,"Uniroyal 0603WAF3322T5E (33.2 k, 1 %, 0603)",surface-mount,"R23 switching frequency; R43 open-lead threshold, lower"
+0R1 1%,R24,R_2512_6332Metric,C844904,"Vishay WSL2512R1000FEA (100 milliohm, 1 %, 1 W, 2512 current-sense resistor)",surface-mount,R24 current sense
+4.7k,R25,R_0603_1608Metric,C23162,"Uniroyal 0603WAF4701T5E (4.7 k, 1 %, 0603)",surface-mount,R25 gate series
+10k,"R27,R45,R47,R48,R51,R53,R54",R_0603_1608Metric,C25804,"Uniroyal 0603WAF1002T5E (10 k, 1 %, 0603)",surface-mount,"R27 loop feedback; R45 rail divider, lower; R47 rail-trip reference, lower; R48 current-trip filter; R51 alert pull-up; R53 low-side divider, lower; R54 comparator input"
+4.7M,R28,R_0603_1608Metric,C23163,"Uniroyal 0603WAF4704T5E (4.7 M, 1 %, 0603)",surface-mount,R28 zero-current bias
+34.8k,R30,R_0603_1608Metric,C23141,"Uniroyal 0603WAF3482T5E (34.8 k, 1 %, 0603)",surface-mount,"R30 DAC divider, upper"
+22k,R34,R_0603_1608Metric,C31850,"Uniroyal 0603WAF2202T5E (22 k, 1 %, 0603)",surface-mount,R34 enable from the latch
+47k,R35,R_0603_1608Metric,C25819,"Uniroyal 0603WAF4702T5E (47 k, 1 %, 0603)",surface-mount,R35 enable pull-down
+2.2k,R36,R_0603_1608Metric,C4190,"Uniroyal 0603WAF2201T5E (2.2 k, 1 %, 0603)",surface-mount,R36 enable pull-down
+6.19k 0.1%,R41,R_0603_1608Metric,C861530,"Yageo RT0603BRD076K19L (6.19 k, 0.1 %, 25 ppm/C thin film, 0603)",surface-mount,"R41 too-hot threshold, lower"
+30.1k,"R44,R52",R_0603_1608Metric,C23000,"Uniroyal 0603WAF3012T5E (30.1 k, 1 %, 0603)",surface-mount,"R44 rail divider, upper; R52 low-side divider, upper"
+43.2k,R46,R_0603_1608Metric,C23053,"Uniroyal 0603WAF4322T5E (43.2 k, 1 %, 0603)",surface-mount,"R46 rail-trip reference, upper"
+2.80k,R50,R_0603_1608Metric,C22947,"Uniroyal 0603WAF2801T5E (2.80 k, 1 %, 0603)",surface-mount,"R50 current-trip reference, lower"
+INA226,U1,MSOP-10_3x3mm_P0.5mm,C49851,"Texas Instruments INA226AIDGSR (current and voltage monitor, I2C, VSSOP-10)",surface-mount,U1 current monitor
+TPS62933F,U2,SOT-583-8,C5219272,"Texas Instruments TPS62933FDRLR (3 A step-down converter, forced PWM, SOT-583)",surface-mount,U2 step-down converter
+TLV333,U3,SOT-23-5,C473369,"Texas Instruments TLV333IDBVR (zero-drift op-amp, SOT-23-5)",surface-mount,U3 current loop
+74LVC1G74,U4,VSSOP-8_2.3x2mm_P0.5mm,C503431,"Nexperia 74LVC1G74DC,125 (D flip-flop with set and reset, VSSOP-8)",surface-mount,U4 trip latch
+TLV9032,"U5,U6",MSOP-8_3x3mm_P0.65mm,C3658717,"Texas Instruments TLV9032DGKR (two push-pull comparators, VSSOP-8)",surface-mount,U5 block too hot / sensor open; U6 rail too high / too much current
