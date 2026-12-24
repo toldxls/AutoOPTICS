@@ -146,6 +146,11 @@ and the changelog to have that version's notes; on a firmware tag, the tag to
 match the firmware's version and the changelog to have its notes. A release
 that existing copies would refuse can't get through.
 
+GitHub is sometimes short of Macs, and then the Mac launcher's job is cancelled
+after a quarter of an hour without having run. A second workflow
+(`.github/workflows/rerun.yml`, with `tools/ci-rerun.sh`) asks for such a job
+again, up to four attempts in all. It leaves a test that really failed alone.
+
 **Recordings.** A recording under 300 KB can be committed in `data/`. A bigger
 one goes on the Recordings release with `tools/add-recording.sh`; see
 [`data/README.md`](../data/README.md).

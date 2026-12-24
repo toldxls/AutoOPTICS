@@ -1,0 +1,36 @@
+name: Re-run jobs that never got a machine
+
+# GitHub is sometimes short of Macs. When it is, the Mac launcher's job waits a
+# quarter of an hour, is cancelled without having run a step, and leaves the
+# whole CI run red. This asks for those jobs again, a few times, so that nobody
+# has to press "Re-run failed jobs" by hand. A test that really failed is left
+# alone. The deciding is done by tools/ci-rerun.sh.
+#
+# It runs from the copy of this file on main, whichever branch or tag the CI
+# run was for, and it never checks out or runs anything from that branch.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write    # to ask for the re-run
+  checks: read      # to read GitHub's note on why a job was cancelled
+  contents: read
+
+jobs:
+  rerun:
+    name: Look at why the run failed
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: tools/ci-rerun.sh "$GITHUB_REPOSITORY" "$RUN_ID" "$ATTEMPT"
