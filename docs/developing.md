@@ -67,8 +67,8 @@ Nothing in it touches a board. It runs:
   Mac zip and launches the app inside it. Nothing is opened and the screen's
   real addresses are never touched.
 
-CI runs the same on GitHub for every push and every tag, and it's worth running
-`tools/test.sh` yourself after any change. CI also runs the one test that needs
+CI runs the same on GitHub for every push to main and every pull request, and
+it's worth running `tools/test.sh` yourself after any change. CI also runs the one test that needs
 Windows:
 
 - **The Windows launcher** (`tests/launchers/windows.ps1`): the launcher as it
@@ -140,11 +140,13 @@ screen carries the matching public key. Keep a backup somewhere safe: if it's
 lost, a new key has to be made, existing copies will refuse anything signed
 with it, and everyone will need to download the new version themselves.
 
-**CI.** GitHub runs the tests on every push and every tag. On a screen tag it
-also requires the tag to match the screen's version, the signature to verify
-and the changelog to have that version's notes; on a firmware tag, the tag to
-match the firmware's version and the changelog to have its notes. A release
-that existing copies would refuse can't get through.
+**CI.** GitHub runs the tests on every push to main and every pull request. A
+release tag runs only the static checks, because a tag is pushed together with
+main at the same commit and main's run has tested the rest. On a screen tag
+those checks also require the tag to match the screen's version, the signature
+to verify and the changelog to have that version's notes; on a firmware tag,
+the tag to match the firmware's version and the changelog to have its notes. A
+release that existing copies would refuse can't get through.
 
 GitHub is sometimes short of Macs, and then the Mac launcher's job is cancelled
 after a quarter of an hour without having run. A second workflow

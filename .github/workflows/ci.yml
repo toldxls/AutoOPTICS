@@ -1,10 +1,15 @@
 name: CI
 
-# Every push, pull request and release tag runs the same checks as tools/test.sh,
-# and the one test that needs Windows. On a screen tag (v1.2.3) the tag must
-# match the screen's version and the update signature must verify: a release
-# that existing copies would refuse cannot pass. On a firmware tag
-# (firmware-v1.2.3) the tag must match the firmware's version.
+# Every push to main and every pull request runs the same checks as
+# tools/test.sh, and the one test that needs Windows.
+#
+# A release tag runs the static checks only. A tag is always pushed together
+# with main, at the same commit, so main's run has already tested everything
+# else, and running it all a second time only doubles the wait for a Mac. What
+# a tag adds is checked there: on a screen tag (v1.2.3) the tag must match the
+# screen's version and the update signature must verify, so a release that
+# existing copies would refuse cannot pass; on a firmware tag (firmware-v1.2.3)
+# the tag must match the firmware's version.
 
 on:
   push:
@@ -33,13 +38,16 @@ jobs:
           FIRMWARE_TAG: ${{ startsWith(github.ref, 'refs/tags/firmware-v') && github.ref_name || '' }}
         run: tests/checks.sh
       - name: Probe (does this browser keep storage across a reload?)
+        if: github.ref_type != 'tag'
         continue-on-error: true
         run: node tests/screen/probe-storage.mjs 4
       - name: Screen tests in headless Chrome
+        if: github.ref_type != 'tag'
         run: tests/screen/run.sh
 
   firmware-simulation:
     name: Firmware against a simulated ADC and stage
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -47,6 +55,7 @@ jobs:
 
   firmware-build:
     name: Firmware build for the Feather
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -70,6 +79,7 @@ jobs:
   # launcher's test, which extracts one and starts the launcher inside it.
   package:
     name: Release zips
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -82,6 +92,7 @@ jobs:
 
   launcher-mac:
     name: Mac launcher
+    if: github.ref_type != 'tag'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -91,6 +102,7 @@ jobs:
   # The only place the Windows launcher is ever run before a release.
   launcher-windows:
     name: Windows launcher
+    if: github.ref_type != 'tag'
     runs-on: windows-latest
     needs: package
     timeout-minutes: 10
