@@ -53,7 +53,7 @@ Sent once a second.
 | 16 | the host stopped talking while the heater was enabled |
 | 32 | the block is not responding to heat (trip only, never live) |
 | 64 | carrier rev G: the board's own cutoff latch turned the heater supply off (trip only, never live) |
-| 128 | carrier rev G: the heater is not taking the current it was asked to: none, too much, or no voltage across it (trip only, never live) |
+| 128 | carrier rev G: the heater has no steady supply, or is not taking the current it was asked to: none, too much, or no voltage across it (trip only, never live) |
 
 ### Configuration
 
@@ -110,7 +110,9 @@ Sent once a second.
 | `loop held up; measurement repeated` | a measurement cycle was interrupted |
 | `refused: the board's own cutoff will not reset` | `mode pi` or `mode man` on carrier rev G while something holds its cutoff latch tripped (firmware only) |
 | `the board's own cutoff turned the heater off: the block got too hot, the block sensor's lead is open, the heater current was too high, or the heater supply is faulty` | carrier rev G's latch tripped while the heater was on; fault bit 64 latches (firmware only) |
-| `no heater current: check the heater's leads, and that the adapter is plugged in` | carrier rev G: under a quarter of the current asked for, three seconds running; fault bit 128 latches (firmware only) |
+| `refused: on this board the block sensor must be on NTC BLOCK, which its over-temperature trip watches` | `swap 1` on carrier rev G, whose own trip is wired to that terminal (firmware only, from 0.4.1) |
+| `no steady heater supply: check that the adapter is plugged in, and that it can give 1 A` | carrier rev G: the heater rail under 1.5 V, or dropping out, three seconds running with the supply enabled; fault bit 128 latches (firmware only, from 0.4.1) |
+| `no heater current: check the heater's leads` | carrier rev G: under a quarter of the current asked for, with the rail up, three seconds running; fault bit 128 latches (firmware only) |
 | `more heater current than was asked for: the board's current regulator is not in control` | carrier rev G: clearly more current than asked for, three seconds running; fault bit 128 latches (firmware only) |
 | `the heater reads as a short circuit: check its leads` | carrier rev G: under 0.5 Ω across the heater, three seconds running; fault bit 128 latches (firmware only) |
 
@@ -141,7 +143,7 @@ One command per line.
 | `maxduty <0..1>` | power limit | configuration |
 | `tmax <°C>` | over-temperature cutoff, 20 to 60. A setpoint above the new cutoff − 1 is lowered to it | configuration |
 | `link <3..3600>` | host-link timeout in seconds. It can't be turned off | configuration |
-| `swap 0\|1` | 0 = A0 block, A1 oil; 1 = reversed. Only while off | configuration |
+| `swap 0\|1` | 0 = A0 block, A1 oil; 1 = reversed. Only while off, and carrier rev G takes 0 only | configuration |
 | `sense 0\|1` | 0 = read the sensors against the board's ground; 1 = against A3, the carrier's sense wire. Only while off, and 1 is refused unless A3 really is tied to the sensors' ground. From firmware 0.3.1 | configuration |
 | `clear` | clear a latched trip | `fault cleared` |
 | `get` | report the configuration | configuration |

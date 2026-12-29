@@ -32,7 +32,7 @@
 #include <stdlib.h>
 #include "bootloader.h"
 
-#define FW_VERSION "0.4.0"
+#define FW_VERSION "0.4.1"
 
 // ---- hardware ---------------------------------------------------------------
 const uint8_t HEATER_PIN = 6;      // the MOSFET's gate; on carrier rev G, the heater supply's enable
@@ -250,7 +250,17 @@ bool heaterOn = false;
 bool boardG = false;       // carrier rev G: steady current drive and a cutoff latch on the board
 uint16_t dacCode = 0;      // what the DAC was last set to
 uint32_t enabledAtMs = 0;  // when the heater supply was last enabled
-const uint32_t DAC_HOLD_MS = 20;  // the step-down's soft start is about 1.3 ms
+const uint32_t DAC_HOLD_MS = 20;  // the step-down's soft start is about 1.5 ms
+// Rev G: has the heater rail come up? The monitor's bus reading is that rail
+// (1.8 V, less 0.04 V in the shunt at full current); 1.5 V is clear of both it
+// and a rail that is missing or sagging. If the rail's voltage is ever changed
+// on the board, this has to follow.
+const double RAIL_UP_V = 1.5;
+const uint32_t RAIL_POLL_MS = 20;    // the monitor has a fresh reading every 35 ms
+const uint32_t RAIL_GRACE_MS = 200;  // a supply just enabled is not yet a missing one
+bool railUp = false;       // the monitor has seen the rail up since the supply was enabled
+bool railDropped = false;  // it was up and went down, since the heater was last checked
+uint32_t railPolledMs = 0;
 bool monOk = false;        // a current monitor answered at start-up
 bool monRead = false;      // it has been read in this cycle
 double monAmps = NAN;      // heater current while the heater is on, A
@@ -308,22 +318,29 @@ static void writeDac(uint16_t code) {
 // Up to rev F, `on` is the MOSFET. On rev G, `on` is the heater supply's enable
 // and `power` sets the current.
 //
-// On rev G the DAC is at zero whenever the supply is disabled, and stays there
-// for DAC_HOLD_MS after it is enabled. The current loop on the board is an
-// integrator: asked for current while the supply is down, it winds its output
-// up to the rail, and when the supply then arrives the pass transistor is fully
-// on until the loop has unwound (simulated: 1.1 A for some milliseconds, over
-// the board's 0.9 A trip). With the DAC at zero the loop rests at zero, and the
-// current is only asked for once the supply has come up.
+// On rev G the DAC is at zero whenever the supply is disabled, stays there for
+// DAC_HOLD_MS after it is enabled, and then until the monitor has seen the
+// heater rail up (serviceRail). The current loop on the board is an
+// integrator: asked for current while the rail is down, it winds its output up
+// to its own supply, and when the rail then arrives the pass transistor is
+// fully on until the loop has unwound (simulated: 1.1 A for some milliseconds,
+// over the board's 0.9 A trip). With the DAC at zero the loop rests at zero,
+// and the current is only asked for once there is a rail to draw it from.
+// Enabling the supply does not promise one: the adapter may not be plugged in.
+// A board whose monitor does not answer cannot tell, and goes by the time alone.
 static void setHeater(bool on, double power = 0.0) {
   if (boardG && !on) writeDac(0);  // the current goes to zero before the supply does
   if (on != heaterOn) {
     heaterOn = on;
-    if (on) enabledAtMs = millis();
+    railUp = railDropped = false;
+    if (on) enabledAtMs = railPolledMs = millis();
     digitalWrite(HEATER_PIN, on ? HIGH : LOW);
     digitalWrite(LED_BUILTIN, on ? HIGH : LOW);
   }
-  if (boardG && on) writeDac(millis() - enabledAtMs >= DAC_HOLD_MS ? dacFor(power) : 0);
+  if (boardG && on) {
+    bool ready = millis() - enabledAtMs >= DAC_HOLD_MS && (railUp || !monOk);
+    writeDac(ready ? dacFor(power) : 0);
+  }
 }
 
 // ---- rev G: the cutoff latch on the board ---------------------------------------
@@ -723,13 +740,17 @@ static uint8_t checkSenseWire() {
 
 // ---- rev G: is the heater taking the current it was asked to? -------------------
 // The board sets the heater current and measures it, and measures the voltage
-// across the heater. Three things those can show that nothing else notices in
+// across the heater. Four things those can show that nothing else notices in
 // time, each latching FAULT_HEATER once it has been seen HEATER_BAD_CYCLES
 // seconds in a row:
 //
-//   hardly any current when a real one was asked for: the heater is unplugged,
-//   a lead is broken, or the adapter is not plugged in. (Without this the block
-//   simply fails to warm, and FAULT_NO_RESPONSE says so five minutes later.)
+//   no heater rail with the supply enabled, or one that keeps dropping out
+//   (serviceRail): the adapter is not plugged in, or cannot hold its voltage
+//   under the heater's load. This is judged at any power.
+//
+//   hardly any current when a real one was asked for: the heater is unplugged
+//   or a lead is broken. (Without these two the block simply fails to warm,
+//   and FAULT_NO_RESPONSE says so five minutes later.)
 //
 //   clearly more current than was asked for: the board's regulator is not in
 //   control. The board's own trip only acts above 0.86 A.
@@ -751,8 +772,17 @@ static void heaterCheck() {
     heaterBadCount = 0;
     return;
   }
-  if (asked >= HEATER_MIN_A && monAmps < 0.25 * asked) {
-    why = "no heater current: check the heater's leads, and that the adapter is plugged in";
+  bool dropped = railDropped;
+  railDropped = false;
+  if (!railUp || dropped) {
+    // Nothing is being asked of a rail that is not there (setHeater), so this
+    // is judged whatever the power, and before the heater's own current is. A
+    // rail that is up now but went down during this second counts as well: an
+    // adapter that sags under the heater's load comes back as soon as the
+    // load is taken off it, over and over.
+    if (millis() - enabledAtMs >= RAIL_GRACE_MS) why = "no steady heater supply: check that the adapter is plugged in, and that it can give 1 A";
+  } else if (asked >= HEATER_MIN_A && monAmps < 0.25 * asked) {
+    why = "no heater current: check the heater's leads";
   } else if (monAmps > asked + fmax(0.1, 0.3 * asked)) {
     why = "more heater current than was asked for: the board's current regulator is not in control";
   } else if (monAmps >= HEATER_MIN_A && isfinite(monVolts) && monVolts < HEATER_SHORT_OHMS * monAmps) {
@@ -917,6 +947,26 @@ static void serviceHeater(uint32_t now) {
   setHeater(on);
 }
 
+// Rev G: watch the heater rail while the supply is enabled, so that setHeater
+// asks for current only when there is a rail. The monitor averages its bus
+// reading over 18 ms and has a fresh one every 35 ms, so a rail it calls up has
+// been up for most of that time. A rail that drops (the adapter pulled out, or
+// sagging under its load) takes the DAC to zero at the next poll. With nothing
+// asked of it the loop on the board unwinds in under 50 ms (simulated), and a
+// rail that has come back shows here no sooner than 35 ms after it did.
+static void serviceRail(uint32_t now) {
+  if (!boardG || !monOk || !heaterOn || now - railPolledMs < RAIL_POLL_MS) return;
+  railPolledMs = now;
+  uint16_t raw = 0;
+  if (!monReadReg(MON_REG_BUS, raw)) {
+    railUp = true;  // cannot tell: carry on as a board without a monitor would
+    return;
+  }
+  bool up = raw * 1.25e-3 >= RAIL_UP_V;
+  if (railUp && !up) railDropped = true;
+  railUp = up;
+}
+
 // A switched heater's current only means something while the MOSFET is on: read
 // the monitor once per window, after it has been on long enough for two fresh
 // conversions.
@@ -1036,6 +1086,11 @@ static bool handleLine(char *line) {
   if (!strcmp(cmd, "swap")) {
     if (mode != MODE_OFF) {
       sendMsg("refused: turn the heater off before swapping channels");
+    } else if (boardG && arg != NULL && !strcmp(arg, "1")) {
+      // Rev G's own over-temperature trip is wired to the NTC BLOCK terminal
+      // (A0) and nothing here can move it. With the sensors exchanged it would
+      // be watching the oil, which runs well below the block.
+      sendMsg("refused: on this board the block sensor must be on NTC BLOCK, which its over-temperature trip watches");
     } else if (arg != NULL && (!strcmp(arg, "0") || !strcmp(arg, "1"))) {
       swapChannels = (arg[0] == '1');
       coldRef = NAN;  // the block reference belonged to the other sensor
@@ -1311,6 +1366,7 @@ void loop() {
   serviceAdc(now);
   if (adcState == ADC_DONE || adcState == ADC_FAILED) processCycle(now);
 
+  serviceRail(now);
   serviceHeater(now);
   serviceMonitor(now);
 }

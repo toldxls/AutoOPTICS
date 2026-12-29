@@ -20,8 +20,9 @@ but nothing here has carried a current. Revision F, in
   [revision F guide](../carrier/README.md) describes that side; nothing in it
   has changed, pad for pad.
 - Takes a wall adapter on a barrel jack (5.5 mm barrel, 2.0 mm pin, centre
-  positive), 5 V to 12 V. A two-way screw terminal marked `DC IN` is wired in
-  parallel with the jack for a supply that has bare leads.
+  positive), 5 V to 12 V. The common 5.5 × 2.1 mm plug fits it. A two-way
+  screw terminal marked `DC IN` is wired in parallel with the jack for a
+  supply that has bare leads.
 - Drives the heater with a steady current from 0 to 0.78 A, set by the
   firmware. The Adafruit MOSFET driver breakout of earlier revisions is gone;
   its job is done on the board.
@@ -46,9 +47,9 @@ jack / DC IN ── reverse-polarity switch ── fuse ── step-down to 1.8 
 - **Input.** A resettable fuse (1.5 A hold), a transient suppressor, and
   ceramic and electrolytic capacitors follow it.
 - **Step-down.** A TPS62933F converter (U2) makes a 1.8 V rail from the
-  adapter's voltage. It switches at 638 kHz, a frequency chosen to sit midway
-  between two multiples of the temperature ADC's 256 kHz, where that ADC
-  rejects interference least.
+  adapter's voltage. It switches at 638 kHz. The temperature ADC rejects
+  interference least at multiples of its own 256 kHz, and 638 kHz sits midway
+  between two of them (512 and 768 kHz).
 - **Current regulator.** The heater sits between the rail and a MOSFET (Q2)
   that is held partly on. An op-amp (U3) compares the voltage across a 0.1 Ω
   resistor under the MOSFET with a level set by the Feather's DAC, and turns
@@ -81,11 +82,20 @@ Four comparators watch the board, and any one of them trips a latch:
 
 The ranges are every tolerance at its worst, added up. The first two watch the
 block sensor's own divider, the node the ADC reads, through a 10 kΩ resistor.
+That node is the `NTC BLOCK` terminal, and nothing in the firmware can point
+the cutoff at the other one: the sensor in the block has to be wired to
+`NTC BLOCK`.
 
 The latch, once tripped, disables the step-down and clamps the pass
 transistor's gate to ground. Either alone stops the heater current. It stays
 tripped until the firmware resets it, and a reset does nothing while a trip is
-still present. The latch powers up tripped.
+still present.
+
+A 100 nF capacitor on the latch's fault line holds it tripped while the 3.3 V
+rail comes up, as long as that rail rises in a few milliseconds. The
+comparators' datasheet no longer promises a known output at power-up, so
+nothing else does. A latch that came up set would still heat nothing: the
+supply also needs pin 6 high, and the current setting rests at zero.
 
 The step-down's enable needs two things at once: the latch set, and the
 Feather's pin 6 high. A Feather that is in reset, absent or unpowered holds the
@@ -114,25 +124,45 @@ those positions does a supply pin meet anything but an empty contact.
 
 ## Firmware
 
-Revision G needs firmware 0.4.0 or later. That firmware runs on every board
+Revision G needs firmware 0.4.1 or later. That firmware runs on every board
 and tells them apart by pin 11.
 
-One rule of the firmware belongs with the board. The DAC is at zero whenever
-the heater supply is disabled, and for the first 20 ms after it is enabled.
-The current regulator is an integrator: asked for current while the supply is
-down, it winds its output up to the rail, and when the supply arrives the pass
-transistor is fully on until the loop has unwound. Simulated, that is 1.1 A
-for some milliseconds, enough to trip the over-current comparator. Nothing on
-the board enforces the rule.
+Two rules of the firmware belong with the board.
+
+**No current is asked for until the heater rail is up.** The DAC is at zero
+whenever the heater supply is disabled, for the first 20 ms after it is
+enabled, and from then until the current monitor reads at least 1.5 V on the
+rail. Enabling the supply does not make a rail: the adapter may not be plugged
+in. The current regulator is an integrator. Asked for current while the rail
+is down, it winds its output up to its own supply, and when the rail arrives
+the pass transistor is fully on until the loop has unwound. Simulated, that is
+up to 1.3 A for about a millisecond, which with most parts is enough to trip
+the over-current comparator. With the DAC at zero the loop is back at rest
+within 50 ms. A rail that stays away for three seconds, or keeps dropping out
+under load, is fault 128, and the message names the adapter. Nothing on the
+board enforces this rule, and a constant in the firmware (`RAIL_UP_V`) has to
+follow the rail if its voltage is ever changed.
+
+**`swap 1` is refused.** On earlier boards that command tells the firmware
+that the block sensor is on the other input. Here it would leave the board's
+cutoff watching the oil sensor, which runs well below the block.
 
 ## Connections
 
 - **Adapter:** 5 V at 1 A or more is enough. 9 V and 12 V adapters work as
-  well. The barrel's centre is positive.
+  well. The barrel's centre is positive, and the plug is 5.5 × 2.1 mm; a
+  5.5 × 2.5 mm plug goes in but does not grip the pin.
+- **No more than 18 V.** The transient suppressor across the input (D2)
+  starts to conduct at 20 V. A 19 V laptop supply is at its edge, and a 24 V
+  adapter drives it hard until it fails or the fuse opens.
 - **`DC IN`:** `+` and `−` as marked, in parallel with the jack. One or the
-  other is used, not both.
+  other is used, not both. The fuse can interrupt 20 A at most, which any wall
+  adapter stays under; a battery or a large bench supply on these terminals
+  needs a fuse of its own.
 - **`HEATER`:** the heater's two leads, either way round.
-- **`NTC BLOCK`, `NTC OIL`:** as on revision F.
+- **`NTC BLOCK`:** the sensor in the block, and only that one: the board's
+  cutoff watches this terminal.
+- **`NTC OIL`:** as on revision F.
 
 ## First power-up
 
@@ -213,6 +243,9 @@ makers' own models.
   catches it within three seconds from the heater's voltage and current
   (fault 128), along with a heater that is unplugged and a current that is
   more than was asked for. That check has only run in simulation.
+- A supply that dips for less than about 50 ms is over before the firmware
+  can take the current setting to zero. The regulator overshoots as the rail
+  returns, and the over-current trip is what answers it.
 - The heater's own resistance has not been measured. The rail is 1.8 V to
   leave room for it, and can come down once it is known, which lowers the heat
   in the pass transistor.

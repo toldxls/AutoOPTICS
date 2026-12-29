@@ -8,6 +8,47 @@ The notes for a release are written here first. `tools/release.sh` and
 `tools/release-firmware.sh` publish the section for the version being released
 as that release's notes on GitHub, and refuse to go on without one.
 
+## Firmware 0.4.1 (29 December 2026)
+
+Two changes, both for carrier revision G, which isn't built yet. On every
+board that exists this behaves as 0.4.0 did. Like 0.4.0 it has run in
+simulation only.
+
+Both come out of a review of the revision G design.
+
+- **No current is asked for until the heater rail is really there.** 0.4.0
+  waited 20 ms after enabling the supply and then asked, whether or not an
+  adapter was plugged in. With no rail the board's current regulator winds
+  itself up, and overshoots when the rail arrives: about 1.1 A for a
+  millisecond, often enough to trip the board's own cutoff and blame the
+  board. The firmware now watches the rail on the current monitor and asks
+  only once it reads 1.5 V or more. If the rail drops during a run the request
+  goes back to zero within a fifth of a second and comes back by itself when
+  the rail does.
+- **A missing or weak adapter is its own message.** After three seconds
+  without a steady rail the heater turns off with fault 128 and "no steady
+  heater supply: check that the adapter is plugged in, and that it can give
+  1 A". That covers an adapter whose voltage collapses each time the heater
+  draws current, and it is judged at any power: 0.4.0 could not tell below
+  about 0.1 A. "No heater current" now means the heater's leads only.
+- **`swap 1` is refused on revision G.** The board's own cutoff is wired to the
+  `NTC BLOCK` terminal. With the two sensors exchanged and swapped back in
+  software it would have been watching the oil, which runs well below the
+  block. The block sensor has to be on `NTC BLOCK`; `swap 0` is accepted as
+  before, and earlier boards still take either.
+
+One thing it can't do: a dip in the supply shorter than about 50 ms is over
+before the firmware sees it. The regulator overshoots as before and the
+board's cutoff answers it.
+
+### Tests
+
+401 checks, up from 374. The tests' model of the board now has an adapter
+that can be unplugged or too weak, a regulator that winds up, and a current
+monitor that averages over 35 ms as the real one is set to. Seventeen
+deliberate faults were put into the new code; sixteen were caught, and the
+last makes no difference to what the board does.
+
 ## Screen 0.10.0 (23 December 2026)
 
 Two additions: a camera that watches the grain, and support for firmware 0.4.0

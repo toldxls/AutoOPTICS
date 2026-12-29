@@ -12,6 +12,7 @@
 //   wrap       millis() rolling over
 //   revf       a carrier up to rev F: the current monitor beside a switched heater
 //   revg       carrier rev G: steady current drive and the board's own cutoff latch
+//   revgnomon  carrier rev G whose current monitor does not answer at start-up
 //   sweep      random sessions on a healthy stage: must never trip (seed = argv[2])
 //   protocol   every case in tests/protocol-cases.tsv (its path = argv[2]): the same
 //              list the screen's simulator and the tests' pretend board are run against
@@ -48,6 +49,16 @@ static bool earlyDac = false;            // the DAC asked for current with the s
 static double leakAmps = 0.0;            // the pass transistor lets this much through on top of what is asked
 static bool passShorted = false;         // the pass transistor has failed fully on
 static bool buckShorted = false;         // the step-down has failed: the adapter's 5 V is on the rail
+static bool supplyOn = true;             // the heater's supply is there: the bench supply switched on, or rev G's adapter plugged in
+// The current loop on the board is an integrator. Asked for more current than the rail can push through
+// the heater (no adapter, heater unplugged), it runs its output up to its own supply and stays there, with
+// the pass transistor fully on. If the current then becomes available, all of it flows until the loop has
+// come back down. It only comes down by itself with the DAC at zero, which takes about 50 ms.
+static bool woundUp = false;
+static bool everWound = false;           // it has been wound up at some point since this was last cleared
+static uint32_t dacZeroMs = 0;           // when the DAC last stopped asking for current
+static const uint32_t UNWIND_MS = 50;    // simulated: back at zero 47 ms after the DAC is
+static double adapterOhms = 0.0;         // a weak adapter: the rail sags by this much for each amp the heater draws
 static const double TRIP_HOT_C = 37.95, TRIP_AMPS = 0.899, TRIP_RAIL_V = 2.49;
 static bool hardwareTrip() {
   // The latch's comparator watches whatever is on A0, which is the block sensor as built.
@@ -59,11 +70,18 @@ static bool hardwareTrip() {
 static void settleBoardG() {
   for (int pass = 0; pass < 2; pass++) {
     bool enabled = latch && g_heaterPin;
-    railVolts = buckShorted ? 5.0 : (enabled ? 1.8 : 0.0);
-    double most = railVolts / (heaterOhms + 0.05 + 0.1 + 0.06);      // shunt, sense resistor, transistor fully on
+    railVolts = !supplyOn ? 0.0 : buckShorted ? 5.0 : (enabled ? 1.8 : 0.0);      // supplyOn: the adapter is plugged in
+    double most = railVolts / (heaterOhms + 0.05 + 0.1 + 0.06 + adapterOhms);      // shunt, sense resistor, transistor fully on
     // The DAC's buffer cannot be relied on below 0.2 V: take it as sitting there.
-    double asked = (fmax(dacVolts, 0.2) * (1000.0 / 35800.0) - 3.3 * (10000.0 / 4710000.0)) / 0.1;
-    double amps = passShorted ? most : (latch ? fmin(fmax(asked, 0.0) + leakAmps, most) : 0.0);     // a tripped latch clamps the gate
+    double asked = fmax((fmax(dacVolts, 0.2) * (1000.0 / 35800.0) - 3.3 * (10000.0 / 4710000.0)) / 0.1, 0.0);
+    if (asked == 0.0 && g_ms - dacZeroMs >= UNWIND_MS) woundUp = false;
+    double amps = passShorted ? most : (latch ? fmin(asked + leakAmps, most) : 0.0);     // a tripped latch clamps the gate
+    if (latch && !passShorted) {
+      // Wound up and the current is there to be had: all of it flows, whatever the DAC says by now.
+      if (woundUp && most > 0.01 && most >= asked) { amps = most; woundUp = false; }
+      else if (asked > 0.0 && most < asked) woundUp = everWound = true;
+    }
+    railVolts -= adapterOhms * amps;
     heaterAmps = amps;
     if (hardwareTrip()) latch = false;
   }
@@ -86,6 +104,7 @@ void boardDigitalWrite(uint8_t pin, uint8_t v) {
 }
 void boardAnalogWrite(uint8_t pin, int counts) {
   if (pin != A0) return;
+  if (dacVolts > 0.25 && 3.3 * counts / 4095.0 <= 0.25) dacZeroMs = g_ms;
   dacVolts = 3.3 * counts / 4095.0;
   if (revG && dacVolts > 0.25 && (!g_heaterPin || g_ms - enabledMs < 20)) earlyDac = true;
   if (revG) settleBoardG();
@@ -119,7 +138,6 @@ static double tBlock = 22.0, tOil = 22.0;
 static double pEff = 0.0;                // heater power that has reached the block
 static double tLoose = 22.0;             // what a bead hanging in the air reads
 static bool blkLoose = false;            // block bead has come out of the block
-static bool supplyOn = true;             // heater supply switched on
 static double ambientRate = 0.0;         // room drift, C per second
 static double sensorOffset[2] = {0.0, 0.0};
 static bool plantFrozen = false;         // true: the test sets temperatures by hand
@@ -137,7 +155,7 @@ static void advancePlant(uint32_t ms) {
   for (uint32_t i = 0; i < ms; i++) {
     if (!plantFrozen) {
       double p = (g_heaterPin && supplyOn) ? plant.pFull : 0.0;
-      if (revG) { settleBoardG(); p = supplyOn ? heaterAmps * heaterAmps * 1.27 : 0.0; }     // 1.27 ohm of it is in the block
+      if (revG) { settleBoardG(); p = heaterAmps * heaterAmps * 1.27; }     // 1.27 ohm of it is in the block
       if (plant.lag > 0.0) pEff += (p - pEff) / plant.lag * 0.001; else pEff = p;
       plant.ambient += ambientRate * 0.001;
       tBlock += (pEff - plant.loss * (tBlock - plant.ambient)) / plant.heatCap * 0.001;
@@ -153,8 +171,14 @@ static void advancePlant(uint32_t ms) {
   Wire.tempC[OIL] = tOil + sensorOffset[OIL];
   // What the current monitor sees. On rev G: the rail side of the heater. On a switched board: the
   // bench supply, 0.5 A through 1.4 ohm while the MOSFET is on, resting at its 0.99 V limit otherwise.
-  if (revG) { settleBoardG(); Wire.monAmps = supplyOn ? heaterAmps : 0.0; Wire.monBusVolts = fmax(0.0, railVolts - heaterAmps * 0.05); }
-  else { Wire.monAmps = g_heaterPin && supplyOn ? 0.5 : 0.0; Wire.monBusVolts = supplyOn ? (g_heaterPin ? 0.70 : 0.99) : 0.0; }
+  // As the firmware sets the monitor up, each register is the mean of the last 35 ms and is replaced every 35 ms.
+  double ampsNow, busNow;
+  if (revG) { settleBoardG(); ampsNow = heaterAmps; busNow = fmax(0.0, railVolts - heaterAmps * 0.05); }
+  else { ampsNow = g_heaterPin && supplyOn ? 0.5 : 0.0; busNow = supplyOn ? (g_heaterPin ? 0.70 : 0.99) : 0.0; }
+  static double sumAmps = 0.0, sumBus = 0.0;
+  static uint32_t sumMs = 0;
+  sumAmps += ampsNow * ms; sumBus += busNow * ms; sumMs += ms;
+  if (sumMs >= 35) { Wire.monAmps = sumAmps / sumMs; Wire.monBusVolts = sumBus / sumMs; sumAmps = sumBus = 0.0; sumMs = 0; }
 }
 
 static void step() {
@@ -277,7 +301,7 @@ static int groupMain() {
   }
   send("get"); run(0.1);
   t = lastLineWith("\"cfg\"");
-  check(t.find("\"fw\":\"0.4.0\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
+  check(t.find("\"fw\":\"0.4.1\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
   check(field(t, "kp") == 4 && field(t, "ki") == 0.016, "a freshly started board has the gains measured on the stage: kp 4, ki 0.016");
   check(Wire.begins == 1, "the I2C peripheral is started once");
   check(t.find("\"drive\":\"sw\"") != std::string::npos && field(t, "ifull") == 0 && field(t, "mon") == 0 && field(t, "hardmax") == 60,
@@ -1088,7 +1112,7 @@ static const Plant STAGE = {22.0, 34.0, 34.0 / 590.0, 0.0, 0.68, 17.0, 10.0};
 static void resetG() {
   send("off"); send("clear"); send("link 10"); send("maxduty 1"); send("tmax 37"); send("sp 25"); send("kp 4"); send("ki 0.016");
   Wire.open[0] = Wire.open[1] = Wire.shorted[0] = Wire.shorted[1] = false;
-  passShorted = buckShorted = false; heaterOhms = 1.40; leakAmps = 0.0;
+  passShorted = buckShorted = false; heaterOhms = 1.40; leakAmps = 0.0; adapterOhms = 0.0;
   plant = STAGE; plantFrozen = false; autoPing = true; blkLoose = false; supplyOn = true;
   tBlock = tOil = tLoose = plant.ambient; pEff = 0.0;
   run(3);
@@ -1183,11 +1207,9 @@ static int groupRevG() {
   heaterOhms = 1e6; run(1.5);
   check(trip() == 0 && modeIs("man"), "heater unplugged: a second or two of no current is not yet a fault");
   run(3);
-  check(trip() == 128 && modeIs("off") && !g_heaterPin && countOf("no heater current: check the heater's leads, and that the adapter is plugged in") == 1,
-        "after three, it is: off, fault 128, and it says to check the leads and the adapter");
-  resetG();
-  supplyOn = false; send("mode man"); send("duty 1"); run(6);
-  check(trip() == 128 && modeIs("off"), "adapter not plugged in: the same, within six seconds and not after five minutes");
+  check(trip() == 128 && modeIs("off") && !g_heaterPin && countOf("no heater current: check the heater's leads") == 1,
+        "after three, it is: off, fault 128, and it says to check the leads");
+  check(countOf("heater supply") == 0, "it does not blame the adapter: the rail was there");
   resetG();
   send("mode man"); send("duty 0.25"); run(5);
   heaterOhms = 0.05; run(4.5);
@@ -1209,6 +1231,93 @@ static int groupRevG() {
     check(clean, what);
     send("off"); run(1);
   }
+  resetG();
+
+  section("carrier rev G: the adapter");
+  // The firmware enables the supply, but only an adapter makes a rail. The current loop on the board winds up
+  // if it is asked for current with no rail, and then overshoots past the board's trip when the rail arrives.
+  everWound = false; Serial.out.clear();
+  supplyOn = false; send("mode man"); send("duty 1"); run(2);
+  check(g_heaterPin && latch && dacVolts == 0.0 && trip() == 0, "adapter not plugged in: the supply is enabled, and no current is asked of a rail that isn't there");
+  run(4);
+  check(trip() == 128 && modeIs("off") && !g_heaterPin && countOf("no steady heater supply: check that the adapter is plugged in, and that it can give 1 A") == 1,
+        "within six seconds it is fault 128, and it says to check the adapter");
+  check(!everWound && countOf("no heater current") == 0, "the loop was never wound up, and the heater's leads are not blamed");
+  resetG();
+  everWound = false;
+  supplyOn = false; send("mode man"); send("duty 0.01"); run(6);
+  check(trip() == 128 && modeIs("off") && !everWound, "the same at 1 % power, where the heater's own current is too small to judge");
+  resetG();
+  everWound = false; Serial.out.clear();
+  supplyOn = false; send("mode man"); send("duty 1"); run(1.6);
+  supplyOn = true;
+  { uint32_t t0 = g_ms; while (heaterAmps < 0.7 && g_ms - t0 < 1000) step();
+    check(g_ms - t0 >= 20 && g_ms - t0 <= 250 && fabs(heaterAmps - 0.78) < 0.004, "adapter plugged in a second and a half late: the current comes up within a quarter of a second of the rail"); }
+  run(3);
+  check(latch && trip() == 0 && modeIs("man") && !everWound && fabs(heaterAmps - 0.78) < 0.004, "with no overshoot for the board's trip to catch, and nothing to clear");
+  resetG();
+  for (double d : {1.0, 0.25, 0.02}) {
+    everWound = false; Serial.out.clear();
+    char cmd[32]; snprintf(cmd, sizeof cmd, "duty %.2f", d);
+    send("mode man"); send(cmd); run(5);
+    double before = heaterAmps;
+    supplyOn = false; run(0.2);
+    bool zeroed = dacVolts == 0.0;
+    run(1.8); supplyOn = true; run(3);
+    char what[160]; snprintf(what, sizeof what, "adapter pulled out for two seconds at %.0f %% power: the DAC goes to zero within 0.2 s, and the current comes back by itself with nothing tripped", 100 * d);
+    check(zeroed && latch && trip() == 0 && modeIs("man") && before > 0.05 && fabs(heaterAmps - before) < 0.004, what);
+    resetG();
+  }
+  everWound = false; Serial.out.clear();
+  send("sp 30"); send("mode pi"); run(30);
+  supplyOn = false; run(5);
+  check(trip() == 128 && modeIs("off") && countOf("no steady heater supply: check that the adapter is plugged in, and that it can give 1 A") == 1, "adapter pulled out during a hold and left out: fault 128 within five seconds, naming the adapter");
+  resetG();
+  // An adapter too weak for the heater. Its voltage is fine until current is drawn, so the rail comes back
+  // each time the firmware stops asking, and goes again as soon as it asks.
+  Serial.out.clear();
+  adapterOhms = 1.0; send("mode man"); send("duty 1"); run(6);
+  check(trip() == 128 && modeIs("off") && countOf("no steady heater supply: check that the adapter is plugged in, and that it can give 1 A") == 1,
+        "an adapter that sags to 1.1 V under the heater's load: fault 128 within six seconds, not a heater flickering on and off for ever");
+  resetG();
+  adapterOhms = 1.0; send("mode man"); send("duty 0.04"); run(8);
+  check(trip() == 0 && modeIs("man") && fabs(heaterAmps - 0.156) < 0.003, "the same adapter at a current it can supply is left alone");
+  resetG();
+  // Turned on a few hundredths of a second before each second's check, and off again after it: the supply is
+  // never enabled long enough for the monitor to have seen it, and that is not a missing adapter.
+  Serial.out.clear();
+  for (int i = 0; i < 6; i++) {
+    size_t n = telemCount(); while (telemCount() == n) step();
+    send("off"); run(0.96); send("mode man"); send("duty 1");
+  }
+  run(0.5);
+  check(trip() == 0 && countOf("heater supply") == 0, "a supply enabled only a moment before each of six checks in a row is not taken for a missing one");
+  resetG();
+  everWound = false;
+  for (double ohms : {1.07, 1.4, 1.9}) {
+    heaterOhms = ohms;
+    for (int i = 0; i < 12; i++) { send("mode man"); send("duty 1"); run(0.3 + 0.137 * i); send("off"); run(0.05 + 0.211 * i); }
+  }
+  check(trip() == 0 && !everWound && !earlyDac, "turned on and off at every interval from a twentieth of a second up, with a sound adapter and heater, the loop is never asked for what the rail cannot give");
+  resetG();
+  // A monitor that stops answering cannot say whether the rail is up. The firmware then does what a board
+  // without one does, and goes by the time since it enabled the supply.
+  send("mode man"); send("duty 0.25"); run(5);
+  Wire.monPresent = false; run(3);
+  check(modeIs("man") && trip() == 0 && fabs(heaterAmps - 0.39) < 0.003 && isNull(telem(), "i"), "the monitor stops answering during a run: the heating goes on, and only the reading is lost");
+  send("off"); run(1); send("mode man"); send("duty 0.25"); run(3);
+  check(modeIs("man") && trip() == 0 && fabs(heaterAmps - 0.39) < 0.003, "and the heater can still be turned on without it");
+  Wire.monPresent = true;
+  resetG();
+
+  section("carrier rev G: which terminal the block sensor is on");
+  Serial.out.clear();
+  send("swap 1"); run(0.3); send("get"); run(0.2);
+  check(countOf("refused: on this board the block sensor must be on NTC BLOCK, which its over-temperature trip watches") == 1 && field(lastLineWith("\"cfg\""), "swap") == 0,
+        "swap 1 is refused: the board's own trip watches the NTC BLOCK terminal, and nothing the firmware does can move it");
+  Serial.out.clear();
+  send("swap 0"); run(0.3);
+  check(countOf("refused") == 0 && field(lastLineWith("\"cfg\""), "swap") == 0, "swap 0 is accepted as on any board");
   resetG();
 
   section("carrier rev G: the firmware's own trips, while holding");
@@ -1238,9 +1347,42 @@ static int groupRevG() {
   g_ms += 19; setHeater(true, 1.0);
   check(dacVolts == 0.0, "and is still at zero 19 ms later");
   g_ms += 2; setHeater(true, 1.0);
-  check(dacVolts > 3.0, "and takes the power up from 20 ms on");
+  check(dacVolts == 0.0, "and after 20 ms, until the monitor has seen the rail");
+  { uint32_t t0 = g_ms;
+    while (dacVolts == 0.0 && g_ms - t0 < 500) { g_ms += 1; advancePlant(1); serviceRail(g_ms); setHeater(true, 1.0); }
+    check(dacVolts > 3.0 && g_ms - t0 <= 100, "which it has within a tenth of a second, and the power is taken up"); }
   setHeater(false);
   check(dacVolts == 0.0 && !g_heaterPin && !earlyDac, "off again: DAC to zero, supply disabled");
+  return finish();
+}
+
+// Carrier rev G with a current monitor that does not answer when the board starts.
+static int groupRevGNoMonitor() {
+  revG = true;
+  Wire.monPresent = false;
+  plant = STAGE;
+  setup();
+  run(4);
+  section("carrier rev G: the current monitor does not answer at start-up");
+  send("get"); run(0.1);
+  check(field(lastLineWith("\"cfg\""), "mon") == 0 && lastLineWith("\"cfg\"").find("\"drive\":\"dc\"") != std::string::npos, "cfg reports the steady-current board with no monitor");
+  send("mode man"); send("duty 0.25"); run(3);
+  check(modeIs("man") && trip() == 0 && latch && fabs(heaterAmps - 0.39) < 0.003, "the heater still works: with nothing to say whether the rail is up, the firmware goes by the time since it enabled the supply");
+  check(!earlyDac && isNull(telem(), "i") && isNull(telem(), "v"), "still not within the supply's first 20 ms, and with no current or voltage to report");
+  run(10);
+  check(trip() == 0 && modeIs("man"), "and nothing is judged about a heater it cannot measure");
+  send("off"); run(1);
+  // The wait does not rest on how the firmware happens to be arranged (power is normally taken up at the next
+  // one-second tick): asked for full power in the same instant as the enable, it still waits.
+  earlyDac = false;
+  setHeater(true, 1.0);
+  check(g_heaterPin && dacVolts == 0.0, "asked to enable the supply and give full power at once, the DAC stays at zero");
+  g_ms += 19; setHeater(true, 1.0);
+  check(dacVolts == 0.0, "and is still at zero 19 ms later");
+  g_ms += 2; setHeater(true, 1.0);
+  check(dacVolts > 3.0 && !earlyDac, "and takes the power up from 20 ms on");
+  setHeater(false);
+  check(dacVolts == 0.0 && !g_heaterPin, "off again: DAC to zero, supply disabled");
   return finish();
 }
 
@@ -1349,6 +1491,7 @@ int main(int argc, char **argv) {
   if (group == "wrap") return groupWrap();
   if (group == "revf") return groupRevF();
   if (group == "revg") return groupRevG();
+  if (group == "revgnomon") return groupRevGNoMonitor();
   if (group == "sweep") return groupSweep(argc > 2 ? (unsigned)atoi(argv[2]) : 1);
   if (group == "protocol") return groupProtocol(argc > 2 ? argv[2] : NULL);
   fprintf(stderr, "unknown group %s\n", group.c_str());

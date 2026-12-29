@@ -48,7 +48,7 @@
     { "bit": 16, "is": "the host stopped talking while the heater was enabled" },
     { "bit": 32, "is": "the block is not responding to heat (trip only, never live)" },
     { "bit": 64, "is": "carrier rev G: the board's own cutoff latch turned the heater supply off (trip only, never live)" },
-    { "bit": 128, "is": "carrier rev G: the heater is not taking the current it was asked to: none, too much, or no voltage across it (trip only, never live)" }
+    { "bit": 128, "is": "carrier rev G: the heater has no steady supply, or is not taking the current it was asked to: none, too much, or no voltage across it (trip only, never live)" }
   ],
 
   "config": {
@@ -86,7 +86,9 @@
       { "says": "loop held up; measurement repeated", "when": "a measurement cycle was interrupted" },
       { "says": "refused: the board's own cutoff will not reset", "when": "`mode pi` or `mode man` on carrier rev G while something holds its cutoff latch tripped (firmware only)" },
       { "says": "the board's own cutoff turned the heater off: the block got too hot, the block sensor's lead is open, the heater current was too high, or the heater supply is faulty", "when": "carrier rev G's latch tripped while the heater was on; fault bit 64 latches (firmware only)" },
-      { "says": "no heater current: check the heater's leads, and that the adapter is plugged in", "when": "carrier rev G: under a quarter of the current asked for, three seconds running; fault bit 128 latches (firmware only)" },
+      { "says": "refused: on this board the block sensor must be on NTC BLOCK, which its over-temperature trip watches", "when": "`swap 1` on carrier rev G, whose own trip is wired to that terminal (firmware only, from 0.4.1)" },
+      { "says": "no steady heater supply: check that the adapter is plugged in, and that it can give 1 A", "when": "carrier rev G: the heater rail under 1.5 V, or dropping out, three seconds running with the supply enabled; fault bit 128 latches (firmware only, from 0.4.1)" },
+      { "says": "no heater current: check the heater's leads", "when": "carrier rev G: under a quarter of the current asked for, with the rail up, three seconds running; fault bit 128 latches (firmware only)" },
       { "says": "more heater current than was asked for: the board's current regulator is not in control", "when": "carrier rev G: clearly more current than asked for, three seconds running; fault bit 128 latches (firmware only)" },
       { "says": "the heater reads as a short circuit: check its leads", "when": "carrier rev G: under 0.5 Ω across the heater, three seconds running; fault bit 128 latches (firmware only)" }
     ]
@@ -122,7 +124,7 @@
     { "name": "link", "form": "link <3..3600>", "does": "host-link timeout in seconds. It can't be turned off",
       "kind": "number", "min": 3, "max": 3600, "refused": "refused: link timeout must be 3 .. 3600 s", "answer": "cfg", "sets": "link" },
 
-    { "name": "swap", "form": "swap 0|1", "does": "0 = A0 block, A1 oil; 1 = reversed. Only while off",
+    { "name": "swap", "form": "swap 0|1", "does": "0 = A0 block, A1 oil; 1 = reversed. Only while off, and carrier rev G takes 0 only",
       "kind": "flag", "wrong": "swap needs 0 or 1", "answer": "cfg", "sets": "swap",
       "whileOff": "refused: turn the heater off before swapping channels" },
 
