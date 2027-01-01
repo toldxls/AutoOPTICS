@@ -32,7 +32,7 @@
 #include <stdlib.h>
 #include "bootloader.h"
 
-#define FW_VERSION "0.4.1"
+#define FW_VERSION "0.5.0"
 
 // ---- hardware ---------------------------------------------------------------
 const uint8_t HEATER_PIN = 6;      // the MOSFET's gate; on carrier rev G, the heater supply's enable
@@ -46,6 +46,11 @@ const uint8_t LATCH_RESET_PIN = 5;   // a rising edge sets the board's cutoff la
 const uint8_t LATCH_RUN_PIN = 9;     // high while the latch is set, low once it has cut the heater supply
 const uint8_t DAC_PIN = A0;          // PA4, a true DAC: sets the heater current
 const uint8_t DRAIN_PIN = A1;        // PA5: the heater's low side, through a 30.1k / 10k divider
+// ---- carrier rev H: rev G with its heater supply taken from the Feather's USB socket
+const uint8_t USB_ID_PIN = 12;       // tied to ground on rev H, left open on everything before it
+const uint8_t SWITCH_FAULT_PIN = A3; // PA7: low while the board's input switch is limiting the current, or too hot
+const uint8_t FAULT_LIGHT_PIN = A4;  // PC4: high lights FAULT
+const uint8_t LINK_LIGHT_PIN = A5;   // PC5: low lights LINK
 // The heater current on rev G is
 //     (Vdac * DAC_DIV - VDDA * DAC_BIAS) / R_SENSE,   and never below zero.
 // DAC_DIV is the 34.8k / 1.00k divider in front of the current loop. DAC_BIAS
@@ -248,6 +253,9 @@ uint8_t adcFailStreak = 0; // cycles in a row the ADC failed
 bool heaterOn = false;
 
 bool boardG = false;       // carrier rev G: steady current drive and a cutoff latch on the board
+bool boardUsb = false;     // carrier rev H: the same, powered from USB, with two lights for the firmware to drive
+bool hostSeen = false;     // the screen has said something since start-up
+bool switchLimited = false;  // rev H: the input switch's flag was low at some point since the heater was last checked
 uint16_t dacCode = 0;      // what the DAC was last set to
 uint32_t enabledAtMs = 0;  // when the heater supply was last enabled
 const uint32_t DAC_HOLD_MS = 20;  // the step-down's soft start is about 1.5 ms
@@ -774,13 +782,20 @@ static void heaterCheck() {
   }
   bool dropped = railDropped;
   railDropped = false;
+  bool limited = switchLimited;
+  switchLimited = false;
   if (!railUp || dropped) {
     // Nothing is being asked of a rail that is not there (setHeater), so this
     // is judged whatever the power, and before the heater's own current is. A
     // rail that is up now but went down during this second counts as well: an
     // adapter that sags under the heater's load comes back as soon as the
     // load is taken off it, over and over.
-    if (millis() - enabledAtMs >= RAIL_GRACE_MS) why = "no steady heater supply: check that the adapter is plugged in, and that it can give 1 A";
+    // Rev H has no adapter: its supply is the USB port, through a switch on
+    // the board that limits the current and says when it is doing so.
+    if (millis() - enabledAtMs >= RAIL_GRACE_MS)
+      why = !boardUsb ? "no steady heater supply: check that the adapter is plugged in, and that it can give 1 A"
+            : limited ? "no steady heater supply: the board's input switch is limiting the current, which a sound board never makes it do"
+                      : "no steady heater supply: the USB port is not holding its voltage under the heater's load. Try another port, or a shorter cable";
   } else if (asked >= HEATER_MIN_A && monAmps < 0.25 * asked) {
     why = "no heater current: check the heater's leads";
   } else if (monAmps > asked + fmax(0.1, 0.3 * asked)) {
@@ -957,6 +972,7 @@ static void serviceHeater(uint32_t now) {
 static void serviceRail(uint32_t now) {
   if (!boardG || !monOk || !heaterOn || now - railPolledMs < RAIL_POLL_MS) return;
   railPolledMs = now;
+  if (boardUsb && digitalRead(SWITCH_FAULT_PIN) == LOW) switchLimited = true;
   uint16_t raw = 0;
   if (!monReadReg(MON_REG_BUS, raw)) {
     railUp = true;  // cannot tell: carry on as a board without a monitor would
@@ -1200,7 +1216,10 @@ static void serviceSerial(uint32_t now) {
         sendMsg("refused: line too long");
       } else if (lineLen > 0) {
         lineBuf[lineLen] = '\0';
-        if (handleLine(lineBuf)) lastHostMs = now;
+        if (handleLine(lineBuf)) {
+          lastHostMs = now;
+          hostSeen = true;
+        }
       }
       lineLen = 0;
       lineOverflow = false;
@@ -1225,8 +1244,10 @@ void setup() {
   // Which board is this? Rev G ties one pin to ground; before it, the pin goes
   // nowhere and the pull-up reads high.
   pinMode(BOARD_ID_PIN, INPUT_PULLUP);
+  pinMode(USB_ID_PIN, INPUT_PULLUP);
   delay(2);
   boardG = digitalRead(BOARD_ID_PIN) == LOW;
+  boardUsb = boardG && digitalRead(USB_ID_PIN) == LOW;
   if (boardG) {
     digitalWrite(LATCH_RESET_PIN, LOW);
     pinMode(LATCH_RESET_PIN, OUTPUT);
@@ -1236,6 +1257,13 @@ void setup() {
     analogWrite(DAC_PIN, 0);   // until this, the DAC line's pulldown holds the current at zero
     tmaxHard = TMAX_HARD_REV_G;
     tmax = TMAX_HARD_REV_G;
+  }
+  if (boardUsb) {
+    pinMode(SWITCH_FAULT_PIN, INPUT_PULLUP);
+    digitalWrite(FAULT_LIGHT_PIN, LOW);
+    pinMode(FAULT_LIGHT_PIN, OUTPUT);
+    digitalWrite(LINK_LIGHT_PIN, HIGH);
+    pinMode(LINK_LIGHT_PIN, OUTPUT);
   }
 
   Serial.begin(115200);  // USB CDC; the baud rate is ignored
@@ -1297,6 +1325,21 @@ static bool serviceSenseWire() {
   return true;
 }
 
+// ---- rev H: the two lights the firmware drives ------------------------------
+// LINK is lit while the screen is talking: a command the firmware knows, within
+// the link timeout. FAULT is lit steadily once a fault has turned the heater
+// off and has not been cleared, and flashes twice a second while one is present
+// that has turned nothing off (a sensor unplugged with the heater off). The
+// board's other two lights need no firmware: POWER is the 3.3 V rail, and HEAT
+// is lit by the board while its step-down converter is enabled.
+static void serviceLights(uint32_t now) {
+  if (!boardUsb) return;
+  bool link = hostSeen && now - lastHostMs <= linkTimeoutMs;
+  digitalWrite(LINK_LIGHT_PIN, link ? LOW : HIGH);
+  bool fault = tripFault ? true : liveFault ? ((now / 250) & 1) != 0 : false;
+  digitalWrite(FAULT_LIGHT_PIN, fault ? HIGH : LOW);
+}
+
 void loop() {
   IWatchdog.reload();
   uint32_t now = millis();
@@ -1317,6 +1360,7 @@ void loop() {
     setMode(MODE_OFF);
     sendMsg("the board's own cutoff turned the heater off: the block got too hot, the block sensor's lead is open, the heater current was too high, or the heater supply is faulty");
   }
+  serviceLights(now);
 
   if (now - tickMs >= CYCLE_MS) {
     if (now - tickMs - CYCLE_MS > STALL_MS) {

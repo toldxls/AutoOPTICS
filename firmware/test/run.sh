@@ -19,7 +19,7 @@ run_group() {
   echo "=== $* ==="
   "$OUT" "$@" | tee -a "$LOG" || status=1
 }
-for group in main bootfault bootnoadc wdt wrap revf revg revgnomon; do
+for group in main bootfault bootnoadc wdt wrap revf revg revgnomon revh; do
   run_group "$group"
 done
 run_group protocol ../../tests/protocol-cases.tsv

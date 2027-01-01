@@ -13,6 +13,7 @@
 //   revf       a carrier up to rev F: the current monitor beside a switched heater
 //   revg       carrier rev G: steady current drive and the board's own cutoff latch
 //   revgnomon  carrier rev G whose current monitor does not answer at start-up
+//   revh       carrier rev H: rev G powered from USB, with a LINK and a FAULT light
 //   sweep      random sessions on a healthy stage: must never trip (seed = argv[2])
 //   protocol   every case in tests/protocol-cases.tsv (its path = argv[2]): the same
 //              list the screen's simulator and the tests' pretend board are run against
@@ -38,6 +39,10 @@ PinSim g_pins;
 // cuts the supply and reads back on pin 9, and is set by a rising edge on pin 5
 // unless one of its four trips is present.
 static bool revG = false;
+static bool revH = false;                 // rev H: pin 12 strapped low as well
+static bool switchLimiting = false;       // rev H: the input switch's flag is low
+static bool linkLight = false, faultLight = false;   // rev H: the two lights the firmware drives
+static int faultLightChanges = 0;
 static double dacVolts = 0.0;            // what the DAC pin is putting out
 static bool latch = false;               // powers up tripped
 static bool resetPin = false;
@@ -88,10 +93,14 @@ static void settleBoardG() {
 }
 int boardDigitalRead(uint8_t pin) {
   if (pin == 11) return revG ? LOW : HIGH;       // the pull-up, or rev G's strap to ground
+  if (pin == 12) return revH ? LOW : HIGH;       // likewise rev H's
+  if (pin == A3) return revH && switchLimiting ? LOW : HIGH;
   if (pin == 9) return revG && latch ? HIGH : LOW;
   return LOW;
 }
 void boardDigitalWrite(uint8_t pin, uint8_t v) {
+  if (pin == A5) linkLight = v == 0;             // LINK is lit by a low
+  if (pin == A4) { if ((v != 0) != faultLight) faultLightChanges++; faultLight = v != 0; }
   if (!revG) return;
   static bool was6 = false;
   if (pin == 6) { if (v && !was6) enabledMs = g_ms; was6 = v != 0; }
@@ -301,7 +310,7 @@ static int groupMain() {
   }
   send("get"); run(0.1);
   t = lastLineWith("\"cfg\"");
-  check(t.find("\"fw\":\"0.4.1\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
+  check(t.find("\"fw\":\"0.5.0\"") != std::string::npos && field(t, "link") == 10 && field(t, "wdt") == 0, "cfg reports the version, the link timeout and wdt 0");
   check(field(t, "kp") == 4 && field(t, "ki") == 0.016, "a freshly started board has the gains measured on the stage: kp 4, ki 0.016");
   check(Wire.begins == 1, "the I2C peripheral is started once");
   check(t.find("\"drive\":\"sw\"") != std::string::npos && field(t, "ifull") == 0 && field(t, "mon") == 0 && field(t, "hardmax") == 60,
@@ -1125,6 +1134,7 @@ static int groupRevG() {
   section("carrier rev G: what it is at start-up");
   check(!g_heaterPin && dacVolts == 0.0 && !latch && heaterAmps == 0.0, "the heater supply is disabled, the DAC at zero and the board's latch tripped, as it powers up");
   check(g_pins.analogWriteBits == 12 && g_pins.analogReadBits == 12, "the DAC and the ADC pin are both used at 12 bits");
+  check(!g_pins.everOutput[A4] && !g_pins.everOutput[A5], "pins A4 and A5, which are lights on rev H, are left alone on rev G");
   run(4);
   send("get"); run(0.1);
   std::string c = lastLineWith("\"cfg\"");
@@ -1357,6 +1367,54 @@ static int groupRevG() {
 }
 
 // Carrier rev G with a current monitor that does not answer when the board starts.
+static int groupRevH() {
+  revG = true; revH = true;
+  Wire.monPresent = true;
+  plant = STAGE;
+  setup();
+  section("carrier rev H: the lights");
+  check(g_pins.everOutput[A4] && g_pins.everOutput[A5] && !linkLight && !faultLight, "both lights are driven, and dark as it starts");
+  autoPing = false; run(3);
+  check(!linkLight, "LINK stays dark until the screen says something");
+  send("ping"); run(0.5);
+  check(linkLight, "LINK lights at the first command");
+  run(12);
+  check(!linkLight, "and goes dark once the screen has been silent for the link timeout (10 s)");
+  autoPing = true; nextPingMs = g_ms; run(1);
+  check(linkLight && !faultLight, "it lights again when the screen is back; FAULT is dark with nothing wrong");
+  // A fault that is present but has turned nothing off: the block sensor unplugged with the heater off.
+  Wire.open[BLK] = true; run(3);
+  int before = faultLightChanges; run(2);
+  check(trip() == 0 && faultLightChanges - before >= 6, "block sensor unplugged with the heater off: FAULT flashes");
+  Wire.open[BLK] = false; run(3);
+  before = faultLightChanges; run(2);
+  check(!faultLight && faultLightChanges == before, "plugged back in: FAULT goes dark by itself");
+  // One that turns the heater off stays lit until it is cleared.
+  send("mode man"); send("duty 0.2"); run(3);
+  Wire.open[OIL] = true; run(4);
+  before = faultLightChanges; run(2);
+  check(trip() != 0 && modeIs("off") && faultLight && faultLightChanges == before, "oil sensor unplugged while heating: the heater is turned off and FAULT is lit steadily");
+  Wire.open[OIL] = false; run(3);
+  check(faultLight, "plugged back in, it stays lit: the trip has not been cleared");
+  send("clear"); run(1);
+  check(!faultLight, "cleared: dark");
+
+  section("carrier rev H: the supply is a USB port");
+  supplyOn = false; send("mode man"); send("duty 1"); run(6);
+  check(trip() == 128 && modeIs("off") && countOf("no steady heater supply: the USB port is not holding its voltage under the heater's load. Try another port, or a shorter cable") == 1 && countOf("adapter") == 0,
+        "no heater rail: fault 128, and the message is about the USB port, not an adapter");
+  check(faultLight, "and FAULT is lit");
+  supplyOn = true; send("off"); send("clear"); run(3);
+  switchLimiting = true; supplyOn = false; send("mode man"); send("duty 1"); run(6);
+  check(trip() == 128 && countOf("no steady heater supply: the board's input switch is limiting the current, which a sound board never makes it do") == 1,
+        "no heater rail with the input switch's flag low: the message names the switch");
+  switchLimiting = false; supplyOn = true; send("off"); send("clear"); run(3);
+  send("mode man"); send("duty 0.25"); run(6);
+  check(trip() == 0 && fabs(heaterAmps - 0.39) < 0.004, "with a sound supply it heats as rev G does");
+  send("off"); run(1);
+  return finish();
+}
+
 static int groupRevGNoMonitor() {
   revG = true;
   Wire.monPresent = false;
@@ -1492,6 +1550,7 @@ int main(int argc, char **argv) {
   if (group == "revf") return groupRevF();
   if (group == "revg") return groupRevG();
   if (group == "revgnomon") return groupRevGNoMonitor();
+  if (group == "revh") return groupRevH();
   if (group == "sweep") return groupSweep(argc > 2 ? (unsigned)atoi(argv[2]) : 1);
   if (group == "protocol") return groupProtocol(argc > 2 ? argv[2] : NULL);
   fprintf(stderr, "unknown group %s\n", group.c_str());

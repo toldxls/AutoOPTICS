@@ -50,7 +50,15 @@ if [ -n "$PREBUILT" ]; then
   BIN="$PREBUILT"
 else
   need arduino-cli "Install it with: brew install arduino-cli"
-  arduino-cli compile --fqbn "$FQBN" --output-dir build autooptics
+  # autooptics/build_opt.h holds two options for the Arduino core's own USB code: the board describes
+  # itself to the computer as powered from the bus and asks for 500 mA, which carrier revision H can
+  # take. The core keeps compiled copies of itself that do not notice that file changing, hence --clean.
+  arduino-cli compile --clean --fqbn "$FQBN" --output-dir build autooptics
+  # The image must carry that description: configuration descriptor, bus powered (0x80), 0xFA x 2 mA.
+  python3 - "$BIN" <<'PY' || fail "the built image does not ask the computer for 500 mA: autooptics/build_opt.h was not applied"
+import re, sys
+sys.exit(0 if re.search(rb"\x09\x02.\x00\x02\x01\x00\x80\xfa", open(sys.argv[1], "rb").read(), re.S) else 1)
+PY
   if [ "$BUILD_ONLY" = 1 ]; then
     echo "built $BIN"
     exit 0

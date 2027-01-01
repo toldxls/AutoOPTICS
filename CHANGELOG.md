@@ -8,6 +8,42 @@ The notes for a release are written here first. `tools/release.sh` and
 `tools/release-firmware.sh` publish the section for the version being released
 as that release's notes on GitHub, and refuse to go on without one.
 
+## Firmware 0.5.0 (31 December 2026)
+
+Support for carrier revision H, the board that takes everything from the
+Feather's USB-C socket. Nothing changes on any earlier board.
+
+- **Revision H is recognised** by a second pin tied to ground (pin 12, beside
+  revision G's pin 11). It is driven exactly as revision G is: the same
+  current drive, cutoff latch, wait for the heater rail and heater check.
+- **Two lights.** `LINK` (pin A5) is lit while the screen is talking to the
+  board. `FAULT` (pin A4) is lit steadily once a fault has turned the heater
+  off and until it is cleared, and flashes while a fault is present that has
+  turned nothing off, such as a sensor unplugged with the heater off. The
+  board's `POWER` and `HEAT` lights need no firmware. Earlier boards have
+  nothing on those two pins, and the firmware leaves them alone there.
+- **A missing heater supply is described as what it is.** On revision H there
+  is no adapter. Fault 128 now says "no steady heater supply: the USB port is
+  not holding its voltage under the heater's load. Try another port, or a
+  shorter cable", or, if the board's input switch raised its flag, "no steady
+  heater supply: the board's input switch is limiting the current, which a
+  sound board never makes it do". Revision G keeps its message about the
+  adapter.
+
+- **The board now tells the computer what it is and what it needs:** a device
+  powered from the USB cable that may take up to 500 mA. Until now it used
+  the Arduino core's defaults and described itself as having its own supply
+  and needing 100 mA. Revision H can take 0.49 A, so the old description was
+  wrong for it. This applies to every board, because the description is built
+  into the image: an unpowered hub, which allows each port 100 mA, will now
+  refuse the board where it used to accept it.
+
+The screen's own sentence for fault 128 still mentions an adapter; the
+board's message appears beside it in the log.
+
+416 checks, up from 401, with a revision H board in the tests' model. No
+revision H board exists yet, so none of this has run on one.
+
 ## Firmware 0.4.1 (29 December 2026)
 
 Two changes, both for carrier revision G, which isn't built yet. On every

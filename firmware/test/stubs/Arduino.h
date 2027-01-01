@@ -18,6 +18,10 @@
 #define LED_BUILTIN 13
 #define A0 192
 #define A1 193
+#define A2 194
+#define A3 195
+#define A4 196
+#define A5 197
 
 extern uint32_t g_ms;
 extern bool g_heaterPin;
