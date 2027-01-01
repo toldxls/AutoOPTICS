@@ -8,7 +8,7 @@ The notes for a release are written here first. `tools/release.sh` and
 `tools/release-firmware.sh` publish the section for the version being released
 as that release's notes on GitHub, and refuse to go on without one.
 
-## Firmware 0.5.0 (31 December 2026)
+## Firmware 0.5.0 (1 January 2027)
 
 Support for carrier revision H, the board that takes everything from the
 Feather's USB-C socket. Nothing changes on any earlier board.
