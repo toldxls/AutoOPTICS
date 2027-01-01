@@ -201,6 +201,56 @@ Three things need a look in the order form's preview before paying:
 Stock was checked on 22 and 23 December 2026 and changes. The thinnest then
 were the comparators (TLV9032DGKR, about 1,000) and the fuse.
 
+## The case
+
+`case/` holds a printed case in two halves. `base.stl` is a shallow tray the
+board sits in, and `lid.stl` comes down over it. Closed, it measures
+88 × 71 × 26.5 mm.
+
+![The case with its lid lifted](case/case.png)
+
+- **Screws.** Four M3 × 12 countersunk screws go in from underneath, through
+  the tray and the board's four mounting holes, into posts in the lid, where
+  they cut their own thread. The board is clamped between the two halves and
+  no screw shows on top. M3 × 16 fits as well.
+- **Openings.** The Feather's USB-C socket on the left. On the top edge, a
+  slot for the two wires of each terminal: `NTC BLOCK`, `NTC OIL`, `HEATER`.
+  On the right, a slot for `DC IN` and a window for the barrel jack, wide
+  enough for a plug's moulding to reach it. The lid has each name engraved
+  beside its opening, and `+` and `–` beside the two `DC IN` screws.
+- **Wiring with the lid off.** The tray's wall stops below the board, so every
+  terminal screw is in the open. The slots in the lid are open at the bottom:
+  the lid lifts off and goes back on with the wires in place.
+- **Air.** Slots high in the walls at the power end let warm air out. They are
+  in the walls and not in the top, so nothing dripped on the lid runs in.
+- **Printing.** Both files lie the way they go on the bed, the lid upside
+  down. Neither needs supports. 0.2 mm layers; about 12 g for the tray and
+  29 g for the lid. PETG suits it better than PLA, because the pass transistor
+  runs warm.
+
+The thickness adds up like this:
+
+| | mm |
+|---|---|
+| Floor of the tray | 1.2 |
+| Room for the pins under the board | 3.0 |
+| The board | 1.6 |
+| The Feather on its sockets, to the top of its battery socket | 18.6 |
+| Air above it | 0.9 |
+| Top of the lid | 1.2 |
+
+The Feather standing on 8.5 mm sockets is most of it: 11 mm is the space
+between the two boards. The barrel jack is 11 mm tall and the terminals 8.8 mm,
+so a Feather soldered straight to the carrier would bring the case to about
+19 mm and no lower.
+
+`case/make_case.sh` rebuilds all of it. `make_case.py` reads the board file
+for the outline, the holes, the connectors and a box for every fitted part;
+`case.scad` (OpenSCAD) is the case, with the numbers worth changing at its top.
+The script then checks that nothing on the board comes within 0.3 mm of the
+case, and that both plugs and all eight wires reach their connectors, and stops
+if either fails.
+
 ## The design files
 
 - `circuit.py` is the circuit as data: every part, its value, its footprint,
@@ -246,6 +296,11 @@ makers' own models.
 - A supply that dips for less than about 50 ms is over before the firmware
   can take the current setting to zero. The regulator overshoots as the rail
   returns, and the over-current trip is what answers it.
+- The case has not been printed. The height it allows above the carrier is
+  added up, not measured: the sockets and headers from their drawings, the
+  Feather's battery socket taken as 6.0 mm, and the pins under the board taken
+  as 2.6 mm at most. `feather_top`, `headroom` and `under` in `case/case.scad`
+  are the numbers to change.
 - The heater's own resistance has not been measured. The rail is 1.8 V to
   leave room for it, and can come down once it is known, which lowers the heat
   in the pass transistor.
