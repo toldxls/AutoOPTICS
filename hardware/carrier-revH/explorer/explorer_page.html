@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoOPTICS carrier board explorer</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --line:#2e333c; --ink:#e7e9ee; --soft:#a2a8b4; --hi:#ffd23f; --net:#35d0ff; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
+  #view { position:absolute; inset:0 360px 0 0; }
+  canvas { display:block; width:100%; height:100%; cursor:grab; }
+  canvas.dragging { cursor:grabbing; }
+  #bar { position:absolute; left:12px; top:12px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:calc(100% - 24px); }
+  #bar .group { display:flex; gap:0; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--panel); }
+  button { font:inherit; color:var(--ink); background:var(--panel); border:0; padding:7px 11px; cursor:pointer; }
+  #bar .group button + button { border-left:1px solid var(--line); }
+  button:hover { background:#272b33; }
+  button.on { background:#33415a; }
+  #find { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:210px; }
+  #help { position:absolute; left:12px; bottom:12px; color:var(--soft); font-size:12.5px; background:rgba(20,22,26,.78); padding:6px 9px; border-radius:6px; }
+  #tip { position:absolute; pointer-events:none; background:#000c; color:#fff; padding:4px 8px; border-radius:5px; font-size:12.5px; white-space:nowrap; display:none; transform:translate(12px, 14px); }
+  #side { position:absolute; top:0; right:0; bottom:0; width:360px; background:var(--panel); border-left:1px solid var(--line); overflow-y:auto; padding:16px 16px 28px; }
+  #side h1 { font-size:17px; margin:0 0 2px; }
+  #side h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--soft); margin:18px 0 6px; font-weight:600; }
+  #side p { margin:6px 0; }
+  .ref { color:var(--soft); font-size:12.5px; }
+  .chip { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:1px 9px; margin:2px 3px 2px 0; cursor:pointer; background:#232730; }
+  .chip:hover { border-color:var(--net); }
+  .chip.part:hover { border-color:var(--hi); }
+  table { border-collapse:collapse; width:100%; }
+  td { padding:3px 6px 3px 0; vertical-align:top; border-top:1px solid var(--line); }
+  td.pin { color:var(--soft); white-space:nowrap; width:1%; }
+  tr.row { cursor:pointer; }
+  tr.row:hover td { background:#252a33; }
+  .note { color:var(--soft); font-size:13px; }
+  .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:baseline; }
+  #err { position:absolute; left:12px; top:60px; color:#ff8080; white-space:pre-wrap; max-width:60%; }
+  @media (max-width: 820px) { #view { inset:0 0 45% 0; } #side { top:55%; left:0; width:auto; border-left:0; border-top:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<div id="view"><canvas id="c"></canvas>
+  <div id="bar">
+    <div class="group"><button id="vTilt">Tilted</button><button id="vFront">Parts side</button><button id="vBack">Back</button></div>
+    <div class="group"><button id="tParts" title="Show the parts solid, see-through, or not at all">Parts: solid</button><button id="tNames">Names</button><button id="tXray" title="Make the board itself see-through, to see both copper layers at once">See-through board</button></div>
+    <div class="group"><button id="tFeather" class="on">Feather</button><button id="tAdc" class="on">ADC board</button></div>
+    <input id="find" list="things" placeholder="Find a part or connection…"><datalist id="things"></datalist>
+    <div class="group"><button id="clear">Clear</button></div>
+  </div>
+  <div id="help">Drag to turn · scroll to zoom · right-drag or shift-drag to slide · click a part, a pad or a track</div>
+  <div id="tip"></div><div id="err"></div>
+</div>
+<div id="side"></div>
+<script>
+// The 3D library is stored squeezed (gzip, then base64) to keep this page small; it is unpacked
+// here and the page's own code runs once it is ready.
+(async () => {
+const three_packed = atob("/*__THREE_GZ__*/"), three_bytes = new Uint8Array(three_packed.length);
+for (let i = 0; i < three_packed.length; i++) three_bytes[i] = three_packed.charCodeAt(i);
+(0, eval)(await new Response(new Blob([three_bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+"use strict";
+window.__status = { ok:false, errors:[] };
+window.addEventListener("error", e => { window.__status.errors.push(String(e.message)); document.getElementById("err").textContent += e.message + "\n"; });
+const D = /*__DATA__*/;
+const T = D.thick, HI = 0xffd23f, NETC = 0x35d0ff, COPPER = 0xc98a4b, COPPER_BACK = 0x7d9bd6, PAD = 0xd9c27a;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// ---------------------------------------------------------------- scene
+const canvas = $("c");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, preserveDrawingBuffer:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x14161a);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 2000);
+camera.up.set(0, 0, 1);
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const lamp = new THREE.DirectionalLight(0xffffff, 0.6); camera.add(lamp); lamp.position.set(-0.4, 0.6, 1); scene.add(camera);
+// Something for the metal parts to reflect: a plain room with a bright ceiling panel and two
+// softer ones at the sides. Without it tin and gold would draw as flat grey and brown.
+try {
+  const room = new THREE.Scene(), wall = c => new THREE.MeshBasicMaterial({ color:c, side:THREE.BackSide });
+  room.add(new THREE.Mesh(new THREE.BoxGeometry(40, 40, 40), wall(0x9a9da3)));
+  const panel = (w, h, x, y, z, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.5), new THREE.MeshBasicMaterial({ color:c })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
+  panel(22, 22, 0, 0, 19, 0xffffff); panel(14, 30, -19, 6, 4, 0xe9eef5); panel(14, 30, 19, -6, 6, 0xf5efe6); panel(40, 40, 0, 0, -19.5, 0x33363b);
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(room, 0.03).texture; pm.dispose();
+} catch (e) { console.warn("no reflections: " + e); }
+
+const pickable = [];              // everything that can be pointed at
+const copper = [];                // tracks, pads and vias: { mesh, net, base }
+const bodies = [];                // part bodies: { mesh, ref, base }
+const byRef = {}, partMeshes = {}, padMeshes = {};
+D.parts.forEach(p => { byRef[p.ref] = p; partMeshes[p.ref] = []; padMeshes[p.ref] = {}; });
+
+function mat(color, opts) { return new THREE.MeshLambertMaterial(Object.assign({ color }, opts || {})); }
+function box(x1, y1, x2, y2, z0, h, color, opts) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(x2 - x1, 0.01), Math.max(y2 - y1, 0.01), Math.max(h, 0.01)), mat(color, opts));
+  m.position.set((x1 + x2) / 2, -(y1 + y2) / 2, z0 + h / 2);
+  return m;
+}
+// A part's solid. Finishes: 0 matt plastic, 1 glossy plastic or epoxy, 2 tin and steel, 3 gold,
+// 4 a clear lens, 5 ceramic.
+const FINISH = [{ roughness:0.82, metalness:0 }, { roughness:0.42, metalness:0 }, { roughness:0.36, metalness:1 },
+                { roughness:0.3, metalness:1 }, { roughness:0.1, metalness:0 }, { roughness:0.7, metalness:0 }];
+function solidMat(color, finish) {
+  // the room lights the metals fully; everything else already has the two lamps, so it takes less of it
+  return new THREE.MeshStandardMaterial(Object.assign({ color, transparent:true, envMapIntensity: FINISH[finish || 0].metalness ? 1 : 0.2 }, FINISH[finish || 0]));
+}
+function roundRect(x1, y1, x2, y2, r) {
+  r = Math.min(r, (x2 - x1) / 2, (y2 - y1) / 2);
+  const sh = new THREE.Shape();
+  sh.moveTo(x1 + r, y1); sh.lineTo(x2 - r, y1); sh.absarc(x2 - r, y1 + r, r, -Math.PI / 2, 0, false);
+  sh.lineTo(x2, y2 - r); sh.absarc(x2 - r, y2 - r, r, 0, Math.PI / 2, false);
+  sh.lineTo(x1 + r, y2); sh.absarc(x1 + r, y2 - r, r, Math.PI / 2, Math.PI, false);
+  sh.lineTo(x1, y1 + r); sh.absarc(x1 + r, y1 + r, r, Math.PI, Math.PI * 1.5, false);
+  return sh;
+}
+// Printing on a part's top face, drawn once for each different text.
+const printed = {};
+function printTexture(text, color, w, h) {
+  const key = text + "/" + color + "/" + Math.round(w / h * 10);
+  if (printed[key]) return printed[key];
+  const cv = document.createElement("canvas"), g = cv.getContext("2d");
+  if (text.indexOf("@cap ") === 0) {
+    // the top of an electrolytic can: the dark segment marks its negative side, on the right
+    const parts = text.slice(5).split("|");
+    cv.width = cv.height = 256; g.beginPath(); g.arc(128, 128, 126, 0, Math.PI * 2); g.clip();
+    g.fillStyle = "#17171a"; g.fillRect(172, 0, 90, 256);
+    g.fillStyle = "#17171a"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = "bold 62px system-ui, sans-serif"; g.fillText(parts[0], 92, 98);
+    g.font = "bold 46px system-ui, sans-serif"; g.fillText(parts[1], 92, 160);
+  } else {
+    cv.height = 96; cv.width = Math.max(96, Math.round(96 * w / h));
+    let size = 80; g.font = "bold " + size + "px system-ui, sans-serif";
+    const wide = g.measureText(text).width; if (wide > cv.width * 0.94) size = size * cv.width * 0.94 / wide;
+    g.font = "bold " + size + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillStyle = "#" + ("00000" + color.toString(16)).slice(-6); g.fillText(text, cv.width / 2, cv.height / 2 + 3);
+  }
+  const t = new THREE.CanvasTexture(cv); t.anisotropy = 4;
+  return printed[key] = t;
+}
+// One solid of a part, from part_shapes.py's list, in the part's own frame (y down in the data, up here).
+function solid(s) {
+  const kind = s[0];
+  let m;
+  if (kind === "b") {
+    m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(s[3] - s[1], 0.01), Math.max(s[4] - s[2], 0.01), Math.max(s[6], 0.005)), solidMat(s[7], s[8]));
+    m.position.set((s[1] + s[3]) / 2, -(s[2] + s[4]) / 2, s[5] + s[6] / 2);
+  } else if (kind === "r") {
+    m = new THREE.Mesh(new THREE.ExtrudeGeometry(roundRect(s[1], -s[4], s[3], -s[2], s[9]), { depth:s[6], bevelEnabled:false, curveSegments:6 }), solidMat(s[7], s[8]));
+    m.position.z = s[5];
+  } else if (kind === "c") {
+    m = new THREE.Mesh(new THREE.CylinderGeometry(s[6], s[5], s[4], 28), solidMat(s[7], s[8]));
+    m.rotation.x = Math.PI / 2; m.position.set(s[1], -s[2], s[3] + s[4] / 2);
+  } else if (kind === "h" || kind === "g") {
+    // made lying along y, then turned a quarter if it lies along x
+    const len = s[3] - s[2], mid = (s[2] + s[3]) / 2;
+    let geo;
+    if (kind === "h" && !s[9]) { geo = new THREE.CylinderGeometry(s[6], s[6], len, 28); }
+    else {
+      let sh;
+      if (kind === "h") { sh = new THREE.Shape(); sh.absarc(0, 0, s[6], 0, Math.PI * 2, false); const hole = new THREE.Path(); hole.absarc(0, 0, s[9], 0, Math.PI * 2, true); sh.holes.push(hole); }
+      else {
+        const w = s[6], h = s[7], wall = s[8], r = h * 0.4;
+        sh = roundRect(-w / 2, -h / 2, w / 2, h / 2, r);
+        const inner = roundRect(-w / 2 + wall, -h / 2 + wall, w / 2 - wall, h / 2 - wall, Math.max(r - wall, 0.05));
+        sh.holes.push(new THREE.Path(inner.getPoints(8).reverse()));
+      }
+      geo = new THREE.ExtrudeGeometry(sh, { depth:len, bevelEnabled:false, curveSegments:10 });
+      geo.translate(0, 0, -len / 2); geo.rotateX(-Math.PI / 2);
+    }
+    m = new THREE.Mesh(geo, solidMat(kind === "h" ? s[7] : s[9], kind === "h" ? s[8] : s[10]));
+    if (s[1] === "x") { m.rotation.z = Math.PI / 2; m.position.set(mid, -s[4], s[5]); }
+    else m.position.set(s[4], -mid, s[5]);
+  } else if (kind === "s") {
+    m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), solidMat(s[7], s[8]));
+    m.scale.set(s[4], s[5], s[6]); m.position.set(s[1], -s[2], s[3]);
+  } else if (kind === "t") {
+    m = new THREE.Mesh(new THREE.PlaneGeometry(s[4], s[5]), new THREE.MeshLambertMaterial({ map:printTexture(s[6], s[8], s[4], s[5]), transparent:true, depthWrite:false, color:0xffffff }));
+    m.position.set(s[1], -s[2], s[3]); m.rotation.z = s[7] * Math.PI / 180;
+  }
+  return m;
+}
+function post(x, y, r, z0, h, color) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 20), mat(color));
+  m.rotation.x = Math.PI / 2; m.position.set(x, -y, z0 + h / 2);
+  return m;
+}
+
+// the board itself, with its slots and corner holes
+const shape = new THREE.Shape(D.outline.map(p => new THREE.Vector2(p[0], -p[1])));
+D.holes.forEach(h => { const c = new THREE.Path(); c.absarc(h[0], -h[1], h[2], 0, Math.PI * 2, true); shape.holes.push(c); });
+const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth:T, bevelEnabled:false }), mat(0x1f5a3a, { transparent:true, opacity:1 }));
+slab.position.z = -T; scene.add(slab);
+
+// the white lettering printed on each face, from KiCad's own drawing of it
+const lettering = [];
+["front", "back"].forEach(side => {
+  const k = D.silk && D.silk[side]; if (!k) return;
+  const img = new Image();
+  img.onload = () => {
+    const cv = document.createElement("canvas"); cv.width = Math.round(k.w * 24); cv.height = Math.round(k.h * 24);
+    const g = cv.getContext("2d"); g.drawImage(img, 0, 0, cv.width, cv.height);
+    g.globalCompositeOperation = "source-in"; g.fillStyle = "#eeeee8"; g.fillRect(0, 0, cv.width, cv.height);
+    const tex = new THREE.CanvasTexture(cv); tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(k.w, k.h), new THREE.MeshBasicMaterial({ map:tex, transparent:true, depthWrite:false, side:THREE.DoubleSide }));
+    m.position.z = side === "front" ? 0.058 : -T - 0.058; m.renderOrder = 1;
+    scene.add(m); lettering.push(m); paint();
+  };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(k.svg);
+});
+
+// copper: tracks, vias, pads
+D.tracks.forEach(t => {
+  const [net, layer, x1, y1, x2, y2, w] = t, len = Math.hypot(x2 - x1, y2 - y1);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(len + w, w, 0.05), mat(layer ? COPPER_BACK : COPPER, { transparent:true }));
+  m.position.set((x1 + x2) / 2, -(y1 + y2) / 2, layer ? -T - 0.03 : 0.03);
+  m.rotation.z = Math.atan2(-(y2 - y1), x2 - x1);
+  m.userData = { kind:"track", net, layer, w };
+  scene.add(m); pickable.push(m); copper.push({ mesh:m, net, base: layer ? COPPER_BACK : COPPER });
+});
+D.vias.forEach(v => {
+  const m = post(v[1], v[2], 0.3, -T - 0.05, T + 0.1, PAD); m.material.transparent = true;
+  m.userData = { kind:"via", net:v[0] };
+  scene.add(m); pickable.push(m); copper.push({ mesh:m, net:v[0], base:PAD });
+});
+D.parts.forEach(p => p.pads.forEach(pad => {
+  if (pad.k === "hole") return;
+  let m;
+  if (pad.k === "th") m = post(pad.x, pad.y, Math.min(pad.w, pad.h) / 2, -T - 0.06, T + 0.12, PAD);
+  else m = box(pad.x - pad.w / 2, pad.y - pad.h / 2, pad.x + pad.w / 2, pad.y + pad.h / 2, 0.02, 0.07, PAD);
+  m.material.transparent = true;
+  m.userData = { kind:"pad", ref:p.ref, pad:pad.n, net:pad.net };
+  scene.add(m); pickable.push(m); copper.push({ mesh:m, net:pad.net, base:PAD, ref:p.ref, pad:pad.n });
+  (padMeshes[p.ref][pad.n] = padMeshes[p.ref][pad.n] || []).push(m);
+}));
+
+// the parts
+D.parts.forEach(p => {
+  if (!p.shapes.length) return;
+  // the part's own frame: at its place on the board, turned as the board has it
+  const frame = new THREE.Group(); frame.position.set(p.x, -p.y, 0); frame.rotation.z = p.rot * Math.PI / 180; scene.add(frame);
+  p.shapes.forEach(s => {
+    const m = solid(s); if (!m) return;
+    m.userData = { kind:"part", ref:p.ref }; frame.add(m); pickable.push(m);
+    bodies.push({ mesh:m, ref:p.ref, base:m.material.color.getHex() }); partMeshes[p.ref].push(m);
+  });
+});
+
+// the Feather and the ADC board, see-through so that what is under them still shows
+const ghosts = {};
+Object.keys(D.neighbours).forEach(key => {
+  const nb = D.neighbours[key], g = new THREE.Group();
+  g.position.set(nb.x, -nb.y, 0); g.rotation.z = nb.rot * Math.PI / 180;
+  nb.shapes.forEach((s, i) => {
+    const m = solid(s), base = i < nb.slabs ? 0.3 : 0.5;          // their boards fainter than what stands on them
+    m.material.opacity = base; m.material.depthWrite = false;
+    m.userData = { kind:"ghost", key, base }; g.add(m); pickable.push(m);
+  });
+  scene.add(g); ghosts[key] = g;
+});
+
+// names
+const names = new THREE.Group(); names.visible = false; scene.add(names);
+D.parts.forEach(p => {
+  if (!p.shapes.length) return;
+  const cv = document.createElement("canvas"); cv.width = 128; cv.height = 48;
+  const g = cv.getContext("2d"); g.font = "bold 30px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.lineWidth = 6; g.strokeStyle = "rgba(0,0,0,.85)"; g.strokeText(p.ref, 64, 24); g.fillStyle = "#fff"; g.fillText(p.ref, 64, 24);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map:new THREE.CanvasTexture(cv), depthTest:false, transparent:true }));
+  s.position.set(p.x, -p.y, Math.max(p.top, 0) + 1.0); s.scale.set(3.6, 1.35, 1); s.renderOrder = 10; names.add(s);
+});
+
+// ---------------------------------------------------------------- looking around
+const view = { theta:-0.55, phi:0.95, r:170, target:new THREE.Vector3(0, 0, 0) };
+function place() {
+  const { theta, phi, r, target } = view;
+  camera.position.set(target.x + r * Math.sin(phi) * Math.sin(theta), target.y - r * Math.sin(phi) * Math.cos(theta), target.z + r * Math.cos(phi));
+  camera.lookAt(target);
+}
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+window.addEventListener("resize", resize);
+function look(theta, phi, r) { view.theta = theta; view.phi = phi; if (r) view.r = r; view.target.set(0, 0, 0); }
+$("vTilt").onclick = () => look(-0.55, 0.95, 170);
+$("vFront").onclick = () => look(0, 0.02, 165);
+$("vBack").onclick = () => look(Math.PI, Math.PI - 0.02, 165);
+
+let drag = null, moved = 0;
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("pointerdown", e => { drag = { x:e.clientX, y:e.clientY, pan:e.button === 2 || e.shiftKey }; moved = 0; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
+canvas.addEventListener("pointerup", e => { canvas.classList.remove("dragging"); const wasDrag = moved > 4; drag = null; if (!wasDrag) click(e); });
+canvas.addEventListener("pointermove", e => {
+  if (!drag) { hover(e); return; }
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+  if (drag.pan) {
+    const k = view.r * 0.0011, right = new THREE.Vector3(), up = new THREE.Vector3();
+    camera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
+    view.target.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
+  } else {
+    view.theta -= dx * 0.006;
+    view.phi = Math.min(Math.PI - 0.02, Math.max(0.02, view.phi - dy * 0.006));
+  }
+});
+canvas.addEventListener("wheel", e => { e.preventDefault(); view.r = Math.min(420, Math.max(18, view.r * Math.exp(e.deltaY * 0.0012))); }, { passive:false });
+
+// ---------------------------------------------------------------- pointing at things
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+function under(e) {
+  const r = canvas.getBoundingClientRect();
+  mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hits = ray.intersectObjects(pickable.filter(m => m.visible && m.parent.visible && (m.userData.kind === "ghost" || m.material.opacity > 0.12)));
+  // a see-through neighbour does not hide what is behind it
+  return (hits.find(h => h.object.userData.kind !== "ghost") || hits[0] || {}).object;
+}
+function describe(u) {
+  if (u.kind === "part") return u.ref + " · " + byRef[u.ref].name;
+  if (u.kind === "pad") return u.ref + " pin " + u.pad + (u.net ? " · " + D.nets[u.net].label : " · not connected");
+  if (u.kind === "ghost") return D.neighbours[u.key].name;
+  return (u.kind === "via" ? "Via · " : (u.layer ? "Track on the back · " : "Track · ")) + D.nets[u.net].label;
+}
+const tip = $("tip");
+function hover(e) {
+  const o = under(e);
+  if (!o) { tip.style.display = "none"; return; }
+  const r = $("view").getBoundingClientRect();
+  tip.textContent = describe(o.userData); tip.style.display = "block"; tip.style.left = (e.clientX - r.left) + "px"; tip.style.top = (e.clientY - r.top) + "px";
+}
+function click(e) {
+  const o = under(e);
+  if (!o) return select(null);
+  const u = o.userData;
+  if (u.kind === "part") select({ part:u.ref });
+  else if (u.kind === "ghost") select({ ghost:u.key });
+  else if (u.net) select({ net:u.net, from:u.ref ? u.ref + "." + u.pad : null });
+  else select({ part:u.ref });
+}
+
+// ---------------------------------------------------------------- what is selected, and how it shows
+let sel = null, partsMode = 0, xray = false, peek = null;      // peek: a connection lit up for a moment from a card row
+function paint() {
+  const net = peek || (sel && sel.net) || null, part = sel && sel.part;
+  const onNet = {};
+  if (net) D.parts.forEach(p => { if (p.pads.some(q => q.net === net)) onNet[p.ref] = true; });
+  copper.forEach(c => {
+    const m = c.mesh.material; let color = c.base, opacity = 1;
+    if (net) { if (c.net === net) color = NETC; else opacity = 0.16; }
+    else if (part && c.ref === part) color = HI;
+    m.color.setHex(color); m.opacity = opacity; m.emissive.setHex(net && c.net === net ? 0x0a4a66 : 0);
+    // a followed track is drawn at least half a millimetre wide, so that a thin one can be seen from a distance
+    const u = c.mesh.userData;
+    if (u.kind === "track") c.mesh.scale.set(1, net && c.net === net ? Math.max(1, 0.5 / u.w) : 1, net && c.net === net ? 3 : 1);
+  });
+  // the board itself goes see-through while a connection that runs on its back is followed
+  const through = xray || !!(net && D.nets[net].back);
+  slab.material.opacity = through ? 0.3 : 1; slab.material.depthWrite = !through;
+  lettering.forEach(m => { m.material.opacity = through ? 0.18 : 0.92; });
+  bodies.forEach(b => {
+    const m = b.mesh.material; let opacity = [1, 0.28, 0][partsMode], color = b.base, glow = 0;
+    if (b.ref === part) { opacity = Math.max(opacity, 0.9); glow = 0x6b5200; color = HI; }
+    else if (net) opacity = Math.min(opacity, onNet[b.ref] ? 0.55 : 0.12);
+    m.color.setHex(color); m.emissive.setHex(glow); m.opacity = opacity; b.mesh.visible = opacity > 0.01;
+  });
+  // the Feather and the ADC board step back while something on the board is being followed
+  Object.keys(ghosts).forEach(k => ghosts[k].children.forEach(m => {
+    m.material.opacity = m.userData.base * ((sel && sel.ghost === k) ? 2.2 : (net || part) ? 0.35 : 1);
+  }));
+}
+function chipNet(n) { return n ? `<span class="chip" data-net="${esc(n)}">${esc(D.nets[n].label)}</span>` : `<span class="note">not connected</span>`; }
+function chipPart(r) { return `<span class="chip part" data-part="${esc(r)}">${esc(r)}</span>`; }
+function pinName(p, n) {
+  if (D.feather_pins[p.ref]) return "Feather " + D.feather_pins[p.ref][n - 1].replace("pin3", "(3rd pin)").replace("pin16", "(last pin)");
+  if (D.adc_pins[p.ref]) return "ADC board " + D.adc_pins[p.ref][n - 1];
+  return "pin " + n;
+}
+function card() {
+  const side = $("side");
+  if (!sel) {
+    side.innerHTML = `<h1>${esc(D.title)}</h1><p class="note">The board as it would be made, read from the design file.</p>
+      <h2>How to use this</h2>
+      <p>Turn the board by dragging. Click any <b>part</b> to read what it is and what it does on this board.</p>
+      <p>Click a <b>pad</b>, a <b>track</b>, or a connection's name to follow it: every track and pin on that connection lights up, and everything else fades.</p>
+      <h2>What you are looking at</h2>
+      <p><span class="swatch" style="background:#c98a4b"></span>Tracks on the parts side<br><span class="swatch" style="background:#7d9bd6"></span>Tracks on the back<br><span class="swatch" style="background:#d9c27a"></span>Pads and vias (a via carries a track from one side to the other)</p>
+      <p class="note">The board has two copper layers. Its filled copper areas are not drawn: the quiet ground (GND) covers most of the back, and the power ground (PGND) and the pass transistor's copper cover the right-hand side. A pad on one of them joins it directly or through the nearest via.</p>
+      <h2>Start with</h2>
+      <p>${["U7", "U2", "Q2", "U3", "U4", "SW1", "LED3", "NT1", "J3"].map(chipPart).join("")}</p>
+      <p>${["VUSB", "VIN_F", "VRAIL", "RUN", "PGND", "GND", "NTC0", "FEN"].map(chipNet).join("")}</p>
+      <h2>All ${D.parts.length} parts</h2><p>${D.parts.map(p => chipPart(p.ref)).join("")}</p>`;
+  } else if (sel.ghost) {
+    const g = D.neighbours[sel.ghost];
+    side.innerHTML = `<h1>${esc(g.name)}</h1><h2>What it is</h2><p>${esc(g.what)}</p><h2>What it does</h2><p>${esc(g.does)}</p>`;
+  } else if (sel.part) {
+    const p = byRef[sel.part];
+    const rows = p.pads.filter(q => q.k !== "hole").map(q => `<tr class="row" data-net="${esc(q.net)}"><td class="pin">${esc(pinName(p, +q.n || q.n))}</td><td>${q.net ? esc(D.nets[q.net].label) : '<span class="note">not connected</span>'}</td></tr>`);
+    side.innerHTML = `<div class="ref">${esc(p.ref)}${p.value ? " · " + esc(p.value) : ""}</div><h1>${esc(p.name)}</h1>
+      <h2>What it is</h2><p>${esc(p.what)}</p><h2>What it does on this board</h2><p>${esc(p.does)}</p>
+      <h2>Its connections</h2><p class="note">Point at a row to light that connection up; click to follow it.</p><table>${rows.join("")}</table>
+      <p class="note" style="margin-top:14px">${p.fitted ? "Fitted by the board house (part " + esc(p.lcsc) + ")." : (p.shapes.length ? "Soldered by hand." : "Part of the board itself: nothing is fitted here.")}</p>`;
+  } else {
+    const n = D.nets[sel.net], members = [];
+    D.parts.forEach(p => p.pads.forEach(q => { if (q.net === sel.net) members.push([p, q]); }));
+    const rows = members.map(([p, q]) => `<tr class="row" data-part="${esc(p.ref)}"><td class="pin">${esc(p.ref)}</td><td>${esc(p.name)} <span class="note">· ${esc(pinName(p, +q.n || q.n))}</span></td></tr>`);
+    const where = n.plane ? "Most of it is a filled copper area, which is not drawn: only its tracks and vias are."
+      : `${n.mm} mm of track${n.front && n.back ? " on both sides" : n.back ? " on the back" : " on the parts side"}${n.vias ? ", through " + n.vias + (n.vias === 1 ? " via" : " vias") : ""}.`;
+    side.innerHTML = `<div class="ref">connection · ${esc(sel.net)}</div><h1>${esc(n.label)}</h1><p>${esc(n.note)}</p><p class="note">${where}</p>
+      <h2>What is on it</h2><table>${rows.join("")}</table>`;
+  }
+  side.scrollTop = 0;
+}
+function select(s) {
+  sel = s; peek = null; paint(); card();
+  if (s && s.part) { const p = byRef[s.part]; view.target.set(p.x, -p.y, 0); if (view.r > 95) view.r = 95; }
+  history.replaceState(null, "", s ? "#" + (s.part ? "part=" + s.part : s.net ? "net=" + s.net : "show=" + s.ghost) : "#");
+}
+$("side").addEventListener("click", e => {
+  const t = e.target.closest("[data-net],[data-part]"); if (!t) return;
+  if (t.dataset.part) select({ part:t.dataset.part }); else if (t.dataset.net) select({ net:t.dataset.net });
+});
+$("side").addEventListener("mouseover", e => { const t = e.target.closest("tr[data-net]"); const n = t && t.dataset.net || null; if (n !== peek) { peek = n; paint(); } });
+$("side").addEventListener("mouseleave", () => { if (peek) { peek = null; paint(); } });
+
+// ---------------------------------------------------------------- the buttons
+$("tParts").onclick = () => { partsMode = (partsMode + 1) % 3; $("tParts").textContent = "Parts: " + ["solid", "see-through", "hidden"][partsMode]; paint(); };
+$("tNames").onclick = () => { names.visible = !names.visible; $("tNames").classList.toggle("on", names.visible); };
+$("tXray").onclick = () => { xray = !xray; $("tXray").classList.toggle("on", xray); paint(); };
+$("tFeather").onclick = () => { ghosts.feather.visible = !ghosts.feather.visible; $("tFeather").classList.toggle("on", ghosts.feather.visible); };
+$("tAdc").onclick = () => { ghosts.adc.visible = !ghosts.adc.visible; $("tAdc").classList.toggle("on", ghosts.adc.visible); };
+$("clear").onclick = () => { $("find").value = ""; select(null); };
+const things = {};
+D.parts.forEach(p => things[(p.ref + " · " + p.name).toLowerCase()] = { part:p.ref });
+Object.keys(D.nets).forEach(n => things[(D.nets[n].label + " · " + n).toLowerCase()] = { net:n });
+$("things").innerHTML = Object.keys(things).map(k => `<option value="${esc(k)}">`).join("");
+$("find").addEventListener("change", e => {
+  const q = e.target.value.trim().toLowerCase(); if (!q) return;
+  const hit = things[q] || (byRef[q.toUpperCase()] && { part:q.toUpperCase() }) || (D.nets[q.toUpperCase()] && { net:q.toUpperCase() })
+    || things[Object.keys(things).find(k => k.includes(q))];
+  if (hit) select(hit);
+});
+
+// ---------------------------------------------------------------- start
+function fromHash() {
+  // #look=turn,tilt,distance,x,y,z[,1] puts the camera somewhere exact (a 1 at the end hides the Feather and the ADC board)
+  const at = /^#look=([-\d.,]+)$/.exec(decodeURIComponent(location.hash));
+  if (at) {
+    const v = at[1].split(",").map(Number);
+    view.theta = v[0]; view.phi = v[1]; view.r = v[2]; view.target.set(v[3] || 0, v[4] || 0, v[5] || 0);
+    if (v[6]) Object.keys(ghosts).forEach(k => ghosts[k].visible = false);
+    return card();
+  }
+  const m = /^#(part|net|show|view)=(.+)$/.exec(decodeURIComponent(location.hash));
+  if (!m) return card();
+  if (m[1] === "part" && byRef[m[2]]) select({ part:m[2] });
+  else if (m[1] === "net" && D.nets[m[2]]) select({ net:m[2] });
+  else if (m[1] === "show" && D.neighbours[m[2]]) select({ ghost:m[2] });
+  else { card(); if (m[2] === "back") $("vBack").onclick(); if (m[2] === "front") $("vFront").onclick(); }
+}
+resize(); paint(); fromHash();
+(function loop() { place(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+window.__status.ok = true;
+window.__status.counts = { parts:D.parts.length, nets:Object.keys(D.nets).length, tracks:D.tracks.length, pickable:pickable.length };
+document.body.dataset.ready = JSON.stringify(window.__status);
+})();
+</script>
+</body>
+</html>

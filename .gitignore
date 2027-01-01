@@ -16,3 +16,4 @@ __pycache__/
 data/autooptics_20261219_123648.csv
 # The layout's working notes for carrier rev G stay on this computer; the board's guide is its README.
 hardware/carrier-revG/NOTES.md
+hardware/carrier-revH/NOTES.md
